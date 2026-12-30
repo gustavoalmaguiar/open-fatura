@@ -248,6 +248,9 @@ pub(crate) fn to_confirm(warnings: &[DocumentWarning]) -> Vec<contract::Warning>
         DocumentWarning::ClockBehind => contract::Warning::ClockBehind,
         DocumentWarning::UnusualVatRate => contract::Warning::UnusualVatRate,
         DocumentWarning::FromACopy => contract::Warning::FromACopy,
+        DocumentWarning::PaidEarlier => contract::Warning::PaidEarlier,
+        DocumentWarning::MayPayInvoice => contract::Warning::MayPayInvoice,
+        DocumentWarning::RepeatedPayment => contract::Warning::RepeatedPayment,
     };
     warnings.iter().map(warning).collect()
 }
@@ -259,6 +262,9 @@ pub(crate) fn confirmed(warnings: &[contract::Warning]) -> Vec<DocumentWarning> 
         contract::Warning::ClockBehind => Some(DocumentWarning::ClockBehind),
         contract::Warning::UnusualVatRate => Some(DocumentWarning::UnusualVatRate),
         contract::Warning::FromACopy => Some(DocumentWarning::FromACopy),
+        contract::Warning::PaidEarlier => Some(DocumentWarning::PaidEarlier),
+        contract::Warning::MayPayInvoice => Some(DocumentWarning::MayPayInvoice),
+        contract::Warning::RepeatedPayment => Some(DocumentWarning::RepeatedPayment),
         contract::Warning::RepeatedReceipt
         | contract::Warning::SaleStands
         | contract::Warning::CentsDiffer
@@ -281,7 +287,12 @@ fn field(problem: FieldProblem) -> contract::FieldProblem {
         value,
     } = problem;
     let (code, field) = (field_code(code), field.unwrap_or_default());
+    let list = field.split_once('.');
+    let list = list.filter(|(list, _)| matches!(*list, "payments" | "withholdings"));
     let problem = match line {
+        Some(line) if let Some((list, field)) = list => {
+            contract::FieldProblem::in_item(list, line.into(), field, code)
+        }
         Some(line) => contract::FieldProblem::in_line(line.into(), field, code),
         None => contract::FieldProblem::in_field(field, code),
     };
@@ -325,6 +336,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::TooLittle => FieldCode::TooLittle,
         ProblemCode::DebitNotesStay => FieldCode::DebitNotesStay,
         ProblemCode::ReceiptsStay => FieldCode::ReceiptsStay,
+        ProblemCode::InvoiceReceiptStays => FieldCode::InvoiceReceiptStays,
         ProblemCode::SameCustomer => FieldCode::SameCustomer,
         ProblemCode::ValueWithoutUnits => FieldCode::ValueWithoutUnits,
         ProblemCode::DebitNotesOfOther => FieldCode::DebitNotesOfOther,
@@ -355,7 +367,22 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::ClockBehind => FieldCode::ClockBehind,
         ProblemCode::UnusualVatRate => FieldCode::UnusualVatRate,
         ProblemCode::FromACopy => FieldCode::FromACopy,
+        ProblemCode::MayPayInvoice => FieldCode::MayPayInvoice,
+        ProblemCode::RepeatedPayment => FieldCode::RepeatedPayment,
         ProblemCode::FreeLine => FieldCode::FreeLine,
+        ProblemCode::OnlyInInvoiceReceipts => FieldCode::OnlyInInvoiceReceipts,
+        ProblemCode::Zero => FieldCode::Zero,
+        ProblemCode::NotAnItem => FieldCode::NotAnItem,
+        ProblemCode::PaidTooLittle => FieldCode::PaidTooLittle,
+        ProblemCode::PaidTooMuch => FieldCode::PaidTooMuch,
+        ProblemCode::NothingToPay => FieldCode::NothingToPay,
+        ProblemCode::SoldBefore => FieldCode::SoldBefore,
+        ProblemCode::PaidBeforeSale => FieldCode::PaidBeforeSale,
+        ProblemCode::PaymentInFuture => FieldCode::PaymentInFuture,
+        ProblemCode::PaymentAfterDocument => FieldCode::PaymentAfterDocument,
+        ProblemCode::PaidEarlier => FieldCode::PaidEarlier,
+        ProblemCode::WithheldAndWaived => FieldCode::WithheldAndWaived,
+        ProblemCode::CashVatReceipt => FieldCode::CashVatReceipt,
         ProblemCode::Correction(why) => match why {
             Why::NotAnInvoice => FieldCode::NotAnInvoice,
             Why::Cancelled => FieldCode::InvoiceCancelled,
@@ -507,7 +534,22 @@ mod tests {
             Is::ClockBehind,
             Is::UnusualVatRate,
             Is::FromACopy,
+            Is::MayPayInvoice,
+            Is::RepeatedPayment,
             Is::FreeLine,
+            Is::OnlyInInvoiceReceipts,
+            Is::Zero,
+            Is::NotAnItem,
+            Is::PaidTooLittle,
+            Is::PaidTooMuch,
+            Is::NothingToPay,
+            Is::SoldBefore,
+            Is::PaidBeforeSale,
+            Is::PaymentInFuture,
+            Is::PaymentAfterDocument,
+            Is::PaidEarlier,
+            Is::WithheldAndWaived,
+            Is::CashVatReceipt,
         ];
         for code in others.into_iter().chain(notes.map(Is::Correction)) {
             assert_eq!(json!(field_code(code)), json!(code.code()));

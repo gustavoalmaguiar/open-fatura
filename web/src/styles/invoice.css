@@ -258,6 +258,10 @@
   line-height: 28px;
   font-weight: 600;
 }
+/* The name of a law is long, and the amount stays next to it. */
+.sums .with-law dt {
+  flex: 1 1 60%;
+}
 .totals .gross dt {
   color: inherit;
 }

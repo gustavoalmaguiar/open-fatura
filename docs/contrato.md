@@ -150,6 +150,27 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 | `null`: é a linha toda | A taxa só existe mudando a região e o tipo, ou há hipóteses das duas maneiras | A região e o tipo, como `PT-AC INT`, ou `PT-AC RED, PT-MA RED` |
 | `vat_percent` | Não a conhecemos em nenhuma região nem tipo | A taxa que conhecemos para aquela região e aquele tipo |
 
+**O que já se recebeu vai no rascunho**, em `payments`, `withholdings` e `waives_withholding`, com as regras em [base-de-dados.md](base-de-dados.md#rascunhos). Só uma fatura-recibo se emite com eles.
+
+- **"Como recebeu?" é a última pergunta**, sem nada marcado. É obrigatória antes de rever, se a empresa tiver aberta uma série de faturas-recibo. O valor e o dia já vêm escritos: com `amount` a `null`, um só pagamento é tudo o que falta, e `to_receive`, em `checkDraft`, diz quanto é.
+
+  | Resposta | O que o ecrã faz |
+  |---|---|
+  | Ainda não recebi | Põe a série de faturas e tira os pagamentos do rascunho nesse momento, com "Desfazer". Não espera por emitir |
+  | Dinheiro (`NU`), Cartão de débito (`CD`), Cartão de crédito (`CC`), MB WAY (`OU`), Transferência (`TB`) | Põe a série de faturas-recibo e um pagamento |
+  | Outra | O mesmo, com a lista toda |
+  | Só uma parte | Põe a série de faturas e tira os pagamentos do rascunho. Ficam só na memória da página, para o recibo |
+
+- **MB WAY é `OU`**, e o papel diz "por outro meio". A Portaria n.º 302/2016 não tem código para ele, e `MB` é só para referências Multibanco. É leitura nossa.
+- **O rascunho não guarda "Ainda não recebi".** Sem pagamentos, não se sabe se já responderam, e quem recarregar a página volta a responder.
+- **"Só uma parte" emite uma fatura sem pagamentos e abre logo o recibo, já preenchido com eles.** A pessoa revê uma fatura normal, e é essa que sai. Enquanto o recibo não sair, o ecrã diz: "Falta o recibo dos 50,00 € que recebeu." **Quem fechar a página nessa altura perde os pagamentos**, porque os ecrãs não guardam nada no browser. A fatura continua na lista do que falta receber.
+- **Uma fatura com pagamentos no rascunho não se emite** (`only_in_invoice_receipts`). É sempre um problema verdadeiro, e o ecrã mostra-o.
+- **O dia da venda e o do pagamento têm de ser o mesmo** (`sold_before` e `paid_before_sale`, no pagamento). Os textos já dizem o que fazer, também a quem recebeu um adiantamento.
+- **Emitir pode pedir três confirmações**, em `to_confirm`: `paid_earlier`, `may_pay_invoice` e `repeated_payment`. O texto das duas últimas já diz qual é o outro documento. Em `may_pay_invoice`, o ecrã oferece primeiro registar o pagamento desse, e só depois continuar.
+- **O documento emitido diz como se pagou**, nos mesmos três campos. `outstanding` é zero. Se `to_return` não for, o ecrã diz: "Há 61,50 € a devolver, se ainda não os devolveu." O programa não sabe se já se devolveram.
+- **Depois de anular uma**, o ecrã diz: "Se ficou com os 123,00 €, falta passar o documento certo."
+- **Quem grava um rascunho devolve o que leu nestes três campos**, mesmo que o ecrã não os mostre. Senão, apagava-os.
+
 **Uma linha a zero só avisa** (`free_line`, em `unit_price` ou em `discount_percent`). O ecrã mostra o aviso ao pé da linha, **uma só vez por artigo**, e deixa emitir. Quem dá sempre a mesma amostra deixava de o ler, e deixava também de ler os outros.
 
 Se a pessoa recebeu antes de passar a fatura, conta a taxa do dia em que recebeu, e a que escreveu pode ser a certa. O texto do aviso di-lo. Com esse dia em `tax_point_date`, o aviso só aparece se a taxa também não for a dele.
@@ -214,6 +235,7 @@ Serve quando a fatura tem o cliente errado e ele ficou com o original, por isso 
 | As duas levam a data de hoje, e saem ao mesmo tempo | Escolha nossa |
 | Só muda o cliente. As linhas são as da fatura errada, sem o que foi devolvido, e nenhum pedido as pode enviar | Escolha nossa. A data e a descrição erradas ficam para depois, e o ecrã di-lo |
 | Cada fatura só tem uma no lugar dela, que ainda conte | Escolha nossa |
+| Uma fatura-recibo não se troca por outra num só passo (`invoice_receipt_stays`). Se o original voltou, anula-se e emite-se outra. Se não, é com o contabilista: a nova tem de dizer qual corrige (Ofício, 66), e o rascunho não tem esse campo | Escolha nossa: o programa ainda não sabe passar o que foi pago |
 | Com recibos que ainda contam, dela ou das suas notas (`receipts_stay`), ou notas de débito (`debit_notes_of_other`), é recusado | Escolha nossa: o programa ainda não sabe passar uns nem outras para a fatura nova |
 
 - **O ecrã escolhe os dois identificadores ao começar**, o da fatura nova (no endereço) e o da nota, e nunca os muda. Repetir o pedido dá os mesmos dois documentos. Se o cliente, uma das séries, o motivo ou `undone_notes` forem outros, já não é o mesmo pedido, e recebe `already_replaced`. Vão no endereço da página, pela mesma razão que o de [um recibo](#emitir-sem-dar-dois-documentos-ao-cliente).
@@ -277,19 +299,21 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
   |---|---|
   | `total` | A fatura, menos as notas de crédito e mais as de débito. Não muda com o que se recebeu |
   | `outstanding` | O que falta receber da fatura |
-  | `to_return` | O que há a devolver, quando o que já se liquidou passa do que a fatura vale. Soma as notas anteriores e inclui o que o cliente reteve: esse não se lhe devolve sem falar com o contabilista. O programa não sabe se já foi devolvido, e o ecrã di-lo |
+  | `to_return` | O que há a devolver, quando o que já se liquidou passa do que a fatura vale. Soma as notas anteriores e inclui o que o cliente reteve (`withheld`). O programa não sabe se já foi devolvido, e o ecrã di-lo |
+  | `withheld` | O imposto que o cliente reteve nesta fatura, nos recibos que contam ou na própria fatura-recibo, ou `null` se não reteve nada: nunca vem a zero. A nota não o muda |
   | `outstanding_in_debit_notes` | O que falta receber nas notas de débito dela, com esta. Cada uma recebe-se à parte, por isso não está em `outstanding` |
 
-  Uma nota de crédito tira primeiro o que falta receber do IVA que as notas de débito acrescentaram, e só depois o da fatura. Por isso, `outstanding` pode não descer. O ecrã mostra os quatro valores como vêm, sem os somar, e cala os que vierem a zero, menos `total`. As frases dele:
+  Uma nota de crédito tira primeiro o que falta receber do IVA que as notas de débito acrescentaram, e só depois o da fatura. Por isso, `outstanding` pode não descer. O ecrã mostra os valores como vêm, sem os somar, e cala os que vierem a zero, menos `total`. As frases dele:
 
   | Quando | O que diz |
   |---|---|
   | Por pagar, ou paga em parte | "A fatura fica em 80,00 €. Falta receber 30,00 €." |
   | Há o que devolver | "A fatura fica em 80,00 €. Há 20,00 € a devolver, se ainda não os devolveu." |
+  | Há o que devolver, e `withheld` tem valor, a seguir à anterior | "Nesta fatura, o cliente reteve 230,00 € de imposto, que não lhe chegaram. Antes de devolver, fale com o contabilista." |
   | Nem uma coisa nem outra | "A fatura fica em 80,00 €." |
   | Falta receber em notas de débito, a seguir a qualquer das outras | "Nas notas de débito faltam 12,00 €, que se recebem à parte." |
 
-  De `outstanding` e `to_return`, um vem sempre a zero. Quanto de `to_return` é imposto retido não vem em nenhum campo: sabe-se quanto o cliente reteve na fatura, mas, numa nota de uma parte, nada diz quanto do que se devolve é desse imposto.
+  De `outstanding` e `to_return`, um vem sempre a zero. **O imposto retido não se devolve sem falar com o contabilista.** Conta como pago, por isso está em `to_return`, mas quem vendeu nunca o recebeu. Como se acerta depende do que o cliente fez com ele, e o programa não o sabe. `withheld` diz quanto foi na fatura toda. Numa nota de uma parte, nada diz quanto do que se devolve é desse imposto.
 
   `invoice_after` vem `null` numa fatura e sempre que o valor pudesse não ser o certo: sem `totals`, e enquanto houver um problema nas linhas, na série ou no que se corrige. Se só faltar o motivo, a data ou a confirmação do preço sem IVA, já vem. Com `null` numa nota, o ecrã diz: "Corrija a nota para ver com quanto fica a fatura." Um recibo passado entretanto muda estes valores e não muda `fingerprint`: ao emitir, o que conta é o que se lê do documento.
 - **Se uma linha pedir mais do que resta, `totals` vem `null`**, em qualquer nota. O problema diz qual é a linha (`too_much_quantity`, `price_too_high` ou `too_much_value`).
@@ -500,7 +524,7 @@ Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa c
 - **Um recebimento igual a outro pede confirmação** (`repeated_receipt`). Acontece se já houver um recibo ativo com o mesmo documento, o mesmo valor recebido nessa linha e a mesma data em algum pagamento. A retenção não conta: 300 euros com ela e 300 sem ela são o mesmo dinheiro. Numa linha só com retenção, compara-se o retido e a data do recibo. É para quem perdeu a página e começou outra vez. Repetir o mesmo identificador nunca o dá, porque devolve o recibo que existe. **`confirmed` não diz a linha:** confirmar um aceita todos os do mesmo pedido. Por isso, o ecrã mostra-os todos antes de a pessoa confirmar.
 - **O que se recebeu e o que se liquidou não são o mesmo.** `settled` junta o que entrou e o que o cliente reteve. Uma fatura de 861 euros, dos quais 161 são de IVA, fica paga com 700 se o cliente retiver 161.
 - **`payments` pode ir vazio** quando o recibo é só da retenção, por exemplo se alguém se esqueceu dela no anterior ([dúvida 5.14](duvidas-at.md)).
-- **`outstanding` nunca é negativo.** Se uma fatura paga receber depois uma nota de crédito, fica a zero e o resto aparece em `to_return`. **O programa não regista devoluções**, por isso esse valor pode já ter sido devolvido, e o ecrã tem de o dizer. Os dois também vêm em cada documento, para se saber se ainda falta receber alguma coisa. Zero não quer dizer que alguém pagou: a fatura pode ter sido toda creditada. São `null` nas notas de crédito e no que foi anulado.
+- **`outstanding` nunca é negativo.** Se uma fatura paga receber depois uma nota de crédito, fica a zero e o resto aparece em `to_return`. **O programa não regista devoluções**, por isso esse valor pode já ter sido devolvido, e o ecrã tem de o dizer. Se o cliente reteve imposto, `withheld` diz quanto no documento, e o ecrã avisa [como depois de uma nota](#notas-de-crédito-e-de-débito). Os dois primeiros também vêm em cada documento. `getDocument` diz ainda, em `outstanding_in_debit_notes`, o que falta receber em todas as notas de débito de uma fatura, com a mesma conta de `invoice_after`. É para comparar o antes e o depois de uma nota, e o ecrã nunca as soma. `outstanding` e `to_return` servem para se saber se ainda falta receber alguma coisa. Zero não quer dizer que alguém pagou: a fatura pode ter sido toda creditada. São `null` nas notas de crédito e no que foi anulado.
 - **O que falta receber e o que há a devolver nunca vêm na mesma lista.** `listOutstanding` mostra só o que tem algo por receber. Com `filter=to_return`, mostra só o que tem algo a devolver.
 - **Um adiantamento não é um recibo.** O que se recebe antes de entregar os bens ou de prestar o serviço pede uma fatura, no próprio dia. Por isso, um recibo refere sempre um documento que já existe, e quem recebeu a mais regista só a parte que o paga.
 - **O que falta receber é o que ainda não tem recibo.** Se o cliente pagou e ninguém passou o recibo, a fatura continua na lista. O ecrã di-lo, para ninguém pedir o mesmo dinheiro outra vez.

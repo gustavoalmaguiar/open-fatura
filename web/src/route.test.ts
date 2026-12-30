@@ -14,6 +14,7 @@ test('an address brings back the same place', () => {
     { at: 'company', company },
     { at: 'draft', company, id, isNew: true },
     { at: 'draft', company, id, isNew: false },
+    { at: 'draft', company, id, isNew: false, wasLost: true },
     { at: 'review', company, id, wasLost: true },
     { at: 'review', company, id, wasLost: false },
     { at: 'document', company, id },

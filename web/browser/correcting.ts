@@ -7,7 +7,7 @@ import { after, test } from 'node:test'
 import type { Locator, Route } from 'playwright-core'
 import type { Correctable, Document, Draft, DraftCheck } from '../src/contract/types.ts'
 import { claims, refusal } from './claims.ts'
-import { another, close, lineOf, SECRET, Someone } from './place.ts'
+import { another, close, goesOnOnceOpen, lineOf, SECRET, Someone, stopsAfter } from './place.ts'
 
 after(close)
 
@@ -69,7 +69,7 @@ test('a part of an invoice comes back, chosen by units on a phone', async () => 
   await page.getByRole('heading', { name: 'O que aconteceria, se não fosse um teste' }).waitFor()
   await page.getByText('Emite: Atelier Modelo, Lda. · NIF 599999993').waitFor()
   await page.getByText(`${it.document_number} fica, e a nota tira-lhe 24,60\u00a0€.`).waitFor()
-  await page.getByText('A dívida do cliente baixa 24,60\u00a0€. Se ele já pagou, tem de lhos devolver.').waitFor()
+  await page.getByText('A fatura fica em 86,10\u00a0€. Falta receber 86,10\u00a0€. Se o cliente já pagou, devolva-lhe a diferença.', { exact: true }).waitFor()
   await page.getByText('Só recupera o IVA com uma prova').waitFor()
   await someone.looksRight('42-rever-nota')
   await issues(someone, 'Emitir nota de crédito de teste')
@@ -1844,6 +1844,33 @@ test('whoever comes and goes while a note is on its way asks only once', async (
   await someone.leaves()
 })
 
+test('asking again without an answer says when they asked, and not when it gave up', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Sem resposta duas vezes' }])
+  await opens(someone, it)
+  await says(someone, 'Está repetida, ou a venda não existiu')
+  await page.getByRole('button', { name: 'Fatura repetida' }).click()
+  await page.clock.install()
+  await page.route('**/cancel', (route) => route.abort())
+  await page.route(`**/documents/${it.id}`, (route) => route.abort())
+  const nobodyAnswers = async () => {
+    for (const pause of [1_000, 3_000, 8_000]) {
+      await page.waitForTimeout(100)
+      await page.clock.runFor(pause + 100)
+    }
+  }
+  await issues(someone, `Anular ${it.document_number}`)
+  await nobodyAnswers()
+  await someone.title('Não sabemos se ficou anulado')
+  await page.clock.runFor(2_000)
+  await page.clock.setSystemTime(new Date('2026-12-30T10:15:55Z'))
+  await page.getByRole('button', { name: `Anular ${it.document_number}`, exact: true }).click()
+  await nobodyAnswers()
+  await page.getByText('Às 10:15 voltámos a perguntar').waitFor()
+  await someone.leaves()
+})
+
 test('whoever leaves before choosing something else stays where they went, and finds the same when they come back', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
@@ -1860,8 +1887,15 @@ test('whoever leaves before choosing something else stays where they went, and f
   await goesInside(someone, there)
   await someone.title('Não sabemos se ficou anulado')
   await page.waitForTimeout(1_600)
+  // It's of when they asked, also if the answer is slow.
+  await page.clock.setFixedTime(new Date('2026-12-30T10:15:50Z'))
+  await page.route(`**/documents/${it.id}`, async (route) => {
+    await page.clock.setFixedTime(new Date('2026-12-30T10:16:10Z'))
+    await route.continue()
+  })
   await page.getByRole('button', { name: 'Ver agora' }).click()
-  await page.getByText('ainda não estava anulado').waitFor()
+  await page.getByText('Às 10:15 ainda não estava anulado').waitFor()
+  await page.unroute(`**/documents/${it.id}`)
   await page.route('**/correctable', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_500))
     await route.continue()
@@ -2098,5 +2132,132 @@ test('the right price is for the units that the customer still has', async () =>
   await someone.title(/^Nota de crédito de teste .* emitida$/)
   assert.deepEqual((await reads(someone, hereId(someone))).lines.map((line) => [Number(line.quantity), Number(line.unit_price)]), [[9, 5]])
   assert.equal(Number((await notesOf(someone, it)).lines[0]?.unit_price_now), 40)
+  await someone.leaves()
+})
+
+test('the review of a note says with how much the invoice stays, as whoever opens it reads it after', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const by = (kind: 'less' | 'more', value: string) => ({ lines: [{ line_number: 1, change: { [kind]: { by: value } }, units: '4', description: null, tax_point_date: null }] })
+  const [ifPaid, ifAll, ifTheRest] = ['Se o cliente já pagou, devolva-lhe a diferença.', 'Se o cliente já pagou, devolva-lhe o dinheiro.', 'Se já pagou o resto, devolva-lhe também a diferença.']
+  /**
+   * 49,20 € in all. The note takes 12,30 €, or adds 4,92 €, and to 6% it's 42,40 €. Without a receipt of it all, the program doesn't
+   * know whether it was paid.
+   */
+  const cases = [
+    { paid: null, note: 'NC', correction: by('less', '2.50'), says: `A fatura fica em 36,90 €. Falta receber 36,90 €. ${ifPaid}` },
+    { paid: '40.00', note: 'NC', correction: by('less', '2.50'), says: `A fatura fica em 36,90 €. Há 3,10 € a devolver, se ainda não os devolveu. ${ifTheRest}` },
+    { paid: '36.90', note: 'NC', correction: by('less', '2.50'), says: `A fatura fica em 36,90 €. ${ifPaid}` },
+    { paid: '49.20', note: 'NC', correction: { everything: { units_returned: true } }, says: `A fatura fica em 0,00 €. Há 49,20 € a devolver, se ainda não os devolveu.` },
+    { paid: null, note: 'NC', correction: { everything: { units_returned: true } }, says: `A fatura fica em 0,00 €. ${ifAll}` },
+    { paid: null, note: 'NC', correction: { everything: { units_returned: false } }, says: `Se não é, a fatura fica em 0,00 €. ${ifAll}` },
+    { paid: '49.20', note: 'NC', correction: onlyVat(newVat(1, 'RED', '6')), says: `A fatura fica em 42,40 €. Há 6,80 € a devolver, se ainda não os devolveu.` },
+    { paid: null, note: 'NC', correction: onlyVat(newVat(1, 'RED', '6')), says: `A fatura fica em 42,40 €. Falta receber 42,40 €. ${ifPaid}` },
+    { paid: null, note: 'ND', at: '6', correction: { vat: { lines: [newVat(1, 'NOR', '23')], price_without_vat: true } }, says: 'A fatura fica em 49,20 €. Falta receber 42,40 €. Nas notas de débito faltam 6,80 €, que se recebem à parte.' },
+    { paid: '49.20', note: 'ND', correction: by('more', '1'), says: 'A fatura fica em 54,12 €. Nas notas de débito faltam 4,92 €, que se recebem à parte.' },
+  ] as const
+  for (const { paid, note, correction, says: sentence, ...more } of cases) {
+    const it = await invoice(someone, [{ description: 'Cadeiras', quantity: '4', ...('at' in more && { vat_category: 'RED', vat_percent: more.at }) }])
+    if (paid) await someone.pays([it], paid)
+    const id = crypto.randomUUID()
+    const saved = await someone.ask('PUT', `${someone.company}/drafts/${id}/note`, { series_id: await someone.series(note), date: null, invoice_id: it.id, reason: 'Preço', correction }, { 'If-None-Match': '*' })
+    assert.equal(saved.status, 201, JSON.stringify(saved.body))
+    await someone.goes(`${home(someone)}/rascunhos/${id}/rever`)
+    await someone.title(note === 'NC' ? 'Emitir esta nota de crédito de teste?' : 'Emitir esta nota de débito de teste?')
+    await page.getByText(sentence.replaceAll(' €', '\u00a0€'), { exact: true }).waitFor()
+    if (paid === '40.00') await someone.looksRight('60-com-quanto-fica')
+    if (paid === null && 'everything' in correction) await someone.looksRight(`61-sem-recibo-${correction.everything.units_returned ? 'voltou' : 'sem-voltar'}`)
+    // The server gives the same to whoever opens the invoice after it.
+    const { body: check } = await someone.ask<DraftCheck>('POST', `${someone.company}/drafts/${id}/check`)
+    await issues(someone, note === 'NC' ? 'Emitir nota de crédito de teste' : 'Emitir nota de débito de teste')
+    await someone.title(/emitida$/)
+    const now = await reads(someone, it.id)
+    assert.deepEqual([now.outstanding, now.to_return], [check.invoice_after?.outstanding, check.invoice_after?.to_return])
+  }
+  await someone.leaves()
+})
+
+test('the tax that the customer withheld never came in, so nobody gives it back without asking', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const says = page.getByText('Nesta fatura, o cliente reteve 9,20\u00a0€ de imposto, que não lhe chegaram. Antes de devolver, fale com o contabilista.')
+  const id = crypto.randomUUID()
+  const who = await someone.ask('PUT', `${someone.company}/customers/${id}`, {
+    code: null, nif: null, name: 'Retém E Devolve, Lda.', address: null, city: null, postal_code: null, country: 'PT', is_taxable_person: true,
+  }, { 'If-None-Match': '*' })
+  assert.equal(who.status, 201, JSON.stringify(who.body))
+  const it = await invoice(someone, [{ description: 'Cadeiras', quantity: '4' }], { record: id })
+  await someone.pays([it], '40.00', [{ document_id: it.id, kind: 'IRC', description: 'Artigo 94.º, n.º 1, alínea c), do Código do IRC', amount: '9.20' }])
+  await reviews(someone, await noted(someone, it, { everything: { units_returned: true } }))
+  await page.getByText('Há 49,20\u00a0€ a devolver').waitFor()
+  await says.waitFor()
+  await someone.looksRight('63-imposto-retido')
+  await issues(someone, ISSUE)
+  await someone.title(/emitida$/)
+  await someone.goes(`${home(someone)}/documentos/${it.id}`)
+  await says.waitFor()
+  await someone.leaves()
+})
+
+test('a note with something to correct does not say with how much the invoice stays', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Cadeiras', quantity: '4' }])
+  const id = crypto.randomUUID()
+  const correction = { lines: [{ line_number: 1, change: { returned: { unit_value: null } }, units: '9', description: null, tax_point_date: null }] }
+  const saved = await someone.ask('PUT', `${someone.company}/drafts/${id}/note`, { series_id: await someone.series('NC'), date: null, invoice_id: it.id, reason: 'Devolução', correction }, { 'If-None-Match': '*' })
+  assert.equal(saved.status, 201, JSON.stringify(saved.body))
+  await someone.goes(`${home(someone)}/rascunhos/${id}/rever`)
+  await page.getByText('Corrija a nota para ver com quanto fica a fatura.').waitFor()
+  assert.equal(await page.getByText(/^A fatura fica em/).count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Emitir nota de crédito de teste' }).count(), 0)
+  await someone.leaves()
+})
+
+test('a note of an invoice that was cancelled in the meantime does not send anyone to correct it', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Cadeiras', quantity: '4' }])
+  const id = await noted(someone, it, { everything: { units_returned: true } })
+  const cancelled = await someone.ask('POST', `${someone.company}/documents/${it.id}/cancel`, { reason: 'Fatura repetida', original_printed: false, original_recovered: false, confirmed: [] })
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body))
+  await someone.goes(`${home(someone)}/rascunhos/${id}/rever`)
+  // Why it can't go out is said, and it's the only thing to say: nothing in the note solves it.
+  await page.getByText(/foi anulad[ao]/).first().waitFor()
+  assert.equal(await page.getByText('Corrija a nota').count(), 0)
+  assert.equal(await page.getByRole('button', { name: ISSUE }).count(), 0)
+  await someone.looksRight('62-fatura-anulada')
+  await someone.leaves()
+})
+
+test('if the company stops while nobody knows if a note went out, it says to look before making another one', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Cadeiras', quantity: '4' }])
+  const id = crypto.randomUUID()
+  const saved = await someone.ask('PUT', `${someone.company}/drafts/${id}/note`, { series_id: await someone.series('NC'), date: null, invoice_id: it.id, reason: 'Devolução', correction: { everything: { units_returned: true } } }, { 'If-None-Match': '*' })
+  assert.equal(saved.status, 201, JSON.stringify(saved.body))
+  await someone.goes(`${home(someone)}/rascunhos/${id}/rever`)
+  await someone.title('Emitir esta nota de crédito de teste?')
+  await stopsAfter(someone, '**/issue')
+  await issues(someone, ISSUE)
+  await page.getByRole('heading', { level: 1, name: /^Não sabemos se/ }).waitFor({ timeout: 40_000 })
+  await page.getByRole('heading', { name: 'Não sabemos se a nota saiu. Não faça outra antes de o confirmar.' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Emitir', exact: true }).count(), 0)
+  await page.getByText('Se não estiver, veja outra vez daqui a uns minutos').waitFor()
+  // Nobody makes a note of this invoice anywhere else.
+  assert.equal(await page.getByText('Portal das Finanças').count(), 0)
+  await page.getByRole('link', { name: `Ver ${it.document_number}` }).click()
+  // It did go out.
+  await page.getByText(/^NC FORM2026\//).first().waitFor()
+  await someone.leaves()
+})
+
+test('whoever was issuing a note when the company stopped goes on there once it is open again', async () => {
+  const someone = await Someone.signedIn()
+  const it = await invoice(someone, [{ description: 'Cadeiras', quantity: '4' }])
+  await reviews(someone, await noted(someone, it, { everything: { units_returned: true } }))
+  await goesOnOnceOpen(someone, '**/issue', ISSUE)
+  await someone.title(/^Nota de crédito de teste .* emitida$/)
   await someone.leaves()
 })

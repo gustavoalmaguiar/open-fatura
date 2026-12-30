@@ -12,9 +12,10 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
 | `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
 | `customers`, `products` | Fichas, com a revisão. A de um artigo tem também o preço e o IVA habituais | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
-| `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu | Sim, e apagam-se |
+| `drafts`, `draft_lines`, `draft_payments`, `draft_withholdings` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu. Os de uma venda também têm o que já se recebeu e o que o cliente reteve | Sim, e apagam-se |
 | `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
+| `document_payments`, `document_withholdings` | Só de uma fatura-recibo: como se recebeu, em que dia, e o que o cliente reteve | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `receipts`, `receipt_lines`, `receipt_payments`, `receipt_withholdings` | Recibos emitidos: que documentos liquidam, como se recebeu e o que o cliente reteve | **Nunca** |
 | `receipt_cancellations` | O mesmo que `cancellations`, para os recibos | Nunca. Só se acrescenta |
@@ -135,6 +136,40 @@ O número, a hora, a assinatura e a gravação estão na mesma transação. Se u
 8. **Grava.** Uma função da base de dados insere o documento e as linhas e apaga o rascunho. É a única forma de a aplicação criar um documento.
 
 O programa de assinatura tem 5 segundos para responder. Quem espera pela série desiste ao fim de 10. Cada assinatura usa uma ligação nova, para nunca receber a resposta atrasada de outro documento.
+
+## Emitir uma fatura-recibo
+
+Uma fatura-recibo (`FR`) é uma fatura que diz que já foi paga. Emite-se como as outras, com o mesmo número, a mesma assinatura e a mesma transação. O que tem a mais são os pagamentos e as retenções do rascunho, que passam a dizer sempre quanto e em que dia.
+
+**As tabelas conferem outra vez**, seja quem for a escrever (`check_paid`, em `0034_invoice_receipts.sql`):
+
+- só uma `FR` tem pagamentos, e tem de os ter;
+- pagamentos e retenções dão o total, ao cêntimo;
+- cada pagamento é do dia de cada linha, e nunca depois do documento;
+- não há nenhuma em IVA de caixa;
+- depois de gravada, não aceita mais nenhum.
+
+**O resumo guarda como se pagou, e a assinatura não.** A assinatura só cobre o total. Por isso a verificação volta a somar: se alguém trocar um pagamento e refizer o resumo, o total deixa de bater certo e a empresa pára. Fora da soma, nada o mostra a quem refizer também o resumo: o meio de pagamento, o dia, a lei, o imposto (IRS, IRC ou Selo), a frase da dispensa, ou uma parte que passe do que se recebeu para o que se reteve. É o mesmo que num recibo, e só a assinatura do programa o podia impedir. Os documentos de antes não têm nada disto no resumo, que fica igual.
+
+**Pede três confirmações**, que ficam em `audit_log`:
+
+| Aviso | Quando |
+|---|---|
+| `paid_earlier` | A venda e o pagamento foram antes do documento |
+| `may_pay_invoice` | O cliente tem por receber uma fatura ou nota de débito do mesmo valor. Se é esse dinheiro, a venda ficava faturada duas vezes. |
+| `repeated_payment` | Já há um recibo ou outra fatura-recibo deste cliente, com o mesmo valor recebido e um pagamento no mesmo dia. O que foi anulado não conta |
+
+As duas últimas são escolha nossa, e veem só os últimos 200 documentos e os últimos 200 recibos do cliente: a série fica bloqueada enquanto se procura. Uma dívida mais antiga do que esses não avisa. Também não avisa se duas pessoas emitirem o mesmo dinheiro ao mesmo tempo, em séries diferentes: nenhuma vê a da outra. São só avisos, e prender mais do que a série atrasava todos. A um consumidor final não se perguntam: duas vendas iguais no mesmo dia são normais numa loja.
+
+**Depois de emitida, nada fica por receber.** Uma nota de crédito passa toda para "a devolver". Uma nota de débito é uma dívida à parte, com o seu recibo. Um recibo sobre a própria fatura-recibo é recusado (`paid_when_issued`): era do mesmo dinheiro.
+
+**Se saiu errada** e o original voltou, anula-se e emite-se outra. Se não se recebeu o dinheiro, a nova é uma fatura. Se o original não voltou, credita-se, mas a nova tem de dizer que documento corrige ([Ofício-Circulado n.º 25131/2026](fontes-da-lei.md), 66), e o rascunho não tem onde o escrever. Por isso o programa não manda fazê-lo à mão: diz para falar com o contabilista. Ainda não a troca por outra num só passo (`invoice_receipt_stays`), nem a [recupera](#recuperar-uma-fatura-que-a-cópia-perdeu) se uma cópia a perder. Ver as [dúvidas 5.26 e 5.28](duvidas-at.md).
+
+**No SAF-T** vão `Payment` e `WithholdingTax`, e o total não muda. Uma anulada sai igual, só com o estado `A` ([pergunta 2798](fontes-da-lei.md)). No código QR, o que se reteve vai no campo `P`.
+
+**Retenção e dispensa na mesma fatura-recibo** só combinam se uma parte tiver outra regra ([Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 1). O reembolso de despesas dispensa-se sozinho (alínea b)), e as comissões pela intermediação de contratos nunca se dispensam (alínea a)). O programa avisa (`withheld_and_waived`), não impede, e o papel põe "Na parte restante:" antes da frase da lei. Um recibo ainda não faz nenhuma das duas coisas.
+
+**No papel** lê-se "Pago" e o dia, e "Nada a pagar". Com retenção não se escreve a segunda parte, porque o cliente ainda tem de entregar ao Estado o que reteve. Nunca diz "Este documento não serve de fatura", que é só dos recibos.
 
 ## Corrigir uma fatura
 
@@ -477,6 +512,15 @@ Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acab
 **Repetir um pedido.** Quem cria um rascunho escolhe o identificador. Se a resposta se perder e o pedido for repetido, devolve-se o que já existe. Se o conteúdo for outro, é recusado. Ao gravar é igual: a mesma pessoa pode repetir o mesmo conteúdo com a revisão que tinha.
 
 **Uma nota não passa a fatura.** Gravar uma fatura por cima do rascunho de uma nota apagava o que ela corrige, e por isso é recusado.
+
+**O que já se recebeu.** O rascunho de uma venda pode ter pagamentos e retenções, seja a série de faturas ou de faturas-recibo. Se está tudo pago é a última coisa que se pergunta, e assim o rascunho passa de uma para a outra sem se reescrever nada. As regras estão em `servidor/src/paid.rs`:
+
+- **Só uma fatura-recibo (`FR`) os leva.** Emitir uma fatura com eles é recusado, para não desaparecerem sem ninguém dar por isso. Uma nota nunca os tem, nem no rascunho.
+- **Pagamentos e retenções dão o total, ao cêntimo**, e tem de haver pelo menos um pagamento ([dúvida 5.24](duvidas-at.md)). Um só pagamento pode não dizer o valor, e então é tudo o que falta.
+- **A venda e o pagamento são do mesmo dia.** É o que a AT diz ([perguntas 5813 e 5855](fontes-da-lei.md)): se não coincidirem, passa-se uma fatura e depois um recibo. O dia da venda é o de cada linha. Um adiantamento tem na linha o dia em que se recebeu.
+- **Um documento de um dia posterior aos dois pede confirmação** (`paid_earlier`). Devia ter saído no dia em que se recebeu (Código do IVA, artigo 36.º, n.º 1, alínea c)). Está atrasado, ou vai no lugar de um que se anulou, e o programa não sabe qual ([dúvida 5.25](duvidas-at.md)).
+
+Depois de emitida, valem as regras de [uma fatura-recibo](#emitir-uma-fatura-recibo). Um rascunho sem nada disto fica com a impressão digital que sempre teve.
 
 **Até 2000 linhas.** O [limite de um documento](#imprimir-um-documento-1) vale já ao gravar, com a mesma exceção.
 

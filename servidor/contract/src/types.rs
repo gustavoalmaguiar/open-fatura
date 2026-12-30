@@ -657,6 +657,42 @@ pub struct SaveDraft {
     pub date: Option<Day>,
     pub customer: CustomerChoice,
     pub lines: Vec<SaveDraftLine>,
+    /// What was already received. An invoice-receipt (`FR`) needs all of it, and nothing else can be issued with it. The
+    /// draft of an invoice also keeps it, because whether everything was paid is the last thing that the screen asks,
+    /// and then only `series_id` changes. Before issuing an invoice, the screen takes it out of the draft, and starts the
+    /// receipt with it afterwards.
+    pub payments: Vec<SaveDraftPayment>,
+    pub withholdings: Vec<SaveDraftWithholding>,
+    /// As in `ReceiptContent`.
+    pub waives_withholding: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveDraftPayment {
+    /// `null` while nobody chose.
+    #[serde(deserialize_with = "nullable")]
+    pub mechanism: Option<PaymentMechanism>,
+    /// `null` for all that is left to pay, without what the customer withheld, and only if it's the only payment.
+    #[serde(deserialize_with = "nullable")]
+    pub amount: Option<Decimal>,
+    /// When it was paid, which has to be the day of the sale in every line. `null` for the date of the document.
+    #[serde(deserialize_with = "nullable")]
+    pub date: Option<Day>,
+}
+
+/// As [`Withholding`], but it's always of this document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveDraftWithholding {
+    #[serde(deserialize_with = "nullable")]
+    pub kind: Option<WithholdingKind>,
+    #[serde(deserialize_with = "nullable")]
+    pub description: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub amount: Option<Decimal>,
 }
 
 /// Who the invoice is for. A final consumer has to be chosen, so that nobody issues an invoice
@@ -897,6 +933,30 @@ pub struct Draft {
     /// The invoice that a note corrects.
     pub corrects: Option<DraftCorrection>,
     pub lines: Vec<DraftLine>,
+    /// What was already received, as in `SaveDraft`. Whoever saves the draft sends it back, even if it doesn't show it.
+    pub payments: Vec<DraftPayment>,
+    pub withholdings: Vec<DraftWithholding>,
+    pub waives_withholding: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftPayment {
+    /// One of `PaymentMechanism`, unless something other than the screens wrote it.
+    pub mechanism: Option<String>,
+    /// `null` for all that is left to pay.
+    pub amount: Option<Decimal>,
+    /// `null` for the date of the document.
+    pub date: Option<Day>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftWithholding {
+    /// One of `WithholdingKind`, unless something other than the screens wrote it.
+    pub kind: Option<String>,
+    pub description: Option<String>,
+    pub amount: Option<Decimal>,
 }
 
 /// The invoice of a note, and what other notes already took from it.
@@ -1024,6 +1084,10 @@ pub struct DraftCheck {
     pub lines: Vec<LineAmounts>,
     /// `null` while they can't be calculated, and in a note with a line that asks for more than what is left.
     pub totals: Option<Totals>,
+    /// Only in an invoice-receipt: what the payments have to add up to, already without what the customer withheld. It's
+    /// how much a payment with a `null` amount is, so the screen shows it. `null` while nobody can tell, and if there is
+    /// nothing left to receive.
+    pub to_receive: Option<Decimal>,
     /// Only in a note. `null` in an invoice, without `totals`, and while there is a problem that can change it: in the
     /// lines, in the series or in what the note corrects.
     pub invoice_after: Option<InvoiceAfter>,
@@ -1039,9 +1103,10 @@ pub struct InvoiceAfter {
     pub total: Decimal,
     /// Of the invoice, as `Document` will say it. The same for `to_return`. One of them is always zero.
     pub outstanding: Decimal,
-    /// With what the notes before this one left to give back. It includes the tax that the customer withheld, which they
-    /// didn't pay: nobody gives that back without asking an accountant. Nothing says how much of this it is.
+    /// With what the notes before this one left to give back, and with the tax in `withheld`.
     pub to_return: Decimal,
+    /// As in `Document`: the tax that the customer withheld, which whoever sold never received. The note doesn't change it.
+    pub withheld: Option<Decimal>,
     /// What is still to be received in all of its debit notes. Each one is received by itself, and isn't in
     /// `outstanding`.
     pub outstanding_in_debit_notes: Decimal,
@@ -1076,6 +1141,15 @@ pub enum Warning {
     /// Only when issuing a draft that came with a copy of the database that was put back: it may have been issued after
     /// the copy was made.
     FromACopy,
+    /// Only in an invoice-receipt, as the next two: the sale and the payment were before the date of the document. It was
+    /// due on that day (Código do IVA, article 36(1)(c)).
+    PaidEarlier,
+    /// Our choice: the customer owes an invoice or a debit note of the same amount. If it's that money, the sale would be
+    /// invoiced twice. It looks at the last 200 documents of the customer.
+    MayPayInvoice,
+    /// Our choice: there is already a receipt or another invoice-receipt of this customer, that still counts, with the
+    /// same amount received and a payment on the same day. It looks at the last 200 of each. Never asked of a final consumer.
+    RepeatedPayment,
     /// Only when issuing a receipt, and our choice: there is already another one, that still counts, with
     /// the same document, the same amount in its line and the same date in some payment. Without payments,
     /// it's the date of the receipt. Asking again with the same identifier never gives this.
@@ -1276,10 +1350,34 @@ pub struct Document {
     /// What the credit notes and the receipts have above the total. The program doesn't know if it was
     /// already given back.
     pub to_return: Option<Decimal>,
+    /// The tax that the customer withheld of this invoice, in the receipts that count or in the invoice-receipt itself. `null` if they withheld nothing, and never
+    /// zero.
+    /// Whoever sold never received it, and it's in `to_return` as if they had. So nobody gives it back without asking an
+    /// accountant: how it's put right depends on what the customer did with it, and the program doesn't know that.
+    /// Nothing says how much of `to_return` it is, unless all of the invoice is to return.
+    /// Also `null` where `to_return` is.
+    pub withheld: Option<Decimal>,
+    /// What is still to be received in all the debit notes of this invoice, as in `InvoiceAfter`. Each one is received by
+    /// itself, and isn't in `outstanding`. The screen never adds them up. `null` in a note, and in what was cancelled.
+    pub outstanding_in_debit_notes: Option<Decimal>,
+    /// How it was paid, only in an invoice-receipt (`FR`), as the next two. With what was withheld, it gives the total.
+    pub payments: Vec<Payment>,
+    pub withholdings: Vec<DocumentWithholding>,
+    /// As in `ReceiptContent`.
+    pub waives_withholding: bool,
     /// `null` if it still counts. Whoever shows a cancelled one has to say so.
     pub cancellation: Option<Cancellation>,
     /// Someone already asked for the PDF, so the next one won't be the original.
     pub original_printed: bool,
+}
+
+/// As [`Withholding`], but it's always of the document that has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DocumentWithholding {
+    pub kind: WithholdingKind,
+    pub description: String,
+    pub amount: Decimal,
 }
 
 /// As it was printed, even if the customer changed since then.

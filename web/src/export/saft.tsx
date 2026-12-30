@@ -6,7 +6,7 @@
 // true for one. It has to come before the first real one, with the dates confirmed in the law.
 import { useEffect, useId, useRef, useState } from 'react'
 import { serverNow } from '../call.ts'
-import { usePlaceOf } from '../company/place.tsx'
+import { isOfStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import { dayOf, monthOf } from '../days.ts'
 import { letGo, saveFile } from '../document/pdf.ts'
@@ -127,7 +127,7 @@ export function SaftScreen() {
       if (!answer.ok) {
         setRefusal(answer)
         // The list has to know it too.
-        if (answer.problem?.code === 'company_stopped') reload()
+        if (isOfStopped(answer)) reload()
         return
       }
       const { content, file_name: name } = answer.body
@@ -137,7 +137,10 @@ export function SaftScreen() {
       setGot(name)
     })
   }
-  const isStopped = details.stopped || refusal?.problem?.code === 'company_stopped'
+  const isStopped = details.stopped || isOfStopped(refusal)
+  useOnceOpen(isOfStopped(refusal), () => {
+    if (isOfStopped(refusal)) setRefusal(null)
+  })
   return (
     <main className="page narrow">
       <Title>{text.title}</Title>

@@ -16,6 +16,7 @@ use crate::issue::{
     from_a_copy, is_recent,
 };
 use crate::note::{NoteCorrection, debit_notes};
+use crate::paid::{Examined, Sale};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
 use crate::reading::InvoiceAfter;
 use crate::records::{customer_problems, customer_warnings, product_problems};
@@ -49,6 +50,9 @@ pub struct DraftCheck {
     pub lines: Vec<LineAmounts>,
     /// `None` until every line can be added up, and while a note asks for more than what is left.
     pub totals: Option<DraftTotals>,
+    /// Only in an invoice-receipt: what the payments have to add up to, without what was withheld. It's how much a
+    /// payment without an amount is. `None` while nobody can tell, and if there is nothing left to receive.
+    pub to_receive: Option<String>,
     /// Only in a note with totals, and without problems that can change them. Whoever only issues doesn't ask for it.
     pub invoice_after: Option<InvoiceAfter>,
 }
@@ -206,26 +210,48 @@ impl Issuer {
         }
         found.check_what_is_left(shown, &series.kind);
         let sums = found.add_up(shown);
+        let date = shown.date.as_deref().or(shown.today.as_deref());
+        let days = shown.lines.iter().map(|it| it.tax_point_date.as_deref());
+        let paid = Sale {
+            kind: &series.kind,
+            cash_vat: shown.cash_vat,
+            date: date.unwrap_or_default(),
+            today: series.today(),
+            days: days.collect(),
+            gross: sums.as_ref().map(|it| it.gross),
+        };
+        let paid = match &shown.replaces {
+            None => shown.paid.examine(&paid),
+            // Its series is already refused, and nobody could write the payments.
+            Some(_) => Examined::default(),
+        };
+        for problem in paid.problems {
+            found.push(problem);
+        }
 
         // The rest of what issuing does, with the draft as it is. If it already has a problem, only what
         // is still right, in a note that has nothing else wrong.
         let id = open.saved.id;
+        let mut same = Vec::new();
         if found.problems.is_empty() {
             tx.execute("savepoint rehearsal").await?;
             let result = self
                 .rehearse(&mut tx, &series, last.as_ref(), company, id, shown)
                 .await;
             tx.execute(FORGET).await?;
-            if let Err(error) = result {
-                found.push(explain(error)?);
+            match result {
+                Ok(warnings) => same = warnings,
+                Err(error) => found.push(explain(error)?),
             }
         }
 
         let mut warnings: Vec<_> = to_confirm.into_iter().map(FieldProblem::from).collect();
-        if let Some(date) = shown.date.as_deref().or(shown.today.as_deref()) {
+        if let Some(date) = date {
             warnings.extend(unusual_rates(shown, date));
         }
         warnings.extend(from_a_copy(&mut tx, id).await?);
+        warnings.extend(paid.warnings);
+        warnings.extend(same);
         // The same that issuing asks for. Nobody has to confirm any of the others.
         let to_confirm = DocumentWarning::among(&warnings);
         warnings.extend(free_lines(shown));
@@ -265,6 +291,7 @@ impl Issuer {
             problems: found.problems,
             warnings,
             to_confirm,
+            to_receive: paid.to_receive.map(|it| it.to_string()),
             totals: sums.map(|sums| {
                 let settled = settled(&shown.motor_lines().unwrap_or_default(), &sums, true);
                 DraftTotals {
@@ -284,7 +311,7 @@ impl Issuer {
         Ok((tx, check))
     }
 
-    /// Everything that issuing does before signing, except for locking.
+    /// Everything that issuing does before signing, except for locking. Gives what may be the same money again.
     async fn rehearse(
         &self,
         tx: &mut PgConnection,
@@ -293,16 +320,24 @@ impl Issuer {
         company: Uuid,
         id: Uuid,
         draft: &Draft,
-    ) -> Result<(), IssueError> {
+    ) -> Result<Vec<FieldProblem>, IssueError> {
         draft.check_corrections()?;
         let lines = draft.motor_lines()?;
         let totals = draft.totals(&lines).map_err(SaftError::from)?;
-        let (mut document, _) = self
+        let (mut document, mut warnings) = self
             .compose(tx, series, last, company, id, draft, &lines, &totals)
             .await?;
         // It has the shape of a signature, to see if the QR code has room for the rest.
         document.signature = format!("{}=", "A".repeat(171));
-        check_qr(&document, &totals, series.mode)
+        check_qr(&document, &totals, series.mode)?;
+        // Whoever asks already has the others.
+        warnings.retain(|it| {
+            matches!(
+                it.code,
+                ProblemCode::MayPayInvoice | ProblemCode::RepeatedPayment
+            )
+        });
+        Ok(warnings)
     }
 }
 
@@ -361,6 +396,7 @@ fn explain(error: IssueError) -> Result<FieldProblem, IssueError> {
 fn our_name(field: &str) -> Option<&'static str> {
     Some(match field {
         "InvoiceDate" => "date",
+        "Payment" => "payments",
         "CustomerID" => "customer.code",
         "CustomerTaxID" => "customer.nif",
         "CompanyName" => "customer.name",
@@ -394,8 +430,13 @@ impl Found {
         if series.closed {
             self.add(ProblemCode::SeriesClosed, None, "series_id");
         }
-        let is_known = series.kind == InvoiceType::Invoice.code() || is_note(&series.kind);
-        if !is_known {
+        let sales = [InvoiceType::Invoice, InvoiceType::InvoiceReceipt];
+        let is_sale = sales.iter().any(|it| it.code() == series.kind);
+        let is_known = is_sale || is_note(&series.kind);
+        // One in the place of another never says how it was paid (`replace.rs`).
+        if draft.replaces.is_some() && series.kind == InvoiceType::InvoiceReceipt.code() {
+            self.add(ProblemCode::WrongSeries, None, "series_id");
+        } else if !is_known {
             self.add(ProblemCode::UnsupportedType, None, "series_id");
         } else if is_note(&series.kind) != draft.corrects.is_some() {
             self.add(ProblemCode::WrongSeries, None, "series_id");

@@ -6,7 +6,8 @@ import { Button } from '../parts/button.tsx'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { t } from '../texts/index.ts'
 import { Conflict, whoChanged } from './conflict.tsx'
-import type { Found } from './found.ts'
+import { Stopped } from './doubt.tsx'
+import { at, type Found } from './found.ts'
 import type { OpenDraft, OpenState } from './open.ts'
 
 /** The title of the list of what is missing, to go there. */
@@ -23,11 +24,17 @@ type Props = {
 }
 
 export function Notices({ draft, state, refusal, cannotReview, shown, onReview, onGo }: Props) {
-  const { userCode } = usePlaceOf()
-  const { written, saving, isCurrent, wasTried } = state
+  const { userCode, details } = usePlaceOf()
+  const { written, saving, isCurrent, wasTried, mayBeOut } = state
+  const isStopped = mayBeOut && (details.stopped || (state.checked?.check.problems ?? []).some((it) => it.code === 'company_stopped'))
   return (
     <>
-      {state.wasLost && (
+      {isStopped && (
+        <div id={at.stopped} tabIndex={-1}>
+          <Stopped mayBeOut what="invoice" see={{ draft: draft.id }} />
+        </div>
+      )}
+      {state.wasLost && !isStopped && (
         <Notice title={t.review.unknown}>
           <p>{t.review.unknownInDraft}</p>
         </Notice>

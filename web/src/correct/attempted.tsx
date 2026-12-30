@@ -46,13 +46,15 @@ export function Attempted({ id, number, attempt, onReload }: Props) {
     if (isWorking) return
     setWorking(true)
     setRefusal(null)
+    // Of when it was asked: with a slow answer it could have been done in the meantime.
+    const hour = t.hour(Date.now() / 1000, details.time_zone)
     const answer: AnyAnswer<Document | Receipt> = isOfReceipt
       ? await ask((entry) => requests.getReceipt(entry, company, id))
       : await ask((entry) => requests.getDocument(entry, company, place.id))
     setWorking(false)
     if (answer.ok && isDone(answer.body)) return shelf.setAttempt(id, { ...attempt, state: 'done' })
     // A note that isn't a document yet is `not_found`, and that's an answer.
-    if (answer.ok || answer.problem?.code === 'not_found') return setSeenAt(t.hour(Date.now() / 1000, details.time_zone))
+    if (answer.ok || answer.problem?.code === 'not_found') return setSeenAt(hour)
     setRefusal(answer)
   }
   /** What is in the way comes off, and what there is now is read before anyone chooses. */

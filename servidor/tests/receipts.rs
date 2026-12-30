@@ -343,6 +343,31 @@ impl Receipts {
         self.it.try_issue(draft).await.unwrap()
     }
 
+    /// The same sale, in an invoice-receipt. The customer paid it, less what they withheld.
+    async fn paid_at_reduced_rate(&mut self, series: Uuid, withheld: Option<&str>) -> Document {
+        let company = self.it.company.clone();
+        let (id, draft) = (company.id, company.draft(&mut self.it.app).await);
+        let mut paid = format!(
+            "update draft_lines set vat_category = 'RED', vat_percent = 6 where draft_id = '{draft}';
+             insert into draft_payments (company_id, draft_id, line_number, mechanism)
+                 values ('{id}', '{draft}', 1, 'TB');"
+        );
+        if let Some(withheld) = withheld {
+            paid += &format!(
+                "insert into draft_withholdings
+                         (company_id, draft_id, line_number, kind, description, amount)
+                     values ('{id}', '{draft}', 1, 'IRS', 'Artigo 101.º do Código do IRS', {withheld});"
+            );
+        }
+        paid += &format!("update drafts set series_id = '{series}' where id = '{draft}'");
+        company.run(&mut self.it.app, &paid).await.unwrap();
+        // It may ask if this is the same money as in one before.
+        let check = self.it.issuer.check_draft(company.id, &company.ana, draft);
+        let confirmed = check.await.unwrap().to_confirm;
+        let issued = self.it.try_issue_confirming(draft, &confirmed).await;
+        issued.unwrap()
+    }
+
     async fn verify(&self) -> Vec<String> {
         self.it.checker.verify(self.it.company.id).await.unwrap()
     }
@@ -1156,6 +1181,64 @@ async fn only_an_administrator_cancels_a_receipt() {
     );
     assert_eq!(company.get::<i64>(&mut app, &logged).await, 1);
     assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Nobody corrects what someone changed by cancelling it.
+#[tokio::test]
+async fn a_changed_receipt_is_not_cancelled() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    it.tamper("update receipts set customer_name = 'Outro'")
+        .await;
+    let result = it.cancel(&receipt).await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    assert_eq!(it.count("receipt_cancellations").await, 0);
+    assert!(it.it.is_stopped().await);
+}
+
+#[tokio::test]
+async fn a_stopped_company_does_not_cancel_a_receipt() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let before = it.receive(&invoice, "1").await;
+    let receipt = it.receive(&invoice, "2").await;
+    let cancellation = it.cancel(&before).await.unwrap();
+    let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
+    it.it.company.run(&mut it.it.app, stop).await.unwrap();
+    let result = it.cancel(&receipt).await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    // What was already done can still be seen.
+    assert_eq!(it.cancel(&before).await.unwrap(), cancellation);
+}
+
+/// Otherwise nobody could tell that it's not the program that is wrong about the time.
+#[tokio::test]
+async fn a_clock_that_is_behind_is_confirmed_before_cancelling_a_receipt() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    it.tamper("update series set last_saved_at = now() + interval '1 hour' where kind = 'RG'")
+        .await;
+    let result = it.cancel(&receipt).await;
+    let asks = matches!(
+        &result,
+        Err(IssueError::NeedsConfirmation { warnings, .. }) if *warnings == [Warning::ClockBehind]
+    );
+    assert!(asks, "{result:?}");
+    let company = it.it.company.clone();
+    let request = CancelReceiptRequest {
+        confirmed: &[Warning::ClockBehind],
+        ..it.cancel_request(receipt.id, &company.chefe)
+    };
+    it.it.issuer.cancel_receipt(request).await.unwrap();
+    let logged = format!(
+        "select count(*) from audit_log where user_code = 'chefe'
+             and action = 'confirmed a clock that is behind' and details ->> 'document_id' = '{}'",
+        receipt.id
+    );
+    let app = &mut it.it.app;
+    assert_eq!(company.get::<i64>(app, &logged).await, 1);
 }
 
 /// Otherwise it could be saved after another request read the clock, and that one would say that the clock is
@@ -2113,6 +2196,7 @@ fn after(amounts: [&str; 4]) -> Option<InvoiceAfter> {
         total,
         outstanding,
         to_return,
+        withheld: None,
         outstanding_in_debit_notes: debits,
     })
 }
@@ -2190,6 +2274,126 @@ async fn whoever_writes_a_note_knows_what_the_invoice_has_after_it() {
     assert_eq!(checked.invoice_after, None);
 }
 
+/// Each debit note is received by itself, so the invoice says how much is missing in all of them. It's the same that anyone
+/// gets by adding up what each one says.
+#[tokio::test]
+async fn an_invoice_says_what_is_outstanding_in_its_debit_notes() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let invoice = it.at_reduced_rate().await;
+    let shown = async |document: Uuid| {
+        let shown = issuer.document(company.id, &company.ana, document).await;
+        shown.unwrap()
+    };
+    let all = async |notes: &[&Document]| {
+        let mut sum = Decimal::new(0, 2);
+        for note in notes {
+            let note = shown(note.id).await;
+            assert_eq!(note.outstanding_in_debit_notes, None);
+            sum += parse_decimal(&note.outstanding.unwrap()).unwrap();
+        }
+        let found = shown(invoice.id).await.outstanding_in_debit_notes;
+        assert_eq!(found.as_deref(), Some(&*sum.to_string()));
+        sum.to_string()
+    };
+    assert_eq!(all(&[]).await, "0.00");
+    // Two units that cost 2.00 more, and the VAT of the first line. Their amounts are added up in two ways.
+    let more = [(2, "2", "2")];
+    let more = company.note(&mut it.it.app, debit, invoice.id, &more).await;
+    let more = it.issue_note(more).await.unwrap();
+    assert_eq!(all(&[&more]).await, "4.24");
+    let vat = it.correct_vat(debit, &invoice, &[(1, "NOR", "23")]).await;
+    assert_eq!(all(&[&more, &vat]).await, "6.79");
+    // Paid in part, and then whole.
+    it.receive(&more, "1.24").await;
+    assert_eq!(all(&[&more, &vat]).await, "5.55");
+    let rest = it.receive(&vat, "2.55").await;
+    assert_eq!(all(&[&more, &vat]).await, "3.00");
+    it.cancel(&rest).await.unwrap();
+    company.cancel(&issuer, vat.id, "Engano").await.unwrap();
+    assert_eq!(all(&[&more]).await, "3.00");
+
+    // Nobody receives of these.
+    let cancelled = it.it.issue().await;
+    let credit = it.credit(&cancelled, "1").await.unwrap();
+    assert_eq!(shown(credit.id).await.outstanding_in_debit_notes, None);
+    company.cancel(&issuer, credit.id, "Engano").await.unwrap();
+    company
+        .cancel(&issuer, cancelled.id, "Engano")
+        .await
+        .unwrap();
+    assert_eq!(shown(cancelled.id).await.outstanding_in_debit_notes, None);
+}
+
+/// What the customer withheld never came in, and it's in what there is to give back. Whoever sold has to know how much.
+#[tokio::test]
+async fn says_how_much_was_withheld_of_each_document() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let (one, other) = (it.it.issue().await, it.it.issue().await);
+    let shown = async |document: Uuid| {
+        let shown = issuer.document(company.id, &company.ana, document).await;
+        let shown = shown.unwrap();
+        (shown.to_return, shown.withheld)
+    };
+    let nothing = |amount: &str| (Some(amount.to_string()), None);
+    assert_eq!(shown(one.id).await, nothing("0.00"));
+    // One receipt of the two, and each one has its own. Then another one, and one that was cancelled.
+    let mut content = it.content(&[(&one, "80"), (&other, "90")]);
+    content.withholdings = vec![
+        withheld(one.id, "20"),
+        withheld(other.id, "10.50"),
+        ReceiptWithholding {
+            kind: "IS".into(),
+            description: "17.3.1".into(),
+            ..withheld(one.id, "1.25")
+        },
+    ];
+    it.issue(&content).await.unwrap();
+    let more = |document: &Document, received, amount| ReceiptContent {
+        withholdings: vec![withheld(document.id, amount)],
+        ..it.content(&[(document, received)])
+    };
+    it.issue(&more(&one, "2", "3")).await.unwrap();
+    let cancelled = it.issue(&more(&one, "1", "4")).await.unwrap().receipt;
+    let with = |returned: &str, amount: &str| (Some(returned.into()), Some(amount.into()));
+    assert_eq!(shown(one.id).await, with("0.00", "28.25"));
+    it.cancel(&cancelled).await.unwrap();
+    assert_eq!(shown(one.id).await, with("0.00", "24.25"));
+    assert_eq!(shown(other.id).await, with("0.00", "10.50"));
+
+    // The check of a note says it before, and it's the same afterwards, as `issue_note` compares.
+    let all = [(1, "1.5", "10.01"), (2, "2", "45")];
+    let note = company.note(&mut it.it.app, credit, one.id, &all).await;
+    let check = issuer.check_draft(company.id, &company.ana, note).await;
+    let after = check.unwrap().invoice_after.unwrap();
+    assert_eq!(
+        (&*after.to_return, after.withheld),
+        ("106.25", Some("24.25".into()))
+    );
+    let note = it.issue_note(note).await.unwrap();
+    assert_eq!(shown(one.id).await, with("106.25", "24.25"));
+    assert_eq!(shown(note.id).await, (None, None));
+
+    // Each debit note is received by itself.
+    let lines = [(1, "1", "10")];
+    let added = company.note(&mut it.it.app, debit, other.id, &lines).await;
+    let added = it.issue_note(added).await.unwrap();
+    assert_eq!(shown(added.id).await, nothing("0.00"));
+    let content = ReceiptContent {
+        withholdings: vec![withheld(added.id, "2.30")],
+        ..it.content(&[(&added, "10")])
+    };
+    it.issue(&content).await.unwrap();
+    assert_eq!(shown(added.id).await, with("0.00", "2.30"));
+    assert_eq!(shown(other.id).await, with("0.00", "10.50"));
+}
+
 /// In the wrong kind of series, a correction of VAT would go the other way. Whoever sees an amount has to be able to
 /// trust it, so there is none until the lines are right.
 #[tokio::test]
@@ -2260,11 +2464,11 @@ async fn the_check_of_a_note_works_out_what_is_owed_only_once() {
     assert_eq!(calls, [1, 1]);
 }
 
-/// `document_balance` as it was before 0090_balances.sql, which worked out each document by itself. Slow, but simpler.
+/// `document_balance` as it was before 0035_balances.sql, which worked out each document by itself. Slow, but simpler.
 fn balance_of_each() -> String {
-    let before = include_str!("../migrations/0013_receipts.sql");
+    let before = include_str!("../migrations/0034_invoice_receipts.sql");
     let (_, from) = before
-        .split_once("create function document_balance(")
+        .split_once("create or replace function document_balance(")
         .unwrap();
     let (body, _) = from.split_once("end $$;").unwrap();
     format!("create function balance_of_each({body}end $$;")
@@ -2297,16 +2501,12 @@ async fn an_invoice_with_many_notes_is_read_once() {
         let issuer = Issuer::new(pool.clone(), keys, signer, common::producer());
         let issuer = issuer.await.unwrap();
         let (company, ana) = (company.id, &company.ana);
-        for asks in ["document", "documents", "outstanding"] {
+        for asks in ["document", "outstanding"] {
             let before = it.it.rows_read_by(&pool).await;
             match asks {
                 "document" => {
                     let shown = issuer.document(company, ana, invoice.id).await;
                     assert_eq!(shown.unwrap().outstanding.unwrap(), "111.32");
-                }
-                "documents" => {
-                    let page = issuer.list_documents(company, ana, None, None, 20).await;
-                    assert_eq!(page.unwrap().items.len(), 20);
                 }
                 _ => {
                     let page = issuer
@@ -2318,10 +2518,51 @@ async fn an_invoice_with_many_notes_is_read_once() {
             reads.push((half, asks, it.it.rows_read_by(&pool).await - before));
         }
     }
-    let (few, many) = reads.split_at(3);
+    let (few, many) = reads.split_at(2);
     let is_twice =
         |((_, _, few), (_, _, many)): (&(_, _, i64), &(_, _, i64))| (1..few * 5 / 2).contains(many);
     assert!(few.iter().zip(many).all(is_twice), "{reads:?}");
+
+    // A page with all of them. In a company with so little, Postgres would read all of it for each one.
+    let without_triggers = "set session_replication_role = replica";
+    admin.execute(without_triggers).await.unwrap();
+    for (table, change) in [
+        (
+            "documents",
+            "'id', {id}, 'number', n + 100, 'saved_at', to_timestamp(n)",
+        ),
+        ("document_lines", "'document_id', {id}"),
+    ] {
+        let change = change.replace("{id}", "lpad(to_hex(n), 32, '0')");
+        let copies = format!(
+            "insert into {table}
+             select copy.* from (
+                     select * from {table} where '{}' in (to_jsonb({table}) ->> 'id', to_jsonb({table}) ->> 'document_id')
+                     limit 1
+                 ) as one, generate_series(1, 5000) n,
+                 jsonb_populate_record(null::{table}, to_jsonb(one) || jsonb_build_object({change})) as copy",
+            invoice.id
+        );
+        assert_eq!(company.run(&mut admin, &copies).await.unwrap(), 5000);
+    }
+    admin.execute("vacuum analyze").await.unwrap();
+    admin.execute(TELL_WHAT_IT_READ).await.unwrap();
+    let pool = it.it.server.pool_of(APP, 1).await;
+    let keys = Keys::from([(1, it.it.signing.key())]);
+    let signer = it.it.signing.program();
+    let issuer = Issuer::new(pool.clone(), keys, signer, common::producer());
+    let issuer = issuer.await.unwrap();
+    let before = it.it.rows_read_by(&pool).await;
+    let page = issuer.list_documents(company.id, &company.ana, None, None, 49);
+    let page = page.await.unwrap();
+    assert_eq!(page.items.last().unwrap().id, invoice.id);
+    let rows = it.it.rows_read_by(&pool).await - before;
+    // What the invoice reads by itself, and a few of each one.
+    let (_, _, by_itself) = many[0];
+    assert!(
+        (by_itself..by_itself * 5).contains(&rows),
+        "{rows} rows, {reads:?}"
+    );
 }
 
 /// Notes of every kind, receipts and cancellations, in any order. [`Receipts::issue_note`] compares each one with what is
@@ -2333,6 +2574,7 @@ async fn whatever_came_before_a_note_the_invoice_has_what_its_check_said() {
     let issuer = Arc::clone(&it.it.issuer);
     let debit = company.add_series(&mut it.it.app, "ND", "D").await;
     let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    let paid = company.add_series(&mut it.it.app, "FR", "P").await;
     let mut state = 7_u64;
     let mut any = |below: usize| {
         state = state
@@ -2358,8 +2600,13 @@ async fn whatever_came_before_a_note_the_invoice_has_what_its_check_said() {
         where (select array_agg(b order by b) from document_balance(a.id, a.receipt) b)
             is distinct from (select array_agg(b order by b) from balance_of_each(a.id, a.receipt) b)";
     let (mut notes, mut returns, mut in_both, mut cancelled) = (0, 0, 0, 0);
-    for _ in 0..4 {
-        let invoice = it.at_reduced_rate().await;
+    let mut returns_of_paid = 0;
+    for round in 0..7 {
+        let invoice = match round {
+            4 | 5 => it.paid_at_reduced_rate(paid, None).await,
+            6 => it.paid_at_reduced_rate(paid, Some("26.25")).await,
+            _ => it.at_reduced_rate().await,
+        };
         let mut issued = vec![invoice.clone()];
         let mut received = Vec::new();
         for _ in 0..22 {
@@ -2410,14 +2657,38 @@ async fn whatever_came_before_a_note_the_invoice_has_what_its_check_said() {
         assert_eq!(company.get::<i64>(&mut it.it.app, differ).await, 0);
         notes += issued.len() - 1;
         let last = it.it.invoice_as_read(invoice.id).await;
-        returns += usize::from(last.to_return != "0.00");
+        let to_return = usize::from(last.to_return != "0.00");
+        if invoice.document_number.starts_with("FR ") {
+            assert_eq!(last.outstanding, "0.00");
+            returns_of_paid += to_return;
+        } else {
+            returns += to_return;
+        }
         in_both += usize::from(last.outstanding_in_debit_notes != "0.00");
     }
     // If it stops trying them, it proves nothing.
     assert!(
-        notes > 20 && cancelled > 8 && returns > 0 && in_both > 0,
-        "{notes} {cancelled} {returns} {in_both}"
+        notes > 20 && cancelled > 8 && returns > 0 && returns_of_paid > 0 && in_both > 0,
+        "{notes} {cancelled} {returns} {returns_of_paid} {in_both}"
     );
+
+    // One that was credited whole, with and without the VAT that a note added, and one that was cancelled.
+    for (corrected, withheld) in [(true, None), (false, Some("26.25"))] {
+        let invoice = it.paid_at_reduced_rate(paid, withheld).await;
+        if corrected {
+            it.correct_vat(debit, &invoice, &[(1, "NOR", "23")]).await;
+        }
+        let whole = [(1, "1.5", "10.01"), (2, "2", "45")];
+        let whole = company
+            .note(&mut it.it.app, credit, invoice.id, &whole)
+            .await;
+        it.issue_note(whole).await.unwrap();
+        // All that came in. The VAT that the note added was never paid.
+        assert_eq!(it.balance(&invoice).await, "111.32 111.32 0.00 111.32");
+    }
+    let wrong = it.paid_at_reduced_rate(paid, None).await;
+    company.cancel(&issuer, wrong.id, "Engano").await.unwrap();
+    assert_eq!(company.get::<i64>(&mut it.it.app, differ).await, 0);
 }
 
 /// Someone corrected the rate by mistake, and corrected it back. The invoice was right, and may be paid.

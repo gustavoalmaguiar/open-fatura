@@ -307,6 +307,10 @@ fn read(document: &Value) -> Result<Document, String> {
     if signed != Ok(document.number.to_string().as_str()) {
         return Err(format!("{name}: the number isn't the one that was signed"));
     }
+    // The total is signed, and how it was paid isn't. Someone who knows this code could work out the hash again.
+    if !document.is_paid_as_it_says() {
+        return Err(format!("{name}: what was paid isn't its total"));
+    }
     Ok(document)
 }
 
@@ -1008,10 +1012,10 @@ async fn first_line_left_behind(tx: &mut PgConnection) -> Result<Option<String>,
              and (n.id is null or (l.corrects_document_id is not null and i.id is null))
          limit 1",
     )
-    .fetch_optional(tx)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
-        return Ok(None);
+        return first_payment_left_behind(tx).await;
     };
     let document: Option<Uuid> = row.try_get("document_id")?;
     let document = document.unwrap_or_default();
@@ -1024,6 +1028,25 @@ async fn first_line_left_behind(tx: &mut PgConnection) -> Result<Option<String>,
         }
         None => format!("the document {document} is gone, but not its lines"),
     }))
+}
+
+/// The same for how an invoice-receipt was paid.
+async fn first_payment_left_behind(tx: &mut PgConnection) -> Result<Option<String>, sqlx::Error> {
+    let document: Option<Option<Uuid>> = sqlx::query_scalar(
+        "select p.document_id from (
+             select document_id from document_payments where company_id = current_company()
+             union all
+             select document_id from document_withholdings where company_id = current_company()
+         ) p
+         where not exists (
+             select from documents d where d.company_id = current_company() and d.id = p.document_id
+         )
+         limit 1",
+    )
+    .fetch_optional(tx)
+    .await?;
+    let document = document.map(Option::unwrap_or_default);
+    Ok(document.map(|it| format!("the document {it} is gone, but not how it was paid")))
 }
 
 /// Looks for what each document or receipt can only have once, and for one that is there twice, or a series.

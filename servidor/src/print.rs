@@ -4,7 +4,8 @@ use crate::document::{Document, DocumentLine, Issued, Settled, kind_of, totals_a
 use crate::integrity::Stored;
 use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
 use crate::mode::Mode;
-use crate::receipt::{IssuedReceipt, Receipt, StoredReceipt, is_item};
+use crate::paid::withholds_income;
+use crate::receipt::{IssuedReceipt, Receipt, ReceiptPayment, StoredReceipt, is_item, sum};
 use crate::recover::OriginalError;
 use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
@@ -302,12 +303,14 @@ impl Issuer {
             Kind::Document => {
                 let stored: Option<Json<Stored>> = row.try_get("issued")?;
                 let Json(stored) = stored.ok_or(IssueError::NotFound)?;
-                stored.check(&self.keys).map(Paper::Document)
+                let issued = stored.check(&self.keys);
+                issued.map(|it| Paper::Document(Box::new(it)))
             }
             Kind::Receipt => {
                 let stored: Option<Json<StoredReceipt>> = row.try_get("issued")?;
                 let Json(stored) = stored.ok_or(IssueError::NotFound)?;
-                stored.check(&self.keys).map(Paper::Receipt)
+                let issued = stored.check(&self.keys);
+                issued.map(|it| Paper::Receipt(Box::new(it)))
             }
         };
         let paper = match checked {
@@ -383,8 +386,8 @@ impl Issuer {
 }
 
 enum Paper {
-    Document(Issued),
-    Receipt(IssuedReceipt),
+    Document(Box<Issued>),
+    Receipt(Box<IssuedReceipt>),
 }
 
 impl Paper {
@@ -473,8 +476,8 @@ fn printed(signature: &str) -> Result<String, IssueError> {
 /// for every document of the program (Despacho n.º 8632/2014, 1.2 and 2.2, and Portaria n.º 195/2020), the ones that
 /// waive the tax (Código do IRS, article 101-B(2)), and what makes it a receipt: who received what, and for what.
 fn receipt_sheet(receipt: &Receipt, mode: Mode, notices: Vec<String>) -> Result<Sheet, IssueError> {
-    let taxes = by_tax(receipt)?;
-    let withheld = in_words(&taxes, receipt.lines.len());
+    let taxes = by_tax(&kept_in(receipt)?)?;
+    let withheld = in_words(&taxes, receipt.lines.len(), ASK_FOR_EACH);
     sheet_with(receipt, mode, notices, withheld)
 }
 
@@ -484,7 +487,7 @@ fn receipt_sheet_with_lists(
     mode: Mode,
     notices: Vec<String>,
 ) -> Result<Option<Sheet>, IssueError> {
-    let taxes = by_tax(receipt)?;
+    let taxes = by_tax(&kept_in(receipt)?)?;
     if always_fits(&taxes, receipt.lines.len()) {
         return Ok(None);
     }
@@ -517,16 +520,7 @@ fn sheet_with(
     // Also when nothing did, because the total alone looks like what came in.
     let received = euros(&receipt.totals().received)?;
     withheld.after_total.push(("Recebido".into(), received));
-    let mut payments = Vec::with_capacity(receipt.payments.len());
-    for payment in &receipt.payments {
-        // They can go under the documents, and can't look like some more of them.
-        let name = format!(
-            "Recebido {}, {}",
-            mechanism(&payment.mechanism)?,
-            payment.date
-        );
-        payments.push((name, euros(&payment.amount)?));
-    }
+    let payments = ways(&receipt.payments)?;
     let settled = match receipt.withholdings.is_empty() {
         true => "Pago neste recibo",
         false => "Liquidado neste recibo",
@@ -572,6 +566,10 @@ const MOST_EACH: usize = 3;
 
 /// Whoever has the paper doesn't have the program.
 const ASK_FOR_EACH: &str = "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.";
+
+/// The same for an invoice-receipt, which is about itself. It has the laws and the sum, and not how much is by each.
+const ASK_FOR_EACH_LAW: &str =
+    "O valor retido por cada lei pode ser pedido a quem emitiu esta fatura-recibo.";
 
 /// What was withheld by a law: what the receipt has of it, what the paper says, the sum, and how much of each document.
 struct ByLaw<'a> {
@@ -619,19 +617,50 @@ struct Withheld {
     lists: Vec<List>,
 }
 
-fn by_tax(receipt: &Receipt) -> Result<Vec<ByTax<'_>>, IssueError> {
+/// How it was paid, and when.
+fn ways(payments: &[ReceiptPayment]) -> Result<Vec<(String, String)>, IssueError> {
+    let ways = payments.iter().map(|payment| {
+        // They can go under the documents, and can't look like some more of them.
+        let mechanism = mechanism(&payment.mechanism)?;
+        let name = format!("Recebido {mechanism}, {}", payment.date);
+        Ok((name, euros(&payment.amount)?))
+    });
+    ways.collect()
+}
+
+/// Something that was withheld, and of which document.
+struct Kept<'a> {
+    kind: &'a str,
+    law: &'a str,
+    amount: &'a str,
+    number: &'a str,
+}
+
+fn kept_in(receipt: &Receipt) -> Result<Vec<Kept<'_>>, IssueError> {
+    let kept = receipt.withholdings.iter().map(|withheld| {
+        let mut lines = receipt.lines.iter();
+        let line = lines.find(|it| it.document_id == withheld.document_id);
+        let line = line.ok_or(SaftError::InvalidField("OriginatingON"))?;
+        Ok(Kept {
+            kind: &withheld.kind,
+            law: &withheld.description,
+            amount: &withheld.amount,
+            number: &line.document_number,
+        })
+    });
+    kept.collect()
+}
+
+fn by_tax<'a>(all: &[Kept<'a>]) -> Result<Vec<ByTax<'a>>, IssueError> {
     let mut taxes = Vec::new();
     for (kind, tax) in [("IRS", "IRS"), ("IRC", "IRC"), ("IS", "Imposto do Selo")] {
         let mut sum = Decimal::ZERO;
         let mut laws: Vec<ByLaw<'_>> = Vec::new();
-        for withheld in receipt.withholdings.iter().filter(|it| it.kind == kind) {
-            let amount = decimal(&withheld.amount, "WithholdingTaxAmount")?;
+        for withheld in all.iter().filter(|it| it.kind == kind) {
+            let amount = decimal(withheld.amount, "WithholdingTaxAmount")?;
             sum = add(sum, amount)?;
-            let mut lines = receipt.lines.iter();
-            let line = lines.find(|it| it.document_id == withheld.document_id);
-            let line = line.ok_or(SaftError::InvalidField("OriginatingON"))?;
-            let number = line.document_number.replace(' ', "\u{a0}");
-            let law = &*withheld.description;
+            let number = withheld.number.replace(' ', "\u{a0}");
+            let law = withheld.law;
             let text = match kind == "IS" && is_item(law) {
                 true => format!("verba {law}"),
                 // An older receipt can have another text, and comes out as it did the first time.
@@ -670,7 +699,7 @@ fn always_fits(taxes: &[ByTax<'_>], documents: usize) -> bool {
 }
 
 /// For any program: what is of each document if there is always room for it, and whom to ask if not.
-fn in_words(taxes: &[ByTax<'_>], documents: usize) -> Withheld {
+fn in_words(taxes: &[ByTax<'_>], documents: usize, ask: &str) -> Withheld {
     let has_each = always_fits(taxes, documents);
     let mut withheld = Withheld::default();
     for tax in taxes {
@@ -683,8 +712,7 @@ fn in_words(taxes: &[ByTax<'_>], documents: usize) -> Withheld {
         }
     }
     if !has_each {
-        let ask = (ASK_FOR_EACH.into(), String::new());
-        withheld.after_total.push(ask);
+        withheld.after_total.push((ask.into(), String::new()));
     }
     withheld
 }
@@ -726,9 +754,11 @@ fn of_each_document(laws: &[ByLaw<'_>]) -> Vec<String> {
                 all.iter().map(each).collect::<Vec<_>>().join("; ")
             }
         };
-        match has_several {
-            true => format!("Lei {place}: {} ({each})", unbroken(law.sum)),
-            false => each,
+        match (has_several, &*each) {
+            // An invoice-receipt doesn't give its own number.
+            (true, "") => format!("Lei {place}: {}", unbroken(law.sum)),
+            (true, each) => format!("Lei {place}: {} ({each})", unbroken(law.sum)),
+            (false, _) => each,
         }
     };
     (1..).zip(laws).map(of_law).collect()
@@ -766,6 +796,7 @@ fn mechanism(code: &str) -> Result<&'static str, SaftError> {
 fn title(kind: InvoiceType) -> Option<&'static str> {
     match kind {
         InvoiceType::Invoice => Some("Fatura"),
+        InvoiceType::InvoiceReceipt => Some("Fatura-recibo"),
         InvoiceType::CreditNote => Some("Nota de crédito"),
         InvoiceType::DebitNote => Some("Nota de débito"),
         _ => None,
@@ -789,6 +820,38 @@ fn sheet(document: &Document, mode: Mode, notices: Vec<String>) -> Result<Sheet,
     }
     reasons.extend(settled_cents(document));
     reasons.extend(exact_total(document)?);
+    let mut withheld = Withheld::default();
+    let mut details = details(document);
+    // An invoice-receipt says it at the top, or the customer could pay it again.
+    if let Some(last) = document.payments.iter().map(|it| &it.date).max() {
+        let kept = document.withholdings.iter().map(|it| Kept {
+            kind: &it.kind,
+            law: &it.description,
+            amount: &it.amount,
+            // It's all of this one, so the number would say nothing, and take the room of the total.
+            number: "",
+        });
+        withheld = in_words(&by_tax(&kept.collect::<Vec<_>>())?, 1, ASK_FOR_EACH_LAW);
+        reasons.append(&mut withheld.reasons);
+        // The words of the law can't change, so what they are for goes before them.
+        let kinds = document.withholdings.iter().map(|it| &*it.kind);
+        let rest = match withholds_income(kinds) {
+            true => "Na parte restante: ",
+            false => "",
+        };
+        reasons.extend(
+            document
+                .waives_withholding
+                .map(|_| format!("{rest}{WAIVER}")),
+        );
+        let received = sum(document.payments.iter().map(|it| &it.amount));
+        let received = received.ok_or(SaftError::InvalidField("PaymentAmount"))?;
+        withheld
+            .after_total
+            .push(("Recebido".into(), money(received)));
+        let paid = paid_on(last, !document.withholdings.is_empty());
+        details.push(("Pago".into(), paid));
+    }
     let mut taxes = vec![["Taxa", "Base", "IVA"].map(str::to_string).to_vec()];
     for tax in &document.taxes {
         let rate = rate(&tax.vat_percent, &tax.tax_region)?;
@@ -808,7 +871,7 @@ fn sheet(document: &Document, mode: Mode, notices: Vec<String>) -> Result<Sheet,
         notices,
         watermark: mode.watermark().into(),
         customer: customer(&document.customer()),
-        details: details(document),
+        details,
         columns: texts(columns),
         rows,
         nothing_carried: euros("0")?,
@@ -819,13 +882,44 @@ fn sheet(document: &Document, mode: Mode, notices: Vec<String>) -> Result<Sheet,
             ("IVA".into(), euros(&document.vat)?),
             ("Total".into(), euros(&document.gross)?),
         ],
-        after_total: Vec::new(),
-        payments: Vec::new(),
+        after_total: withheld.after_total,
+        payments: ways(&document.payments)?,
         lists: Vec::new(),
         signature: printed(&document.signature)?,
         atcud: format!("ATCUD:{}", document.atcud),
         qr: qr_message(document, &document.motor_totals()?, mode)?,
     })
+}
+
+/// What was withheld isn't for whoever sold, but the customer still has to hand it over to the state. So then the page
+/// doesn't say that there is nothing left to pay.
+fn paid_on(date: &str, has_withheld: bool) -> String {
+    const MONTHS: [&str; 12] = [
+        "janeiro",
+        "fevereiro",
+        "março",
+        "abril",
+        "maio",
+        "junho",
+        "julho",
+        "agosto",
+        "setembro",
+        "outubro",
+        "novembro",
+        "dezembro",
+    ];
+    let mut parts = date.splitn(3, '-').map(|it| it.parse::<usize>().ok());
+    let mut next = || parts.next().flatten();
+    let (year, month, day) = (next(), next(), next());
+    let month = month.and_then(|it| MONTHS.get(it.checked_sub(1)?));
+    let date = match (year, month, day) {
+        (Some(year), Some(month), Some(day)) => format!("{day} de {month} de {year}"),
+        _ => date.to_string(),
+    };
+    match has_withheld {
+        true => date,
+        false => format!("{date}. Nada a pagar."),
+    }
 }
 
 /// Without the words that only SAF-T needs for what isn't known.
@@ -1178,6 +1272,7 @@ fn number(value: Decimal, places: usize) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::document::DocumentWithholding;
     use crate::receipt::{ReceiptLine, ReceiptPayment, ReceiptWithholding};
     use uuid::Uuid;
 
@@ -1352,7 +1447,6 @@ mod tests {
     /// 2.2.15, and AT, frequently asked question 4443).
     #[test]
     fn an_invoice_is_as_it_always_was() {
-        const INVOICE: &str = r#"{"company_id":"00000000-0000-0000-0000-000000000004","id":"00000000-0000-0000-0000-000000000001","series_id":"00000000-0000-0000-0000-000000000002","number":1,"document_number":"FT A/1","atcud":"AAAA1111-1","date":"2026-03-10","system_entry_date":"2026-03-10T15:00:00","saved_at":1773154800,"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Produtor, 1","issuer_city":"Braga","issuer_postal_code":"4700-001","customer_id":null,"customer_code":"Consumidor final","customer_nif":"999999990","customer_name":"Consumidor final","customer_address":"Desconhecido","customer_city":"Desconhecido","customer_postal_code":"Desconhecido","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"15.00","vat":"0.00"},{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.00","vat":"3.45"}],"net":"30.00","vat":"3.45","gross":"33.45","exact_amounts":true,"signature":"Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d","key_version":1,"lines":[{"line_number":1,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"ISE","vat_percent":"0","exemption_code":"M07","exemption_mention":"Isento artigo 9.º do CIVA","tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null},{"line_number":2,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null}],"content_hash":"x"}"#;
         const SHEET: &str = r#"{"title":"Fatura","number":"FT A/1","date":"2026-03-10","issuer":["Produtor de Exemplo","Rua do Produtor, 1","4700-001 Braga","NIF 599999993"],"notices":["A"],"watermark":"FORMAÇÃO","customer":["Consumidor final"],"details":[],"columns":["Descrição","Qtd.","Preço","IVA","Valor"],"rows":[{"cells":["Reuniões","1,5 h","10,00 €","0% (1)","15,00 €"],"carried":"15,00 €"},{"cells":["Reuniões","1,5 h","10,00 €","23%","15,00 €"],"carried":"30,00 €"}],"nothing_carried":"0,00 €","taxes":[["Taxa","Base","IVA"],["0%","15,00 €","0,00 €"],["23%","15,00 €","3,45 €"]],"reasons":["(1) Isento artigo 9.º do CIVA"],"totals":[["Total sem IVA","30,00 €"],["IVA","3,45 €"],["Total","33,45 €"]],"after_total":[],"payments":[],"signature":"A3A3","atcud":"ATCUD:AAAA1111-1","qr":"A:599999993*B:999999990*C:PT*D:FT*E:N*F:20260310*G:FT A/1*H:AAAA1111-1*I1:PT*I2:15.00*I7:15.00*I8:3.45*N:3.45*O:33.45*Q:A3A3*R:0"}"#;
         let invoice: Document = serde_json::from_str(INVOICE).unwrap();
         let sheet = super::sheet(&invoice, Mode::Training, vec!["A".into()]).unwrap();
@@ -1364,6 +1458,49 @@ mod tests {
     fn a_receipt_without_tax_is_as_it_always_was() {
         let expected: serde_json::Value = serde_json::from_str(SHEET).unwrap();
         assert_eq!(serde_json::to_value(sheet(&receipt(2))).unwrap(), expected);
+    }
+
+    const INVOICE: &str = r#"{"company_id":"00000000-0000-0000-0000-000000000004","id":"00000000-0000-0000-0000-000000000001","series_id":"00000000-0000-0000-0000-000000000002","number":1,"document_number":"FT A/1","atcud":"AAAA1111-1","date":"2026-03-10","system_entry_date":"2026-03-10T15:00:00","saved_at":1773154800,"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Produtor, 1","issuer_city":"Braga","issuer_postal_code":"4700-001","customer_id":null,"customer_code":"Consumidor final","customer_nif":"999999990","customer_name":"Consumidor final","customer_address":"Desconhecido","customer_city":"Desconhecido","customer_postal_code":"Desconhecido","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"15.00","vat":"0.00"},{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.00","vat":"3.45"}],"net":"30.00","vat":"3.45","gross":"33.45","exact_amounts":true,"signature":"Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d","key_version":1,"lines":[{"line_number":1,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"ISE","vat_percent":"0","exemption_code":"M07","exemption_mention":"Isento artigo 9.º do CIVA","tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null},{"line_number":2,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null}],"content_hash":"x"}"#;
+
+    /// There is no other invoice, it isn't a receipt, and what is under the sum has no room for its own number.
+    #[test]
+    fn an_invoice_receipt_only_speaks_of_itself() {
+        let of = |laws: &[&str]| {
+            let mut paid: Document = serde_json::from_str(INVOICE).unwrap();
+            paid.payments = receipt(1).payments;
+            paid.withholdings = laws
+                .iter()
+                .map(|law| DocumentWithholding {
+                    kind: "IRS".into(),
+                    description: (*law).into(),
+                    amount: "10.00".into(),
+                })
+                .collect();
+            super::sheet(&paid, Mode::Training, vec!["A".into()]).unwrap()
+        };
+        let names = |sheet: &Sheet| {
+            let names = sheet.after_total.iter().map(|(name, _)| name.clone());
+            names.collect::<Vec<_>>()
+        };
+        let several = of(&["A", "B", "A", "C"]);
+        let expected = [
+            "Retenção na fonte de IRS",
+            "Lei 1: 20,00\u{a0}€",
+            "Lei 2: 10,00\u{a0}€",
+            "Lei 3: 10,00\u{a0}€",
+            "Recebido",
+        ];
+        assert_eq!(names(&several), expected);
+        // With the longest amounts, a line that also had the number of the document took two, and then the total wasn't on
+        // the last page (Despacho n.º 8632/2014, 2.2.11). The one that draws the pages isn't here to say it.
+        assert!(names(&several).iter().all(|it| it.chars().count() < 40));
+        let many = of(&["A", "B", "C", "D"]);
+        let expected = ["Retenção na fonte de IRS", ASK_FOR_EACH_LAW, "Recebido"];
+        assert_eq!(names(&many), expected);
+        for law in ["A", "B", "C", "D"] {
+            let reason = format!("Retenção na fonte de IRS: {law}");
+            assert!(many.reasons.contains(&reason), "{:?}", many.reasons);
+        }
     }
 
     #[test]

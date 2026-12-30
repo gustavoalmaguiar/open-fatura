@@ -2,7 +2,7 @@
 // What issues a note or cancels a document, and can't be undone. If the answer gets lost, the only thing that proves
 // that it was done is what the server has afterwards.
 import { useEffect, useRef, useState } from 'react'
-import { usePlaceOf } from '../company/place.tsx'
+import { isOfStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
 import type { Attempt } from '../company/shelf.ts'
 import type { Unknown } from '../draft/doubt.tsx'
 import { issueForSure, type IssueRequests, type Outcome } from '../draft/issuing.ts'
@@ -41,6 +41,9 @@ export function useForSure(id: string) {
   const [unknown, setUnknown] = useState<Unknown | null>(() => (shelf.attemptOf(id)?.state === 'unknown' ? { is: 'unknown', problem: null, outdated: false } : null))
   /** Someone asked again, and nothing changed. */
   const [stillUnknown, setStillUnknown] = useState<string | null>(null)
+  useOnceOpen(isOfStopped(unknown), () => {
+    if (isOfStopped(unknown)) setUnknown({ is: 'unknown', problem: null, outdated: false })
+  })
   /** Of the request that is going now. */
   const leaving = useRef<AbortController | null>(null)
   useEffect(
@@ -53,6 +56,8 @@ export function useForSure(id: string) {
   )
   const run = async <Body>({ what, still, issue, find, isProved }: Tries<Body>): Promise<Outcome<Body> | null> => {
     if (phase !== 'ready') return null
+    // Of when it was asked: with a slow answer it could have been done in the meantime.
+    const hour = t.hour(Date.now() / 1000, details.time_zone)
     setPhase('working')
     setStillUnknown(null)
     leaving.current = new AbortController()
@@ -77,7 +82,7 @@ export function useForSure(id: string) {
     setPhase('ready')
     if (!isHere) return null
     setUnknown(outcome.is === 'unknown' ? outcome : null)
-    if (outcome.is === 'unknown' && unknown) setStillUnknown(t.review.stillUnknown(t.hour(Date.now() / 1000, details.time_zone)))
+    if (outcome.is === 'unknown' && unknown) setStillUnknown(t.review.stillUnknown(hour))
     return outcome
   }
   return { phase, unknown, stillUnknown, run }

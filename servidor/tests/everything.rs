@@ -19,10 +19,12 @@ const NOWHERE: &str = "00000000-0000-0000-0000-0000000000aa";
 const NOBODY: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Everything that a company issues, and what says that it did. Nothing in them ever goes away.
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 14] = [
     "audit_log",
     "cancellations",
     "document_lines",
+    "document_payments",
+    "document_withholdings",
     "documents",
     "integrity_failures",
     "receipt_cancellations",
@@ -107,6 +109,8 @@ async fn finds(it: &Setup, admin: &mut PgConnection, change: &str, undo: &str, e
     let undo = format!(
         "delete from documents where id = '{EXTRA}';
          delete from document_lines where document_id = '{EXTRA}' or document_id is null;
+         delete from document_payments where document_id = '{EXTRA}' or document_id is null;
+         delete from document_withholdings where document_id = '{EXTRA}';
          delete from receipts where id = '{EXTRA}';
          delete from receipt_payments where receipt_id = '{EXTRA}';
          delete from audit_log where id = '{EXTRA}';
@@ -708,4 +712,35 @@ async fn an_empty_database_has_nothing_to_check() {
     let signing = Signing::start(&server);
     let checker = common::checker(&server, signing.key()).await;
     assert!(checker.verify_all().await.unwrap().is_empty());
+}
+
+/// Whoever reaches the tables can also leave how an invoice-receipt was paid without the document.
+#[tokio::test]
+async fn finds_payments_without_a_document() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "FR", "R").await;
+    let draft = it.company.draft(&mut it.app).await;
+    let paid = format!(
+        "update drafts set series_id = '{series}', date = '2026-12-01';
+         update draft_lines set tax_point_date = null;
+         insert into draft_payments select company_id, id, 1, 'NU', 100 from drafts;
+         insert into draft_withholdings select company_id, id, 1, 'IRS', 'Lei', 29.17 from drafts"
+    );
+    it.company.run(&mut it.app, &paid).await.unwrap();
+    it.try_issue(draft).await.unwrap();
+    let mut admin = without_rules(&it).await;
+    for (table, id) in [
+        ("document_payments", Some(EXTRA)),
+        ("document_withholdings", Some(EXTRA)),
+        ("document_payments", None),
+    ] {
+        let with = match id {
+            Some(id) => format!(r#""document_id": "{id}""#),
+            None => r#""document_id": null"#.to_string(),
+        };
+        let id = id.unwrap_or(NOBODY);
+        let expected = format!("the document {id} is gone, but not how it was paid");
+        let add = copy(table, "true", &with);
+        finds(&it, &mut admin, &add, "", &[&expected]).await;
+    }
 }

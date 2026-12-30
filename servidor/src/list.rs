@@ -219,7 +219,7 @@ impl Issuer {
                  order by d.saved_at desc, d.series_id desc, d.number desc limit $4
              ),
              -- Several documents of the page can be of the same invoice, and what is owed of all of them comes together.
-             -- Nothing for what was cancelled, as in `OWED`.
+             -- Nothing for what was cancelled, because nobody pays it.
              owed as materialized (
                  select b.* from (
                      select distinct settled_with(d.id) as id from page d

@@ -109,9 +109,20 @@ function Shown({ receipt, arrival, onReload }: Props) {
               </div>
             ))}
             {withholdings.map((it, i) => (
-              <div key={`kept ${i}`}>
+              <div key={`kept ${i}`} className="with-law">
                 <dt>
-                  {t.withholding.kept(it.kind)} <span className="soft">{t.withholding.reason(it.kind, it.description)}</span>
+                  {t.withholding.kept(it.kind)}
+                  {/* The customer may ask for it, because the paper only has the sums when there are many. */}
+                  {lines.length > 1 && (
+                    <>
+                      {' '}
+                      {t.withholding.keptOf}{' '}
+                      <Link className="link" to={addressOf({ at: 'document', company, id: it.document_id })}>
+                        {lines.find((line) => line.document_id === it.document_id)?.document_number}
+                      </Link>
+                    </>
+                  )}{' '}
+                  <span className="soft">{t.withholding.reason(it.kind, it.description)}</span>
                 </dt>
                 <dd>{t.euros(it.amount)}</dd>
               </div>

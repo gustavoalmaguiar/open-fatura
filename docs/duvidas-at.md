@@ -246,6 +246,22 @@ Por agora, é leitura nossa que não há campo para ele: o programa só aceita o
 A 2764 diz que o original de um documento anulado não pode ficar com o cliente, e remete para o `PaymentStatus`. Por isso lemos que abrange os recibos, como na 5.13. A 2792 só diz como se exporta um documento de sinal contrário, num programa que não anula recibos: não diz se os outros o podem usar. A 2793 diz que os recibos são "pelas importâncias embolsadas", o que pesa contra.
 Por agora, uma fatura com recibos não pode ter outra no lugar dela. Está em `servidor/src/replace.rs`.
 
+**5.24. Uma fatura-recibo pode ser só de uma parte do total?** As perguntas frequentes [5813, 5855 e 5856](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/pages/faqs-00288.aspx) falam de quem recebe no dia em que vende, e não dizem se tem de ser tudo. Não encontrámos regra a favor nem contra.
+Por agora, tem de ser tudo: o que entrou e o que o cliente reteve dão o total. Quem só recebeu uma parte passa uma fatura e, do que recebeu, um recibo. Está em `servidor/src/paid.rs`.
+
+**5.25. Que dias contam para se poder passar uma fatura-recibo?** As mesmas respostas comparam o dia da venda com o do recebimento: se não coincidirem, "deve ser emitida fatura" e, ao receber, "o respetivo documento de quitação". A 5856 admite-a também nos adiantamentos. São para quem tem atividade em nome individual. O [Ofício-Circulado n.º 25049/2024](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_circulado_25049_2024.pdf), ponto 11, alínea c), que é só sobre o ato isolado, compara o pagamento com a emissão. Para as sociedades não encontrámos nada. E nenhuma diz que datas leva a que substitui outra, anulada dias antes por um erro no NIF.
+Por agora, a venda e o pagamento têm de ser do mesmo dia, para todos. Exigi-lo a todos, também às sociedades, é leitura nossa, a mais estrita. Se o documento for de um dia posterior, o programa avisa e ficam as datas verdadeiras. Está em `servidor/src/paid.rs`.
+
+**5.26. O que se faz a uma fatura-recibo se o cheque com que foi paga for devolvido?** Quando saiu, o dinheiro parecia ter chegado. A [pergunta 2764](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx) e o Ofício-Circulado n.º 25131/2026 tratam dos documentos errados, e este estava certo quando se emitiu. Não encontrámos nada sobre este caso.
+Por agora, anula-se se o original voltar, ou credita-se, e passa-se uma fatura. Uma fatura-recibo emitida por engano, sem se ter recebido nada, trata-se da mesma maneira, mas isso não é dúvida: é um documento errado.
+
+**5.27. Com retenção, o `PaymentAmount` de uma fatura-recibo é só o que se recebeu?** A Portaria n.º 302/2016 (anexo I, 4.1.4.20.6.2) pede o "montante por meio de pagamento", e o que o cliente reteve não chegou por meio nenhum. Mas então os pagamentos não somam o `GrossTotal`.
+O [ficheiro de demonstração](https://info.portaldasfinancas.gov.pt/apps/saft-pt01/local/saft_idemo599999999.xml) da AT faz assim num recibo, o `PGT 1T1/2`: `GrossTotal` de 1100,00, `WithholdingTaxAmount` de 135,00 e um `PaymentAmount` de 965,00. As faturas-recibo dele que dizem como se pagaram, a `1TR R/1` e a `1TR R/2`, não têm retenção, e nelas os pagamentos somam o total.
+Por agora, sim: vai o que se recebeu, e o que se reteve vai em `WithholdingTax`. Está em `servidor/src/saft.rs`.
+
+**5.28. O mesmo pagamento pode estar em duas faturas-recibo, a que se creditou e a que se emitiu em vez dela?** O campo é a "data do pagamento" (4.1.4.20.6.3), e o pagamento foi um só.
+Por agora, sim: as duas levam o dia verdadeiro. O programa avisa que já há outra com o mesmo dinheiro, e pede para confirmar. Está em `servidor/src/paid.rs`.
+
 ## Pedido 6: modo de formação e ficheiros da AT
 
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)
@@ -348,7 +364,8 @@ Por agora, não. O limite é o da fatura, e uma nota errada anula-se. Uma linha 
 Por agora, leva os da fatura.
 
 **7.5. Em que série vai a nota que tira uma fatura do regime de IVA de caixa?** O Decreto-Lei n.º 71/2013 pede uma série especial para as faturas deste regime (anexo, artigo 6.º, n.º 1), e a AT diz que os documentos retificativos também a têm (pergunta frequente 2769). Mas quando o regime deixa de se aplicar a uma fatura por pagar, é obrigatória uma nota a dizê-lo (artigo 6.º, n.º 6), e nada diz de que lado fica.
-Por agora, uma nota está sempre no regime da fatura, e essa nota especial não existe.
+**Respondido.** O [Ofício-Circulado n.º 30154/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/IVA-of%20circ%2030154.pdf), ponto V, diz que "o documento a emitir não deve ser uma nota de crédito/débito mas um documento interno", com os elementos do artigo 36.º, n.º 6, do Código do IVA. Não se comunica à AT, mas "deve ser comunicado ao respetivo adquirente". Encontrámo-lo a 30 de dezembro de 2026. O [Ofício-Circulado n.º 25061/2025](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_circulado_25061.pdf), ponto 8, diz que se mantém em vigor, "exceto quanto às alterações entretanto introduzidas".
+Uma nota está sempre no regime da fatura. O programa ainda não faz esse documento interno.
 
 **7.6. Uma nota de débito pode cobrar unidades que faltaram na fatura por engano?** O Ofício-Circulado n.º 25131/2026 manda emitir uma nota de débito quando se faturou a menos, e dá o exemplo de um valor mal escrito (pontos 1 e 21, exemplo 7). Mas o Despacho não deixa registar transmissões em documentos de retificação (3.3.9), e o programa não distingue uma unidade esquecida de uma venda nova.
 Por agora, não. Uma nota de débito só aumenta o preço das unidades que estão na fatura. As que faltaram vão noutra fatura.

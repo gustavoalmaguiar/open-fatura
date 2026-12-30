@@ -21,7 +21,7 @@ begin
 end $$;
 
 -- What `document_balance` says of each document that `settled_together` gives, all at once. The rules are written there
--- (0013_receipts.sql), and here nothing changes in them.
+-- (0034_invoice_receipts.sql), and here nothing changes in them.
 create function balances_together(p_document uuid, p_except uuid default null) returns table (
     document_id uuid, total numeric, credited numeric, settled numeric, outstanding numeric, to_return numeric
 ) language plpgsql stable rows 2 as $$
@@ -46,7 +46,10 @@ begin
             limit 1
         ) as corrects_after
         from settled_together(p_document) d, lateral (
-            select coalesce(sum(l.amount), 0.00) as received from active_receipt_lines(d.id) l
+            -- An invoice-receipt was paid when it was issued.
+            select coalesce(sum(l.amount), 0.00)
+                + case when d.document_number ~ '^FR ' then d.gross else 0.00 end as received
+            from active_receipt_lines(d.id) l
             where l.receipt_id is distinct from p_except
         ) r
     ),
@@ -62,7 +65,7 @@ begin
             array_agg(p.gross - p.received order by p.place, p.id)
         into parts, totals, received, unpaid
         from (
-            select f.*, case when f.document_number ~ '^FT ' then -1 else coalesce(e.others, 0) end as place
+            select f.*, case when f.document_number ~ '^F[TR] ' then -1 else coalesce(e.others, 0) end as place
             from found f left join earlier e on e.id = f.id
         ) p;
     if parts is null then

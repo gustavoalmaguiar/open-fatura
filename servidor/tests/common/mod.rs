@@ -1405,11 +1405,15 @@ impl Setup {
         }
         let owed = [&found.outstanding, &found.to_return].map(|it| amount(it.as_ref().unwrap()));
         assert!(owed.contains(&Decimal::ZERO), "{owed:?}");
+        // The invoice says it by itself, so that nobody has to add them up.
+        let debits = debits.to_string();
+        assert_eq!(found.outstanding_in_debit_notes, Some(debits.clone()));
         InvoiceAfter {
             total: total.to_string(),
             outstanding: found.outstanding.unwrap(),
             to_return: found.to_return.unwrap(),
-            outstanding_in_debit_notes: debits.to_string(),
+            withheld: found.withheld,
+            outstanding_in_debit_notes: debits,
         }
     }
 
@@ -1635,6 +1639,16 @@ pub fn may_pass(error: &IssueError) -> bool {
 
 pub fn message(error: sqlx::Error) -> String {
     error.as_database_error().unwrap().message().to_string()
+}
+
+/// The hash of a document, as someone who knows this code would work it out.
+pub fn document_hash(document: &Document) -> String {
+    let content = Document {
+        content_hash: String::new(),
+        ..document.clone()
+    };
+    let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The hash of a cancellation, as someone who knows this code would work it out.

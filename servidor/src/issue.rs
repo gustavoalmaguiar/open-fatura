@@ -5,9 +5,11 @@ use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
 use crate::letters::{blank_field, unprintable};
 use crate::mode::Mode;
+use crate::paid::{Sale, same_money};
 use crate::print::PrintingError;
 use crate::problem::FieldProblem;
 use crate::reading::ShownDocument;
+use crate::receipt::sum;
 use crate::recover::{Original, OriginalError, log_original};
 use crate::rows::Rows;
 use crate::saft::{is_generated, product, with_invoice};
@@ -671,6 +673,7 @@ impl Issuer {
         let (document, mut warnings) =
             series.next(last, company, draft, content, totals, &self.producer)?;
         warnings.extend(unusual_rates(content, &document.date));
+        warnings.extend(same_money(tx, &document).await?);
         let first_date = content.replaces.as_ref().map(|it| it.first_date.as_str());
         let invoice_date = content.corrects.as_ref().map(|it| it.date.as_str());
         let invoice_date = invoice_date.or(first_date);
@@ -1006,6 +1009,13 @@ pub(crate) async fn log_confirmed(
             DocumentWarning::ClockBehind => "confirmed a clock that is behind",
             DocumentWarning::UnusualVatRate => "confirmed an unusual VAT rate",
             DocumentWarning::FromACopy => "confirmed a draft from a copy",
+            DocumentWarning::PaidEarlier => {
+                "confirmed an invoice-receipt after the day of the payment"
+            }
+            DocumentWarning::MayPayInvoice => {
+                "confirmed that an invoice wasn't the one that was paid"
+            }
+            DocumentWarning::RepeatedPayment => "confirmed a repeated payment",
         })
         .bind(document)
         .execute(&mut *tx)
@@ -1218,7 +1228,7 @@ impl Series {
             return Err(IssueError::SeriesClosed);
         }
         let is_note = match self.kind.as_str() {
-            "FT" => false,
+            "FT" | "FR" => false,
             "NC" | "ND" => true,
             _ => return Err(IssueError::UnsupportedType(self.kind.clone())),
         };
@@ -1254,6 +1264,20 @@ impl Series {
             .atcud(&self.validation_code)
             .map_err(|_| SaftError::InvalidField("ATCUD"))?;
         let lines = draft.document_lines(date)?;
+        let days = draft.lines.iter().map(|it| it.tax_point_date.as_deref());
+        let paid = draft.paid.examine(&Sale {
+            kind: &self.kind,
+            cash_vat: draft.cash_vat,
+            date,
+            today,
+            days: days.collect(),
+            gross: Some(totals.gross),
+        });
+        if !paid.problems.is_empty() {
+            return Err(SaftError::InvalidField("Payment").into());
+        }
+        let received = draft.paid.as_issued(date, paid.to_receive);
+        let received = received.ok_or(SaftError::InvalidField("Payment"))?;
         let customer = draft.customer.as_ref();
         let replaces = draft.replaces.as_ref();
         let unknown = Address::UNKNOWN;
@@ -1305,10 +1329,13 @@ impl Series {
             signature: String::new(),
             key_version: 0,
             lines,
+            payments: received.payments,
+            withholdings: received.withholdings,
+            waives_withholding: received.waives_withholding,
             content_hash: String::new(),
         };
         let warnings = next.warnings.into_iter().map(FieldProblem::from);
-        Ok((document, warnings.collect()))
+        Ok((document, warnings.chain(paid.warnings).collect()))
     }
 }
 
@@ -1376,6 +1403,9 @@ pub(crate) fn qr_message(
     totals: &Totals,
     mode: Mode,
 ) -> Result<String, IssueError> {
+    // Also outside the total (Portaria n.º 302/2016, annex I, 4.1.4.20.3).
+    let withheld = sum(document.withholdings.iter().map(|it| &it.amount));
+    let withheld = withheld.ok_or(SaftError::InvalidField("WithholdingTaxAmount"))?;
     let kind = document.kind().ok_or(QrError::InvalidField("D"));
     QrFields {
         issuer_nif: &document.issuer_nif,
@@ -1388,7 +1418,7 @@ pub(crate) fn qr_message(
         atcud: &document.atcud,
         amounts: Amounts::ByTax(&totals.taxes),
         stamp_duty: Decimal::ZERO,
-        withheld: Decimal::ZERO,
+        withheld,
         signature: Some(&document.signature),
         certificate: mode.certificate(),
         other: None,

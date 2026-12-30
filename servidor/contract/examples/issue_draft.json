@@ -104,6 +104,11 @@
     },
     "outstanding": "591.48",
     "to_return": "0.00",
+    "withheld": null,
+    "outstanding_in_debit_notes": "0.00",
+    "payments": [],
+    "withholdings": [],
+    "waives_withholding": false,
     "cancellation": null,
     "original_printed": false
   }

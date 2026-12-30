@@ -7,6 +7,7 @@ use crate::draft::Draft;
 use crate::integrity::snapshot;
 use crate::issue::{IssueError, Issuer, is_too_long};
 use crate::note::{Correctable, NoteCorrection};
+use crate::paid::Paid;
 use crate::problem::{FieldProblem, ProblemCode, amount, date, storable};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::{PgConnection, PgPool};
@@ -75,6 +76,9 @@ pub struct DraftContent {
     pub corrects: Option<CorrectionContent>,
     #[serde(default)]
     pub lines: Vec<LineContent>,
+    /// Never in a note.
+    #[serde(default)]
+    pub paid: Paid,
 }
 
 /// Who the invoice is for. A final consumer has to be chosen, so that nobody issues an invoice
@@ -220,7 +224,7 @@ impl From<sqlx::Error> for DraftError {
 impl DraftContent {
     /// The same content as the database gives it back, or everything that it can't keep.
     fn as_saved(&self) -> Result<Self, Vec<FieldProblem>> {
-        let mut problems = Vec::new();
+        let mut problems = self.paid.too_long();
         let mut found = |line, field, result: Result<(), ProblemCode>| {
             problems.extend(result.err().map(|code| FieldProblem {
                 line,
@@ -235,6 +239,10 @@ impl DraftContent {
             if self.customer != CustomerChoice::Missing {
                 found(None, "customer", Err(ProblemCode::ComesFromInvoice));
             }
+        }
+        if self.corrects.is_some() && !self.paid.is_empty() {
+            let code = ProblemCode::OnlyInInvoiceReceipts;
+            found(None, "payments", Err(code));
         }
         // The table has no numbers for more lines. The limit of a document depends on its series.
         if i16::try_from(self.lines.len()).is_err() {
@@ -270,6 +278,7 @@ impl DraftContent {
                 found(Some(number), field, Err(code));
             }
         }
+        problems.extend(content.paid.as_saved());
         if problems.is_empty() {
             Ok(content)
         } else {
@@ -556,15 +565,16 @@ impl Issuer {
         let statement = match revision {
             None => {
                 "insert into drafts (company_id, id, series_id, date, customer_id, final_consumer,
-                         corrects_document_id, correction_reason, price_without_vat)
-                     values (current_company(), $1, $2, $3::text::date, $4, $5, $6, $7, $8)
+                         corrects_document_id, correction_reason, price_without_vat,
+                         waives_withholding)
+                     values (current_company(), $1, $2, $3::text::date, $4, $5, $6, $7, $8, $9)
                      on conflict (company_id, id) do nothing"
             }
             // Before the lines, as issuing does. Triggers change the revision and who saved it.
             Some(_) => {
                 "update drafts set series_id = $2, date = $3::text::date, customer_id = $4,
                          final_consumer = $5, corrects_document_id = $6, correction_reason = $7,
-                         price_without_vat = $8
+                         price_without_vat = $8, waives_withholding = $9
                      where company_id = current_company() and id = $1"
             }
         };
@@ -581,6 +591,7 @@ impl Issuer {
             .bind(correction.map(|it| it.invoice_id))
             .bind(correction.and_then(|it| it.reason.as_deref()))
             .bind(correction.is_some_and(|it| it.price_without_vat))
+            .bind(content.paid.waives_withholding)
             .execute(&mut *tx)
             .await?;
         if done.rows_affected() == 0 {
@@ -592,14 +603,17 @@ impl Issuer {
             };
         }
         if revision.is_some() {
-            sqlx::query(
+            for table in [
                 "delete from draft_lines where company_id = current_company() and draft_id = $1",
-            )
-            .bind(draft)
-            .execute(&mut *tx)
-            .await?;
+                "delete from draft_payments where company_id = current_company() and draft_id = $1",
+                "delete from draft_withholdings
+                 where company_id = current_company() and draft_id = $1",
+            ] {
+                sqlx::query(table).bind(draft).execute(&mut *tx).await?;
+            }
         }
         content.insert_lines(tx, draft).await?;
+        content.paid.insert(tx, draft).await?;
         let saved = SavedDraft::read(tx, draft).await?;
         saved.ok_or(DraftError::Other(IssueError::NotFound))
     }

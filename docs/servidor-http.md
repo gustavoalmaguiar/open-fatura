@@ -284,7 +284,7 @@ Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não de
 
 Uma cópia feita de noite perde as faturas do dia. O Postgres sabe fazer melhor: só dá uma fatura por gravada quando outra máquina também a tem. Se o servidor arder, as faturas que alguém recebeu estão lá todas.
 
-**O preço: se essa outra máquina parar, ninguém emite, nem grava, nem tira um PDF ou um SAF-T até ela voltar.** Consultar continua a funcionar. Se não o quiseres pagar, salta o passo 4: perdem-se os últimos segundos, desde que o programa do passo 2 esteja a correr. Ninguém te avisa se ele parar.
+**O preço: se essa outra máquina parar, ninguém emite, nem anula (mesmo a repetir), nem grava, nem tira um PDF ou um SAF-T até ela voltar.** Consultar continua a funcionar. Se não o quiseres pagar, salta o passo 4: perdem-se os últimos segundos, desde que o programa do passo 2 esteja a correr. Ninguém te avisa se ele parar.
 
 **Só guarda o que está no Postgres.** Copia à parte, sempre que mudarem, as chaves, os ficheiros de configuração do programa e do Postgres, o de `OPEN_FATURA_COMPANIES` e os das palavras-passe.
 
@@ -557,7 +557,7 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    FATURA=01980000-0000-7000-a000-000000000001
    pede -X PUT -H 'If-None-Match: *' $EMPRESA/customers/$CLIENTE --data '{"code": null, "nif": "599999993", "name": "Cliente de Exemplo", "address": "Rua Inventada, 1", "city": "Lisboa", "postal_code": "1000-001", "country": "PT", "is_taxable_person": true}'
    pede -X PUT -H 'If-None-Match: *' $EMPRESA/products/$ARTIGO --data '{"code": null, "kind": "S", "description": "Hora de trabalho", "unit": "h", "usual": null}'
-   pede -X PUT -H 'If-None-Match: *' $EMPRESA/drafts/$FATURA --data '{"series_id": "'$SERIE'", "date": null, "customer": {"record": "'$CLIENTE'"}, "lines": [{"product_id": "'$ARTIGO'", "description": null, "quantity": "2", "unit_price": "10.00", "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "exemption_code": null, "tax_point_date": null}]}'
+   pede -X PUT -H 'If-None-Match: *' $EMPRESA/drafts/$FATURA --data '{"series_id": "'$SERIE'", "date": null, "customer": {"record": "'$CLIENTE'"}, "lines": [{"product_id": "'$ARTIGO'", "description": null, "quantity": "2", "unit_price": "10.00", "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "exemption_code": null, "tax_point_date": null}], "payments": [], "withholdings": [], "waives_withholding": false}'
    ```
 
 4. Procura o artigo com um erro de escrita. Se não aparecer nada, falta a extensão `fuzzystrmatch` ao Postgres ([o que instalar](#procurar-com-erros-de-escrita)):

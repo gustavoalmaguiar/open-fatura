@@ -14,6 +14,7 @@ mod letters;
 mod list;
 mod mode;
 mod note;
+mod paid;
 mod print;
 mod problem;
 mod proposal;
@@ -39,7 +40,9 @@ pub use access::{
 };
 pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
-pub use document::{Document, DocumentLine, DocumentTax, Issued, LineAmounts, Settled};
+pub use document::{
+    Document, DocumentLine, DocumentTax, DocumentWithholding, Issued, LineAmounts, Settled,
+};
 pub use draft::{
     CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, Replaced,
     VatCorrection,
@@ -56,6 +59,7 @@ pub use note::{
     Correctable, CorrectableLine, LineChange, NoteChange, NoteContent, NoteCorrection, NoteLine,
     NoteVatLine, SaveNote,
 };
+pub use paid::{DraftPayment, DraftWithholding, Paid};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
 pub use proposal::{
@@ -97,7 +101,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 33] = [
+const MIGRATIONS: [(i64, &str, &str); 35] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -207,9 +211,19 @@ const MIGRATIONS: [(i64, &str, &str); 33] = [
         include_str!("../migrations/0032_certificate.sql"),
     ),
     (
-        90,
+        33,
+        "draft payments",
+        include_str!("../migrations/0033_draft_payments.sql"),
+    ),
+    (
+        34,
+        "invoice receipts",
+        include_str!("../migrations/0034_invoice_receipts.sql"),
+    ),
+    (
+        35,
         "balances",
-        include_str!("../migrations/0090_balances.sql"),
+        include_str!("../migrations/0035_balances.sql"),
     ),
 ];
 

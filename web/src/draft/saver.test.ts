@@ -43,6 +43,9 @@ class Server implements Requests {
       customer: id === null ? null : { ...example.customer!, id },
       customer_missing: content.customer === 'missing',
       lines,
+      payments: content.payments,
+      withholdings: content.withholdings,
+      waives_withholding: content.waives_withholding,
     }
     return this.draft
   }
@@ -244,6 +247,46 @@ test('joins what two people changed in different places', async () => {
   assert.equal(prices(server.draft)[0], '41')
   assert.deepEqual(saver.state.joinedFrom?.fields, ['date'])
   assert.equal(saver.state.joinedFrom?.draft.changed_by?.name, 'rui')
+})
+
+test('never loses what was already received, even if these screens don\'t show it', async () => {
+  const paid = {
+    payments: [{ mechanism: 'TB', amount: '60', date: null }, { mechanism: null, amount: null, date: '2026-12-30' }],
+    withholdings: [{ kind: 'IRS', description: 'Artigo 101.º', amount: '23' }],
+    waives_withholding: true,
+  } as const satisfies Partial<SaveDraft>
+  const received = (draft: Draft | null) => {
+    const { payments, withholdings, waives_withholding } = draft!
+    return { payments, withholdings, waives_withholding }
+  }
+  // Someone else wrote it while this page was open.
+  const { server, saver } = start()
+  server.put({ ...contentOf(saver.state.written), ...paid }, 'rui')
+  saver.write(withPrice(saver.state.written, '41'))
+  await saver.flush()
+  assert.equal(saver.state.saving.is, 'saved')
+  assert.equal(prices(server.draft)[0], '41')
+  assert.deepEqual(received(server.draft), paid)
+  // And it stays the next time.
+  saver.write(withPrice(saver.state.written, '42'))
+  await saver.flush()
+  assert.deepEqual(received(server.draft), paid)
+})
+
+test('someone else\'s payments aren\'t an answer that got lost', async () => {
+  const { server, saver } = start()
+  server.tricks.push('lose the request')
+  saver.write(withPrice(saver.state.written, '41'))
+  await saver.flush()
+  // The same lines as the request that got lost, with something that came in.
+  const payments = [{ mechanism: 'NU', amount: null, date: null }] as const satisfies SaveDraft['payments']
+  server.put({ ...server.sent[0]!, payments }, 'rui')
+  await saver.flush()
+  saver.write({ ...saver.state.written, date: '2026-12-30' })
+  await saver.flush()
+  assert.equal(server.draft!.date, '2026-12-30')
+  assert.equal(prices(server.draft)[0], '41.00')
+  assert.deepEqual(server.draft!.payments, payments)
 })
 
 test('asks only about what both changed, and keeps the rest', async () => {

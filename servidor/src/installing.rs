@@ -154,7 +154,7 @@ pub async fn open_failures(
 }
 
 /// The types that can be issued for now.
-pub const SERIES_KINDS: [&str; 4] = ["FT", "NC", "ND", RECEIPT];
+pub const SERIES_KINDS: [&str; 5] = ["FT", "FR", "NC", "ND", RECEIPT];
 
 /// How the validation code starts when the AT gave none. Nobody can write one like this, or it would look like
 /// one that the program made, and could take the place of the next one.
