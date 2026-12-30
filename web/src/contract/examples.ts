@@ -2039,7 +2039,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   series_before_certificate: {
     "code": "series_before_certificate",
-    "detail": "Esta série é de antes do certificado. Crie outra para faturar.",
+    "detail": "Esta série é de antes do certificado. Peça outra a quem gere o programa.",
     "errors": [],
     "retry_after": null,
     "status": 409,

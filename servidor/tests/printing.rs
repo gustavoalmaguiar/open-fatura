@@ -1942,3 +1942,79 @@ async fn nothing_comes_out_of_a_series_that_is_not_for_training() {
     it.it.try_issue(draft).await.unwrap();
     it.it.issuer.export_saft(export()).await.unwrap();
 }
+
+/// Whatever is about a document is in a series like its own. The numbers are only examples.
+#[tokio::test]
+async fn nothing_new_is_about_a_document_of_another_certificate() {
+    let mut it = printer().await;
+    let real = it.it.issue_in(1).await;
+    let same = it.it.issue().await;
+    let company = it.it.company.clone();
+    let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    let settled = it.receive(&[(&same, "1.00")], |_| ()).await;
+    let note = |invoice: Uuid| (invoice, [(1, "0.5", "10.01")]);
+    let mut drafts = Vec::new();
+    for (invoice, lines) in [note(real.id), note(same.id)] {
+        let draft = company.note(&mut it.it.app, credit, invoice, &lines);
+        drafts.push(draft.await);
+    }
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let change = format!(
+        "set session_replication_role = replica;
+         alter table series drop constraint series_only_for_training, drop constraint series_without_certificate;
+         update series set certificate = 1 where id = '{}'",
+        company.series[1]
+    );
+    admin
+        .execute(sqlx::raw_sql(AssertSqlSafe(change)))
+        .await
+        .unwrap();
+    let content = |invoices: &[Uuid]| ReceiptContent {
+        series_id: settled.series_id,
+        date: Some(same.date.clone()),
+        lines: invoices
+            .iter()
+            .map(|id| ReceiptContentLine {
+                document_id: *id,
+                received: "5.00".into(),
+            })
+            .collect(),
+        payments: vec![ReceiptContentPayment {
+            mechanism: "TB".into(),
+            amount: Some(format!("{}.00", invoices.len() * 5)),
+            date: same.date.clone(),
+        }],
+        withholdings: Vec::new(),
+        waives_withholding: false,
+    };
+    let (issuer, id) = (Arc::clone(&it.it.issuer), company.id);
+    let mixed = content(&[same.id, real.id]);
+    let new = Uuid::now_v7();
+    let receive = |content| ReceiptRequest {
+        company: id,
+        session: &company.ana,
+        receipt: new,
+        content,
+        seen: None,
+        confirmed: &[],
+    };
+    let saved = "(select id from documents union all select id from receipts) all_of_it";
+    let before = it.count(saved).await;
+    for refused in [
+        why(it.it.try_issue(drafts[0]).await),
+        why(issuer.check_draft(id, &company.ana, drafts[0]).await),
+        why(issuer.issue_as_seen(receive(&mixed)).await),
+        why(issuer.check_receipt(id, &company.ana, new, &mixed).await),
+    ] {
+        assert!(refused.contains("OnlyTraining"), "{refused}");
+    }
+    assert_eq!(it.count(saved).await, before);
+    // About one like it, nothing changes.
+    it.it.try_issue(drafts[1]).await.unwrap();
+    let alone = content(&[same.id]);
+    let request = ReceiptRequest {
+        confirmed: &[ReceiptWarning::RepeatedReceipt],
+        ..receive(&alone)
+    };
+    issuer.issue_as_seen(request).await.unwrap();
+}

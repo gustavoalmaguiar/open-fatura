@@ -1372,6 +1372,9 @@ impl Issuer {
         exists: bool,
     ) -> Result<Result<Review, Problem>, ReceiptError> {
         let documents: Vec<Uuid> = content.lines.iter().map(|it| it.document_id).collect();
+        if series.is_some() {
+            Mode::check_related(tx, content.series_id, &documents).await?;
+        }
         // What is outstanding comes from all of these. What is left of a debit note also depends on the other
         // notes of its invoice.
         let invoices: Vec<Uuid> = sqlx::query_scalar(

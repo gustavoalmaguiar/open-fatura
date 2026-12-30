@@ -40,6 +40,8 @@ ONLY_WHILE_MIGRATING = {
 SABOTAGES = [
     # Issuing
     ("training check", "servidor/migrations/0001_tables.sql", "constraint series_only_for_training check (training)", "", ["--test", "protections"]),
+    ("a note for training is about a real invoice", "servidor/src/issue.rs", "        if let Some(invoice) = content.copied_from() {\n            Mode::check_related(tx, content.series_id, &[invoice]).await?;\n        }\n", "", ["--test", "printing"]),
+    ("a receipt for training is of a real invoice", "servidor/src/receipt.rs", "            Mode::check_related(tx, content.series_id, &documents).await?;\n", "", ["--test", "printing"]),
     ("a series from before the certificate looks like a mistake", "servidor/http/src/refusals.rs", "IssueError::SeriesBeforeCertificate => Code::SeriesBeforeCertificate.into(),", "IssueError::SeriesBeforeCertificate => Failure::internal(\"x\"),", ["--lib"]),
     ("nobody knows that the series is from before the certificate", "servidor/src/mode.rs", "            (true, 0, _) => Err(IssueError::SeriesBeforeCertificate),\n", "", ["--lib"]),
     ("a certificate that only the database has", "servidor/src/mode.rs", "(true, 0, 0) => Ok(Self::Training)", "(true, _, 0) => Ok(Self::Training)", ["--lib"]),

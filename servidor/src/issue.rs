@@ -651,6 +651,9 @@ impl Issuer {
         lines: &[MotorLine],
         totals: &Totals,
     ) -> Result<(Document, Vec<FieldProblem>), IssueError> {
+        if let Some(invoice) = content.copied_from() {
+            Mode::check_related(tx, content.series_id, &[invoice]).await?;
+        }
         let (document, mut warnings) =
             series.next(last, company, draft, content, totals, &self.producer)?;
         warnings.extend(unusual_rates(content, &document.date));

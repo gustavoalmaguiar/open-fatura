@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "series_before_certificate",
-  "detail": "Esta série é de antes do certificado. Crie outra para faturar.",
+  "detail": "Esta série é de antes do certificado. Peça outra a quem gere o programa.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,

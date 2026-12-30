@@ -43,6 +43,32 @@ impl Mode {
         Self::of(training, certificate, CERTIFICATE)
     }
 
+    /// Before a new document goes in a series: what it corrects, replaces or settles is of one like it. If not, a note for
+    /// training could take something from a real invoice.
+    pub async fn check_related(
+        tx: &mut PgConnection,
+        series: Uuid,
+        documents: &[Uuid],
+    ) -> Result<(), IssueError> {
+        let is_other: bool = sqlx::query_scalar(
+            "select exists (
+                 select from documents d
+                     join series o on o.company_id = d.company_id and o.id = d.series_id
+                     join series s on s.company_id = d.company_id and s.id = $1
+                 where d.company_id = current_company() and d.id = any($2)
+                     and (o.training, o.certificate) <> (s.training, s.certificate)
+             )",
+        )
+        .bind(series)
+        .bind(documents)
+        .fetch_one(tx)
+        .await?;
+        if is_other {
+            return Err(IssueError::OnlyTraining);
+        }
+        Ok(())
+    }
+
     /// For one that was already issued. Another series wouldn't help whoever asks for it.
     pub async fn of_issued(tx: &mut PgConnection, series: Uuid) -> Result<Self, IssueError> {
         match Self::of_series(tx, series).await {

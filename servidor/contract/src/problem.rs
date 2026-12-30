@@ -61,7 +61,7 @@ codes! {
     SeriesClosed 409 "A série está fechada. Escolha outra.",
     /// The program got its certificate after the series was created, and a series never has documents from before and
     /// after it (Despacho n.º 8632/2014, 2.3.3). No version has a certificate yet, so nobody gets this one.
-    SeriesBeforeCertificate 409 "Esta série é de antes do certificado. Crie outra para faturar.",
+    SeriesBeforeCertificate 409 "Esta série é de antes do certificado. Peça outra a quem gere o programa.",
     /// A document was changed after it was issued. Nothing can be issued until there is a technical
     /// report (Decreto-Lei n.º 28/2019, article 11(2)(c)). The company still has to invoice, and the text says
     /// how (articles 4-A(1) and 4(4), as we read them: docs/duvidas-at.md, 4.10).

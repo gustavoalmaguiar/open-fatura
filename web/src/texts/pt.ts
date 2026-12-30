@@ -776,7 +776,7 @@ export const pt = {
       key_not_proved: 'Há um problema com a chave que assina os documentos. Avise quem gere este programa.',
       no_producer: 'Esta versão do programa é só para desenvolver.',
       series_closed: 'A série está fechada.',
-      series_before_certificate: 'A série é de antes do certificado.',
+      series_before_certificate: 'A série é de antes do certificado. Peça outra a quem gere este programa.',
       needs_confirmation: 'Falta confirmar os avisos que estão em baixo.',
       draft_changed: 'Alguma coisa mudou. Veja-a em baixo antes de carregar.',
       draft_deleted: 'O rascunho foi apagado.',
