@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { examples, problems } from './contract/examples.ts'
+import { serverNow } from './call.ts'
 import * as requests from './contract/requests.ts'
 
 const [company, id] = examples.saveDraft.path.split('/').filter((it) => it.includes('-')) as [string, string]
@@ -378,4 +379,41 @@ test('finds the receipts of a document', async (t) => {
   const asked = server(t, 200, examples.listReceipts.answer)
   await requests.listReceipts(entry, company, { customer_id: null, document_id: id, after: null, limit: null })
   assert.equal(asked[0]!.url, `/app/companies/${company}/receipts?document_id=${id}`)
+})
+
+test('says what time it is for the server, and only the server says it', async (t) => {
+  const answers = (status: number, content: unknown, type: string, date: string | null) =>
+    t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(content), { status, headers: { 'Content-Type': type, ...(date && { Date: date }) } }))
+  const is = (year: number) => assert.equal(new Date((serverNow() ?? assert.fail('nobody said it')) * 1000).getUTCFullYear(), year)
+  const { answer } = examples.getSession
+  answers(200, answer, 'application/json', 'Fri, 01 Jan 2027 00:00:05 GMT')
+  await requests.getSession(company)
+  assert.ok(Math.abs((serverNow() ?? 0) - Date.UTC(2027, 0, 1, 0, 0, 5) / 1000) < 1)
+  // Without a date it says nothing, and neither does something in between, whatever it sends.
+  answers(200, answer, 'application/json', null)
+  await requests.getSession(company)
+  for (const [status, content, type] of [[502, 'Bad gateway', 'text/html'], [200, {}, 'application/json'], [401, { status: 401 }, PROBLEM]] as const) {
+    answers(status, content, type, 'Mon, 04 Mar 2024 10:00:00 GMT')
+    await requests.getSession(company)
+    is(2027)
+  }
+  // A refusal that is of the server counts as much as any other answer.
+  answers(401, problems.signed_out, PROBLEM, 'Sat, 01 Jan 2028 10:00:00 GMT')
+  await requests.getSession(company)
+  is(2028)
+})
+
+test('an answer that waited for this machine to wake up says nothing of what time it is', async (t) => {
+  let now = Date.UTC(2026, 11, 31, 23, 59)
+  t.mock.method(Date, 'now', () => now)
+  const answers = (sleep: number, date: number) =>
+    t.mock.method(globalThis, 'fetch', async () => {
+      now += sleep
+      return new Response(JSON.stringify(examples.getSession.answer), { headers: { 'Content-Type': 'application/json', Date: new Date(date).toUTCString() } })
+    })
+  answers(0, now)
+  await requests.getSession(company)
+  answers(600_000, now)
+  await requests.getSession(company)
+  assert.equal(new Date((serverNow() ?? 0) * 1000).toISOString(), '2027-01-01T00:09:00.000Z')
 })

@@ -296,13 +296,41 @@ test('a button that is made after waiting is still of whoever presses it', () =>
   assert.deepEqual(linesOf('const load = async () => {\n  await ask()\n  return <button onClick={() => go("/")} />\n}'), [])
 })
 
-test('no answer goes around the turn in the screens', () => {
+/** All the code of the screens. */
+function screens(): Files {
   const root = import.meta.dirname
-  const files = Object.fromEntries(
+  return Object.fromEntries(
     globSync('**/*.{ts,tsx}', { cwd: root })
       .filter((it) => !it.endsWith('.test.ts') && !it.startsWith('contract') && it !== 'route.ts' && it !== join('parts', 'turn.ts'))
       .map((it) => [it, readFileSync(join(root, it), 'utf8')]),
   )
+}
+
+test('no answer goes around the turn in the screens', () => {
+  const files = screens()
   assert.ok(Object.keys(files).length > 50, 'it read almost nothing')
   assert.deepEqual(lateAnswers(files), [])
+})
+
+/** The requests that answer with a file, or with a code that gives access. They come from the contract, so a new one counts too. */
+const ONLY_MINE = [...readFileSync(join(import.meta.dirname, 'contract', 'requests.ts'), 'utf8').matchAll(/^export const (\w+) = .*\n {2}(?:download\(|call<T\.(?:PrintedDocument|NewCode)>)/gm)].map(([, name]) => name!)
+
+/** Where one of them isn't asked through `askMine`, which gives it only to whoever asked for it. */
+export function handedOver(files: Files, only: readonly string[] = ONLY_MINE): string[] {
+  return Object.entries(files).flatMap(([file, source]) =>
+    read(file, source, files)
+      .calls.filter(({ name, fn }) => only.includes(name) && ![...inPlace(fn)].some((it) => it.given === 'askMine'))
+      .map(({ name, node }) => `${file}:${source.slice(0, node.start).split('\n').length} ${name}() is only of whoever asks for it, so it goes through askMine`),
+  )
+}
+
+test('a file or a code is only asked for through askMine', () => {
+  assert.deepEqual([...ONLY_MINE].sort(), ['exportSaft', 'invitePerson', 'offerRecovery', 'printDocument', 'printReceipt'])
+  const linesOf = (source: string) => handedOver({ 'screen.tsx': source }).map((it) => it.replace(/^screen\.tsx:(\d+) (\w+).*/, '$1 $2'))
+  assert.deepEqual(linesOf('const save = () =>\n  askOnce((entry) => requests.printDocument(entry))'), ['2 printDocument'])
+  assert.deepEqual(linesOf('const save = () => ask((entry) => requests.exportSaft(entry))'), ['1 exportSaft'])
+  assert.deepEqual(linesOf('const save = () => askMine((entry, signal) => requests.printDocument(entry, signal))'), [])
+  assert.deepEqual(linesOf('const save = () => askMine((entry, signal) => {\n  watch(signal)\n  return requests.exportSaft(entry)\n})'), [])
+  assert.deepEqual(linesOf('const save = () => person.askMine((entry) => requests.printReceipt(entry))'), [])
+  assert.deepEqual(handedOver(screens()), [])
 })

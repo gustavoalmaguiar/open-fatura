@@ -127,6 +127,21 @@ type Read<Body> = (
   wait: (time: number) => void,
 ) => Promise<{ ok: true; body: Body } | { ok: false; problem: null; outdated: boolean } | null>
 
+/** How far this machine is from the clock of the server, in milliseconds. Every answer has its date, to the second. */
+let ahead: number | null = null
+/** Seconds since 1970, as the server counts them. This machine may be wrong, and a document has the day of the server. `null` until it says so. */
+export const serverNow = (): number | null => (ahead === null ? null : (Date.now() + ahead) / 1000)
+/** An answer that took longer waited for this machine to wake up, and its date is of before that. */
+const FRESH = 60_000
+/** What to do with the date once the answer is known to be of the server. Something in between can answer for it, with another one. */
+function timeOf(response: Response, sentAt: number): () => void {
+  const now = Date.now()
+  const date = Date.parse(response.headers.get('Date') ?? '')
+  return () => {
+    if (!Number.isNaN(date) && (ahead === null || now - sentAt < FRESH)) ahead = date - now
+  }
+}
+
 /** What was asked to change something, and nobody knows if it did. */
 const unanswered = new Set<string>()
 
@@ -186,6 +201,7 @@ async function send<Body, Got, Errors extends Code>(
   signal?.addEventListener('abort', stop)
 
   try {
+    const sentAt = Date.now()
     const response = await fetch(search === '' ? request.address : `${request.address}?${search}`, {
       method,
       headers,
@@ -193,12 +209,18 @@ async function send<Body, Got, Errors extends Code>(
       cache: 'no-store',
       signal: giveUp.signal,
     })
+    const hearTime = timeOf(response, sentAt)
     const { status } = response
     const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase()
-    if (statuses.includes(status)) return (await read(response, type, wait)) ?? NO_ANSWER
+    if (statuses.includes(status)) {
+      const answer = await read(response, type, wait)
+      if (answer?.ok) hearTime()
+      return answer ?? NO_ANSWER
+    }
 
     const content: unknown = JSON.parse(await response.text())
     if (type === 'application/problem+json' && isProblem(content, status, errors)) {
+      hearTime()
       return { ok: false, problem: content as AnyProblem<Errors> }
     }
     return NO_ANSWER
