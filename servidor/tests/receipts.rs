@@ -2113,6 +2113,7 @@ fn after(amounts: [&str; 4]) -> Option<InvoiceAfter> {
         total,
         outstanding,
         to_return,
+        withheld: None,
         outstanding_in_debit_notes: debits,
     })
 }
@@ -2188,6 +2189,73 @@ async fn whoever_writes_a_note_knows_what_the_invoice_has_after_it() {
     let checked = check(note).await;
     assert!(checked.totals.is_some());
     assert_eq!(checked.invoice_after, None);
+}
+
+/// What the customer withheld never came in, and it's in what there is to give back. Whoever sold has to know how much.
+#[tokio::test]
+async fn says_how_much_was_withheld_of_each_document() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let (one, other) = (it.it.issue().await, it.it.issue().await);
+    let shown = async |document: Uuid| {
+        let shown = issuer.document(company.id, &company.ana, document).await;
+        let shown = shown.unwrap();
+        (shown.to_return, shown.withheld)
+    };
+    let nothing = |amount: &str| (Some(amount.to_string()), None);
+    assert_eq!(shown(one.id).await, nothing("0.00"));
+    // One receipt of the two, and each one has its own. Then another one, and one that was cancelled.
+    let mut content = it.content(&[(&one, "80"), (&other, "90")]);
+    content.withholdings = vec![
+        withheld(one.id, "20"),
+        withheld(other.id, "10.50"),
+        ReceiptWithholding {
+            kind: "IS".into(),
+            description: "17.3.1".into(),
+            ..withheld(one.id, "1.25")
+        },
+    ];
+    it.issue(&content).await.unwrap();
+    let more = |document: &Document, received, amount| ReceiptContent {
+        withholdings: vec![withheld(document.id, amount)],
+        ..it.content(&[(document, received)])
+    };
+    it.issue(&more(&one, "2", "3")).await.unwrap();
+    let cancelled = it.issue(&more(&one, "1", "4")).await.unwrap().receipt;
+    let with = |returned: &str, amount: &str| (Some(returned.into()), Some(amount.into()));
+    assert_eq!(shown(one.id).await, with("0.00", "28.25"));
+    it.cancel(&cancelled).await.unwrap();
+    assert_eq!(shown(one.id).await, with("0.00", "24.25"));
+    assert_eq!(shown(other.id).await, with("0.00", "10.50"));
+
+    // The check of a note says it before, and it's the same afterwards, as `issue_note` compares.
+    let all = [(1, "1.5", "10.01"), (2, "2", "45")];
+    let note = company.note(&mut it.it.app, credit, one.id, &all).await;
+    let check = issuer.check_draft(company.id, &company.ana, note).await;
+    let after = check.unwrap().invoice_after.unwrap();
+    assert_eq!(
+        (&*after.to_return, after.withheld),
+        ("106.25", Some("24.25".into()))
+    );
+    let note = it.issue_note(note).await.unwrap();
+    assert_eq!(shown(one.id).await, with("106.25", "24.25"));
+    assert_eq!(shown(note.id).await, (None, None));
+
+    // Each debit note is received by itself.
+    let lines = [(1, "1", "10")];
+    let added = company.note(&mut it.it.app, debit, other.id, &lines).await;
+    let added = it.issue_note(added).await.unwrap();
+    assert_eq!(shown(added.id).await, nothing("0.00"));
+    let content = ReceiptContent {
+        withholdings: vec![withheld(added.id, "2.30")],
+        ..it.content(&[(&added, "10")])
+    };
+    it.issue(&content).await.unwrap();
+    assert_eq!(shown(added.id).await, with("0.00", "2.30"));
+    assert_eq!(shown(other.id).await, with("0.00", "10.50"));
 }
 
 /// In the wrong kind of series, a correction of VAT would go the other way. Whoever sees an amount has to be able to

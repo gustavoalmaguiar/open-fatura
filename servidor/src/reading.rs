@@ -60,6 +60,9 @@ pub struct ShownDocument {
     pub outstanding: Option<String>,
     /// What the credit notes and the receipts have above the total.
     pub to_return: Option<String>,
+    /// Of what settled it, the tax that the customer withheld. `None` if they withheld nothing, and also where there is
+    /// no `to_return`.
+    pub withheld: Option<String>,
     /// The invoice that is in the place of this one, if it still counts.
     pub replaced_by: Option<DocumentReference>,
 }
@@ -74,14 +77,23 @@ pub(crate) const OWED: &str = "
         where c.company_id = current_company() and c.document_id = d.id
     ) is null then d.id end) as b";
 
+/// What the customer withheld of the document `d`, or null. Only in the receipts that count, and only what each one says that
+/// is of this document. Whatever is withheld in the document itself, as in an invoice-receipt, has to be added here.
+const WITHHELD: &str = "(
+    select sum(w.amount)::text from active_receipt_lines(d.id) l
+        join receipt_withholdings w on w.company_id = current_company() and w.receipt_id = l.receipt_id
+            and w.document_id = d.id
+)";
+
 /// What an invoice would have after a note that isn't issued yet. All of it can be read afterwards: the total is the one
 /// of the invoice and of its notes together, and the others are what [`Issuer::document`] says of each document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvoiceAfter {
     pub total: String,
-    /// Of the invoice, like the next one.
+    /// Of the invoice, like the next two.
     pub outstanding: String,
     pub to_return: String,
+    pub withheld: Option<String>,
     /// Each debit note is received by itself, and this is of all of them.
     pub outstanding_in_debit_notes: String,
 }
@@ -96,12 +108,13 @@ impl InvoiceAfter {
     ) -> Result<Self, sqlx::Error> {
         // `document_balance` reads all of the notes, so it's only asked once. What it leaves in the debit notes that
         // corrected the VAT is what stays of all of them together, without what is of the invoice.
-        let amounts: Vec<String> = sqlx::query_scalar(
+        // Safe, because the text is always written in the code.
+        let (amounts, withheld): (Vec<String>, _) = sqlx::query_as(AssertSqlSafe(format!(
             "select array[
                  d.gross + n.debited - n.credited, b.outstanding, b.to_return,
                  d.gross + n.of_vat - n.credited - b.settled - b.outstanding + b.to_return,
                  n.of_prices
-             ]::text[]
+             ]::text[], {WITHHELD}
              from documents d cross join lateral document_balance(d.id) b
                  cross join lateral (
                      select coalesce(sum(n.gross) filter (where c.is_credit), 0.00) as credited,
@@ -119,8 +132,8 @@ impl InvoiceAfter {
                              select coalesce(sum(l.amount), 0.00) as received from active_receipt_lines(n.id) l
                          ) r
                  ) n
-             where d.company_id = current_company() and d.id = $1",
-        )
+             where d.company_id = current_company() and d.id = $1"
+        )))
         .bind(invoice)
         .fetch_one(tx)
         .await?;
@@ -153,6 +166,7 @@ impl InvoiceAfter {
             total,
             outstanding,
             to_return,
+            withheld,
             outstanding_in_debit_notes: debits,
         })
     }
@@ -261,7 +275,7 @@ impl Issuer {
                      select from audit_log where company_id = current_company()
                          and document_id = d.id and action = 'printed the original'
                  ) as original_printed,
-                 owed.outstanding, owed.to_return, r.id as new_id, r.document_number as new_number
+                 owed.outstanding, owed.to_return, {WITHHELD} as withheld, r.id as new_id, r.document_number as new_number
              from documents d left join lateral ({OWED}) as owed on true
                  left join lateral active_replacement(d.id) r on true
              where d.company_id = current_company() and d.id = $1"
@@ -287,11 +301,13 @@ impl Issuer {
         let new_number: Option<String> = row.try_get("new_number")?;
         let replaced_by = new_id.zip(new_number);
         let amount = |name| is_paid.then(|| row.try_get(name)).transpose();
+        let withheld: Option<String> = row.try_get("withheld")?;
         Ok(Some(Ok(ShownDocument {
             training: training.unwrap_or(true),
             original_printed: row.try_get("original_printed")?,
             outstanding: amount("outstanding")?,
             to_return: amount("to_return")?,
+            withheld: withheld.filter(|_| is_paid),
             replaced_by: replaced_by.map(|(id, document_number)| DocumentReference {
                 id,
                 document_number,

@@ -407,6 +407,7 @@ pub(crate) async fn check_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer
             total: Decimal(it.total),
             outstanding: Decimal(it.outstanding),
             to_return: Decimal(it.to_return),
+            withheld: it.withheld.map(Decimal),
             outstanding_in_debit_notes: Decimal(it.outstanding_in_debit_notes),
         }),
     })

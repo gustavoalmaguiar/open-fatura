@@ -104,6 +104,7 @@
     },
     "outstanding": "591.48",
     "to_return": "0.00",
+    "withheld": null,
     "cancellation": null,
     "original_printed": false
   }

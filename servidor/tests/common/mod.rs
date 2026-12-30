@@ -1340,6 +1340,7 @@ impl Setup {
             total: total.to_string(),
             outstanding: found.outstanding.unwrap(),
             to_return: found.to_return.unwrap(),
+            withheld: found.withheld,
             outstanding_in_debit_notes: debits.to_string(),
         }
     }

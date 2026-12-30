@@ -94,6 +94,7 @@
       },
       "outstanding": null,
       "to_return": null,
+      "withheld": null,
       "cancellation": null,
       "original_printed": false
     },
@@ -167,6 +168,7 @@
       },
       "outstanding": "221.40",
       "to_return": "0.00",
+      "withheld": null,
       "cancellation": null,
       "original_printed": false
     }

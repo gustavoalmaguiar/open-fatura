@@ -377,6 +377,14 @@ export type Document = {
    */
   to_return: Decimal | null,
   /**
+   * The tax that the customer withheld of this invoice, in the receipts that count. `null` if they withheld nothing.
+   * Whoever sold never received it, and it's in `to_return` as if they had. So nobody gives it back without asking an
+   * accountant: how it's put right depends on what the customer did with it, and the program doesn't know that.
+   * Nothing says how much of `to_return` it is, unless all of the invoice is to return.
+   * Also `null` where `to_return` is.
+   */
+  withheld: Decimal | null,
+  /**
    * `null` if it still counts. Whoever shows a cancelled one has to say so.
    */
   cancellation: Cancellation | null,
@@ -974,10 +982,13 @@ export type InvoiceAfter = {
    */
   outstanding: Decimal,
   /**
-   * With what the notes before this one left to give back. It includes the tax that the customer withheld, which they
-   * didn't pay: nobody gives that back without asking an accountant. Nothing says how much of this it is.
+   * With what the notes before this one left to give back, and with the tax in `withheld`.
    */
   to_return: Decimal,
+  /**
+   * As in `Document`: the tax that the customer withheld, which whoever sold never received. The note doesn't change it.
+   */
+  withheld: Decimal | null,
   /**
    * What is still to be received in all of its debit notes. Each one is received by itself, and isn't in
    * `outstanding`.
