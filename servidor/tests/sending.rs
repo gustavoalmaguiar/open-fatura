@@ -1231,7 +1231,19 @@ async fn a_new_address_has_to_be_confirmed() {
         address_confirmed: false,
         ..it.request(document.id, &seen)
     };
-    let error = it.try_send(request).await.unwrap_err();
+    // It doesn't even draw the paper.
+    let drew = it.it.server.folder().join("drew");
+    let program = it.it.server.folder().join("notices");
+    let run = format!("#!/bin/sh\ntouch '{}'\nexit 1\n", drew.display());
+    fs::write(&program, run).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let program = PrintingProgram::new(program);
+    let sending = it
+        .it
+        .issuer
+        .send_document(&program, Some(&*it.post), request);
+    let error = sending.await.unwrap_err();
+    assert!(!drew.exists());
     assert!(
         matches!(error, IssueError::AddressNotConfirmed),
         "{error:?}"

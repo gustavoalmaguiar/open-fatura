@@ -221,6 +221,13 @@ pub struct SendRequest<'a> {
     pub address_confirmed: bool,
 }
 
+impl SendRequest<'_> {
+    /// Whether someone still has to say that the address is right.
+    fn needs_confirmation(&self, next: Option<&NextEmail>) -> bool {
+        !self.address_confirmed && next.is_none_or(|it| it.is_new_address)
+    }
+}
+
 /// What comes before the message leaves.
 #[derive(Debug)]
 pub enum ToSend<'a> {
@@ -547,7 +554,8 @@ impl Issuer {
             let (Some(next), Some(mailer)) = (seen.next, mailer) else {
                 return Err(IssueError::CannotEmail(seen.problems));
             };
-            if next.is_new_address && !request.address_confirmed {
+            // Before drawing anything, because it would be for nothing.
+            if request.needs_confirmation(Some(&next)) {
                 return Err(IssueError::AddressNotConfirmed);
             }
             tx.commit().await?;
@@ -574,8 +582,7 @@ impl Issuer {
             }
             // It isn't in the fingerprint, and someone may have said in the meantime that another document went to the wrong
             // person there.
-            let is_new_address = again.next.as_ref().is_none_or(|it| it.is_new_address);
-            if is_new_address && !request.address_confirmed {
+            if request.needs_confirmation(again.next.as_ref()) {
                 return Err(IssueError::AddressNotConfirmed);
             }
             // The database looks at all of it again, and nobody changes what the customer agreed to in the meantime.
