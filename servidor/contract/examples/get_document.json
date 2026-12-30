@@ -74,6 +74,8 @@
     },
     "outstanding": null,
     "to_return": null,
+    "withheld": null,
+    "outstanding_in_debit_notes": null,
     "cancellation": null,
     "original_printed": true
   }

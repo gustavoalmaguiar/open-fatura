@@ -1603,7 +1603,9 @@ fn the_examples_of_receipts_follow_the_rules() {
     for receipt in list["answer"]["items"].as_array().unwrap() {
         assert!(day(&receipt["date"]) >= *document);
     }
-    let totals = with_field("withheld");
+    // A document also has it, only to say how much of what settled it never came in.
+    let mut totals = with_field("withheld");
+    totals.retain(|it| it.get("received").is_some());
     assert!(totals.len() > 3);
     for it in totals {
         let settled = decimal(&it["received"]) + decimal(&it["withheld"]);

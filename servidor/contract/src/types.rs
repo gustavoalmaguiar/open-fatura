@@ -1103,9 +1103,10 @@ pub struct InvoiceAfter {
     pub total: Decimal,
     /// Of the invoice, as `Document` will say it. The same for `to_return`. One of them is always zero.
     pub outstanding: Decimal,
-    /// With what the notes before this one left to give back. It includes the tax that the customer withheld, which they
-    /// didn't pay: nobody gives that back without asking an accountant. Nothing says how much of this it is.
+    /// With what the notes before this one left to give back, and with the tax in `withheld`.
     pub to_return: Decimal,
+    /// As in `Document`: the tax that the customer withheld, which whoever sold never received. The note doesn't change it.
+    pub withheld: Option<Decimal>,
     /// What is still to be received in all of its debit notes. Each one is received by itself, and isn't in
     /// `outstanding`.
     pub outstanding_in_debit_notes: Decimal,
@@ -1340,6 +1341,16 @@ pub struct Document {
     /// What the credit notes and the receipts have above the total. The program doesn't know if it was
     /// already given back.
     pub to_return: Option<Decimal>,
+    /// The tax that the customer withheld of this invoice, in the receipts that count. `null` if they withheld nothing, and never
+    /// zero.
+    /// Whoever sold never received it, and it's in `to_return` as if they had. So nobody gives it back without asking an
+    /// accountant: how it's put right depends on what the customer did with it, and the program doesn't know that.
+    /// Nothing says how much of `to_return` it is, unless all of the invoice is to return.
+    /// Also `null` where `to_return` is.
+    pub withheld: Option<Decimal>,
+    /// What is still to be received in all the debit notes of this invoice, as in `InvoiceAfter`. Each one is received by
+    /// itself, and isn't in `outstanding`. The screen never adds them up. `null` in a note, and in what was cancelled.
+    pub outstanding_in_debit_notes: Option<Decimal>,
     /// `null` if it still counts. Whoever shows a cancelled one has to say so.
     pub cancellation: Option<Cancellation>,
     /// Someone already asked for the PDF, so the next one won't be the original.

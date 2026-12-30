@@ -447,7 +447,7 @@ export const issueDraft = (entry: string, company: string, id: string, body: T.I
     method: 'POST',
     address: path`/app/companies/${company}/drafts/${id}/issue`,
     statuses: [200],
-    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'replaces', 'replaced_by', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
+    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'replaces', 'replaced_by', 'lines', 'totals', 'outstanding', 'to_return', 'withheld', 'outstanding_in_debit_notes', 'cancellation', 'original_printed'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'draft_deleted', 'draft_changed', 'needs_confirmation', 'series_closed', 'series_before_certificate', 'company_stopped', 'key_reused', 'key_not_proved', 'no_producer', 'invalid_draft', 'signing_unavailable'],
     entry, id, body, signal,
   })
@@ -471,7 +471,7 @@ export const getDocument = (entry: string, company: string, id: string, signal?:
     method: 'GET',
     address: path`/app/companies/${company}/documents/${id}`,
     statuses: [200],
-    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'replaces', 'replaced_by', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
+    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'replaces', 'replaced_by', 'lines', 'totals', 'outstanding', 'to_return', 'withheld', 'outstanding_in_debit_notes', 'cancellation', 'original_printed'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped'],
     entry, id, signal,
   })

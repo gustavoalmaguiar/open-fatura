@@ -965,6 +965,7 @@ export const examples = {
       ],
       "original_printed": false,
       "outstanding": "591.48",
+      "outstanding_in_debit_notes": "0.00",
       "replaced_by": null,
       "replaces": null,
       "series_id": "01980000-0000-7000-9000-000000000001",
@@ -995,7 +996,8 @@ export const examples = {
         "vat": "105.64974"
       },
       "training": true,
-      "user_code": "ana"
+      "user_code": "ana",
+      "withheld": null
     },
     "body": {
       "confirmed": [
@@ -1133,6 +1135,7 @@ export const examples = {
       ],
       "original_printed": true,
       "outstanding": null,
+      "outstanding_in_debit_notes": null,
       "replaced_by": null,
       "replaces": null,
       "series_id": "01980000-0000-7000-9000-000000000002",
@@ -1156,7 +1159,8 @@ export const examples = {
         "vat": "10.35"
       },
       "training": true,
-      "user_code": "ana"
+      "user_code": "ana",
+      "withheld": null
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000002",
@@ -1378,6 +1382,7 @@ export const examples = {
         ],
         "original_printed": false,
         "outstanding": "221.40",
+        "outstanding_in_debit_notes": "0.00",
         "replaced_by": null,
         "replaces": {
           "date": "2026-12-20",
@@ -1405,7 +1410,8 @@ export const examples = {
           "vat": "41.40"
         },
         "training": true,
-        "user_code": "ana"
+        "user_code": "ana",
+        "withheld": null
       },
       "note": {
         "atcud": "EFGH5678-3",
@@ -1455,6 +1461,7 @@ export const examples = {
         ],
         "original_printed": false,
         "outstanding": null,
+        "outstanding_in_debit_notes": null,
         "replaced_by": null,
         "replaces": null,
         "series_id": "01980000-0000-7000-9000-000000000002",
@@ -1478,7 +1485,8 @@ export const examples = {
           "vat": "41.40"
         },
         "training": true,
-        "user_code": "ana"
+        "user_code": "ana",
+        "withheld": null
       }
     },
     "body": {
