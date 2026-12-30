@@ -275,6 +275,16 @@ fn assert_has(page: &str, expected: &[&str]) {
     }
 }
 
+/// What is inside the QR code. The program for tests writes it, and one that draws it has nothing to read here: that is for
+/// the checks that every program runs.
+fn assert_qr_has(page: &str, expected: &[&str]) {
+    let written = page.split_once("QR: ").map(|(_, qr)| qr);
+    if written.is_none() && std::env::var_os("OPEN_FATURA_TEST_PRINTING").is_some() {
+        return;
+    }
+    assert_has(written.unwrap_or_default(), expected);
+}
+
 /// What a person reads. The program for tests writes at the end what is inside the QR code, where the
 /// numbers of the AT belong.
 fn without_qr(page: &str) -> &str {
@@ -624,9 +634,9 @@ async fn a_note_without_a_base_shows_its_vat() {
             "IVA 0,01 €",
             "Total 0,01 €",
             "0,12 € a menos no valor sem IVA, 0,02 € a menos no IVA e 0,14 € a menos no total.",
-            "*I1:PT*I8:0.01*N:0.01*O:0.01*",
         ],
     );
+    assert_qr_has(&page, &["*I1:PT*I8:0.01*N:0.01*O:0.01*"]);
 }
 
 /// Ofício-Circulado n.º 25131/2026, example 9: "evidenciando a referência à fatura original e a taxa
@@ -1471,14 +1481,11 @@ async fn a_receipt_has_all_that_the_law_asks() {
         ],
     );
     // The QR code has the total without the VAT apart, what was withheld and the signature.
-    let (_, qr) = page.split_once("QR:").unwrap_or_default();
-    if std::env::var_os("OPEN_FATURA_TEST_PRINTING").is_none() {
-        let qr = qr.replace(' ', "");
-        let fields = ["D:RG", "L:125.50", "O:125.50", "P:25.00"].map(String::from);
-        for field in fields.into_iter().chain([format!("Q:{printed}")]) {
-            assert!(qr.contains(&format!("*{field}*")), "{field}: {qr}");
-        }
-    }
+    let printed = format!("*Q:{printed}*");
+    assert_qr_has(
+        &page,
+        &["*D:RG*", "*L:125.50*", "*O:125.50*", "*P:25.00*", &printed],
+    );
     let lower = page.to_lowercase();
     assert!(!lower.contains("certificad"), "{page}");
     assert!(!page.contains("Sem retenção"), "{page}");
