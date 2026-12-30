@@ -2217,7 +2217,7 @@ SABOTAGES = [
     ("nobody can say that the email of an old copy is right", "servidor/migrations/0041_company_email.sql", "            perform log_admin('confirmed the email of the company', '{}');\n", "            null;\n", ["--test", "access"]),
     ("the email of a company can have another header", "servidor/src/access.rs", "email.is_some_and(|it| !is_address(it))", "email.is_some_and(|it| false && !is_address(it))", ["--test", "access"]),
     ("the database takes any email of a company", "servidor/migrations/0041_company_email.sql", "    and email ~ '^", "    or email ~ '^", ["--test", "access"]),
-    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"change_company_email(bigint, text)\";", "const LAST_MADE: &str = \"check_document_sheet()\";", ["--test", "migrating"]),
+    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"keep_failure()\";", "const LAST_MADE: &str = \"change_company_email(bigint, text)\";", ["--test", "migrating"]),
     # Where a customer receives documents
     ("an email takes two addresses", "servidor/src/emails.rs", "let right = |it: u8| it.is_ascii_alphanumeric() || b\"!#$%&'*+-/=?^_`{|}~\".contains(&it);", "let right = |it: u8| it.is_ascii_alphanumeric() || b\"!#$%&'*+-/=?^_`{|}~@,; \".contains(&it);", ["--lib", "emails"]),
     ("an email adds a header", "servidor/src/emails.rs", "            && label.bytes().all(right)\n", "", ["--lib", "emails"]),
@@ -2272,4 +2272,12 @@ SABOTAGES = [
     ("a note in the list doesn't say the NIF", "servidor/src/list.rs", "                     'customer_nif', coalesce(i.customer_nif, (", "                     'customer_nif', coalesce(null, (", ["-p", "open-fatura-servidor-http", "--lib"]),
     ("the receipts show the word that stands for no name", "servidor/http/src/receipts.rs", "            name: known_name(receipt.customer_name),\n", "            name: Some(receipt.customer_name),\n", ["-p", "open-fatura-servidor-http", "--lib"]),
     ("an old record with the word for no name stops the update", "servidor/migrations/0038_nameless.sql", ") not valid;", ");", ["--test", "migrating"]),
+    # What stopped a company
+    ("a closed failure changes", "servidor/migrations/0042_closed_failures.sql", "if old.closed_at is not null or new.closed_at is null", "if new.closed_at is null", ["--test", "protections"]),
+    ("an open failure changes", "servidor/migrations/0042_closed_failures.sql", "if old.closed_at is not null or new.closed_at is null", "if old.closed_at is not null", ["--test", "protections"]),
+    ("closing a failure changes the rest of it", "servidor/migrations/0042_closed_failures.sql", "        or to_jsonb(new) - of_closing is distinct from to_jsonb(old) - of_closing\n", "", ["--test", "protections"]),
+    ("no trigger keeps the failures", "servidor/migrations/0042_closed_failures.sql", "create trigger only_to_close before update on integrity_failures\n    for each row execute function keep_failure();", "", ["--test", "protections"]),
+    ("a failure is closed with an empty report", "servidor/migrations/0042_closed_failures.sql", "if new.report collate pg_c_utf8 !~ '\\S' then", "if false then", ["--test", "protections"]),
+    ("a report with only spaces of Unicode", "servidor/migrations/0042_closed_failures.sql", "new.report collate pg_c_utf8 !~", "new.report !~", ["--test", "protections"]),
+    ("whoever closes a failure chooses what the names mean", "servidor/migrations/0042_closed_failures.sql", "language plpgsql set search_path = public, pg_temp as", "language plpgsql as", ["--test", "protections"]),
 ]
