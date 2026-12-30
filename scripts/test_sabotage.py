@@ -201,28 +201,42 @@ class Night(unittest.TestCase):
                     self.assertIn("HUNG for 3 s, and these didn't end: it_waits", results)
 
     def test_says_how_long_they_took_and_never_which_one(self):
-        entries = [(f"sabotage {it}", f"code.{'sql' if it < 12 else 'rs' if it < 40 else 'py'}", "a", "b", []) for it in range(45)]
+        kind = lambda it: "sql" if it < 20 else "rs" if it < 50 else "py"
+        entries = [(f"sabotage {it}", f"code.{kind(it)}", "a", "b", []) for it in range(55)]
         results = {name: {"result": "caught by it_works", "seconds": it + 1} for it, (name, *_) in enumerate(entries)}
-        # The one that nothing noticed took the longest.
-        results["sabotage 41"] = {"result": sabotage.NOT_CAUGHT, "seconds": 999}
-        with TemporaryDirectory() as folder:
-            file = Path(folder) / "night.json"
-            for ran, expected in [
-                (45, [
-                    "- Half took up to 23 s, and nine in ten up to 41 s.",
-                    "- Of the 28 in `.rs`, half took up to 26 s.",
-                    "- Of the 12 in `.sql`, half took up to 6 s.",
-                ]),
-                # So few that it would be the time of each one.
-                (9, []),
-            ]:
-                file.write_text(json.dumps(dict(list(results.items())[:ran])))
-                with contextlib.redirect_stdout(io.StringIO()) as said, unittest.mock.patch.dict(os.environ):
+
+        def said(ran, *others):
+            """With the results that those had, which always took longer than all of the others."""
+            found = dict(list(results.items())[:ran])
+            for place, (name, result) in enumerate(others):
+                found[f"sabotage {name}"] = {"result": result, "seconds": 900 + place}
+            with TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as out:
+                file = Path(folder) / "night.json"
+                file.write_text(json.dumps(found))
+                with unittest.mock.patch.dict(os.environ):
                     os.environ.pop("GITHUB_STEP_SUMMARY", None)
                     sabotage.summary(entries, (0, 1), file)
-                self.assertEqual([it for it in said.getvalue().splitlines() if it.startswith("- ")], expected)
-                for it in ["sabotage 41", "999", "`.py`"]:
-                    self.assertNotIn(it, said.getvalue())
+            lines = out.getvalue().splitlines()
+            self.assertFalse([it for it in lines if re.search(r"\b90\d\b", it)], lines)
+            return [it for it in lines if it.startswith("- ")]
+
+        self.assertEqual(said(55), [
+            "- Of the ones that were caught, half took up to 28 s, and nine in ten up to 50 s.",
+            "- In `.rs`, half took up to 35 s.",
+            "- In `.sql`, half took up to 10 s.",
+        ])
+        # It stopped after twelve, and two of them took the longest because nothing noticed them.
+        missed = sabotage.NOT_CAUGHT
+        self.assertEqual(said(12, (3, missed), (7, missed)), [
+            "- Of the ones that were caught, half took up to 6 s, and nine in ten up to 11 s.",
+        ])
+        # So few that it would be the time of each one.
+        self.assertEqual(said(9), [])
+        self.assertEqual(said(11, (3, missed), (7, missed)), [])
+        # Nothing says of which kind it was: the lines of a night are the same ones.
+        for wrong in [(3, missed), (30, missed), (30, "HUNG for 903 s")]:
+            kinds = [re.match(r"- (Of|In `\.\w+`)", it)[1] for it in said(55, wrong)]
+            self.assertEqual(kinds, ["Of", "In `.rs`", "In `.sql`"])
 
     def test_says_how_many_did_not_run(self):
         process = self.start(PARTS, "noticed", "hangs")

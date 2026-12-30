@@ -421,19 +421,22 @@ def up_to(share, seconds):
 def pace(entries, results):
     """What the page says about how long they took, to compare one night with another.
 
-    Never the slowest one, nor the time of each: one that nothing notices waits for all of its tests, so that would help
-    to say which one it was."""
+    Only with the ones that were caught: one that nothing notices waits for all of its tests, so its time would help to
+    say which one it was. It doesn't say that only those count for each kind of file, nor how many they are, because the
+    difference to how many of that kind are in the part would also help."""
     kinds = defaultdict(list)
     for name, file, *_ in entries:
         if name in results:
-            kinds[Path(file).suffix].append(results[name]["seconds"])
-    everything = [it for kind in kinds.values() for it in kind]
+            kinds[Path(file).suffix].append(results[name])
+    caught = {kind: [it["seconds"] for it in found if it["result"].startswith("caught by")] for kind, found in kinds.items()}
+    everything = [it for seconds in caught.values() for it in seconds]
     if len(everything) < SMALLEST_GROUP:
         return []
-    said = [f"- Half took up to {up_to(50, everything)} s, and nine in ten up to {up_to(90, everything)} s."]
-    for kind, seconds in sorted(kinds.items()):
-        if len(seconds) >= SMALLEST_GROUP:
-            said.append(f"- Of the {len(seconds)} in `{kind}`, half took up to {up_to(50, seconds)} s.")
+    said = [f"- Of the ones that were caught, half took up to {up_to(50, everything)} s, and nine in ten up to {up_to(90, everything)} s."]
+    for kind, seconds in sorted(caught.items()):
+        # By how many ran, so that a kind that isn't here says nothing about how many of it were caught.
+        if len(kinds[kind]) >= 2 * SMALLEST_GROUP and seconds:
+            said.append(f"- In `{kind}`, half took up to {up_to(50, seconds)} s.")
     return ["\n".join(said)]
 
 
