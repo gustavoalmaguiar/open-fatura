@@ -340,8 +340,8 @@ export class Keeper {
       const entry = await this.#entry(isHere)
       const answer = await request(entry)
       if (!isHere()) return never()
-      // Something that isn't there can also be a person who no longer is.
-      if (isNotFound(answer) && (await this.look()) === 'away') continue
+      // Something that isn't there can also be a person who no longer is, and what isn't allowed a role that changed.
+      if (mayBeAboutThem(answer) && (await this.look()) === 'away') continue
       const code = sessionCode(answer)
       const isBusy = !answer.ok && answer.problem?.code === 'try_again'
       if (!code && !(isBusy && tries < 3)) return answer as Asked<Body, Errors>
@@ -362,7 +362,7 @@ export class Keeper {
     const answer = await request(entry)
     if (!isHere()) return never()
     const code = sessionCode(answer)
-    const presence = code ? await this.#deal(code, entry) : isNotFound(answer) ? await this.look() : 'here'
+    const presence = code ? await this.#deal(code, entry) : mayBeAboutThem(answer) ? await this.look() : 'here'
     if (presence === 'away') await this.#entry(isHere)
     return answer
   }
@@ -426,8 +426,8 @@ const SOON = 10_000
 const NO_ANSWER = { ok: false, problem: null, outdated: false } as const
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds))
 
-const isNotFound = (answer: { ok: true } | { ok: false; problem: Pick<Problem, 'code'> | null }) =>
-  !answer.ok && answer.problem?.code === 'not_found'
+const mayBeAboutThem = (answer: { ok: true } | { ok: false; problem: Pick<Problem, 'code'> | null }) =>
+  !answer.ok && (answer.problem?.code === 'not_found' || answer.problem?.code === 'not_allowed')
 
 function sessionCode(answer: { ok: true } | { ok: false; problem: Pick<Problem, 'code'> | null }): SessionCode | null {
   const code = answer.ok ? undefined : answer.problem?.code

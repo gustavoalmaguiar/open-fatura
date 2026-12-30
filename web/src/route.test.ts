@@ -27,6 +27,8 @@ test('an address brings back the same place', () => {
     { at: 'outstanding', company, customer: null, credited: false },
     { at: 'outstanding', company, customer: id, credited: true },
     { at: 'saft', company },
+    { at: 'people', company },
+    { at: 'invite', company },
   ]
   for (const place of places) assert.deepEqual(readRoute(addressOf(place)), place)
   assert.deepEqual(readRoute(`/empresas/${company}/`), { at: 'company', company })
