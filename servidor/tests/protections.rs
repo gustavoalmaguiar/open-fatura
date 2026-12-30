@@ -852,6 +852,16 @@ async fn a_report_closes_only_what_it_is_about() {
     let none = report("{C}f", "'{}'", "\\x01");
     refused(&mut owner, &none, "failure_reports_failures_check").await;
 
+    for blank in ["''", "' '", "U&'\\00A0\\3000'", "repeat('x', 101)"] {
+        let right = report("{C}f", "array['{C}d']::uuid[]", "\\x01");
+        let nobody = right.replace("'Quem instala'", blank);
+        refused(&mut owner, &nobody, "failure_reports_done_by_check").await;
+        let close = format!(
+            "update integrity_failures set closed_at = now(), report = 'ok', closed_by = {blank} where closed_at is null"
+        );
+        refused(&mut owner, &close, "integrity_failures_closed_by_check").await;
+    }
+
     let close = |report: &str| {
         format!(
             "update integrity_failures set closed_at = now(), report = 'ok', closed_by = 'Quem instala',

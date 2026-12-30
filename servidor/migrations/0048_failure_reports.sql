@@ -9,8 +9,8 @@ create table failure_reports (
     company_id uuid not null references companies,
     id uuid not null default uuidv7(),
     at timestamptz not null default clock_timestamp(),
-    -- Who brought it, as they wrote it. They have no account here.
-    done_by text not null check (length(done_by) between 1 and 100),
+    -- Who brought it, as they wrote it. They have no account here. What counts as a space depends on the collation.
+    done_by text not null check (length(done_by) <= 100 and done_by collate pg_c_utf8 ~ '\S'),
     failures uuid[] not null check (cardinality(failures) > 0),
     -- The bytes that were signed. `text`, because `jsonb` changes them.
     statement text not null check (statement <> ''),
@@ -58,7 +58,7 @@ create trigger is_about_failures before insert on failure_reports
 
 -- Whoever closes a failure by hand, with the text of the report, goes on as before. The ones from before have neither.
 alter table integrity_failures
-    add column closed_by text check (length(closed_by) between 1 and 100),
+    add column closed_by text check (length(closed_by) <= 100 and closed_by collate pg_c_utf8 ~ '\S'),
     add column closing_report uuid,
     add foreign key (company_id, closing_report) references failure_reports,
     add constraint only_closed_by_someone check (closed_by is null or closed_at is not null),
