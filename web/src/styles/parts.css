@@ -161,6 +161,14 @@ textarea.input {
   gap: 0 24px;
 }
 
+/* More than one thing can be wrong with the same answer */
+.radios .note .error {
+  display: block;
+}
+.radios .error + .error {
+  margin-top: 4px;
+}
+
 /* A value with a list behind it */
 .choice {
   display: flex;

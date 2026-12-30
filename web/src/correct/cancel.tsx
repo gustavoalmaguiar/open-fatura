@@ -2,6 +2,7 @@
 // Only what should never have been issued is cancelled. This is what is said of an invoice or of a note, and what is in
 // the way.
 import { usePlaceOf } from '../company/place.tsx'
+import type { Document } from '../contract/types.ts'
 import * as requests from '../contract/requests.ts'
 import { Button } from '../parts/button.tsx'
 import { Notice } from '../parts/problem.tsx'
@@ -37,8 +38,8 @@ export function Cancel({ subject: { document, known, receipts, replacedBy }, why
       number={number}
       isPrinted={document.original_printed}
       kept={text.kept[why]}
-      otherwise={why === 'data' && !isNote && <InItsPlace id={id} label={t.replace.start.cannotGetIt} />}
-      suggestions={isNote ? t.correct.reasons.note : t.correct.reasons[why]}
+      otherwise={why === 'data' && !isNote && <InItsPlace of={document} label={t.replace.start.cannotGetIt} />}
+      suggestions={isNote ? t.correct.reasons.note : document.kind === 'FR' && why === 'data' ? [t.received.neverCame, ...t.correct.reasons.data] : t.correct.reasons[why]}
       effects={[
         isNote ? text.effects.noteEnds : text.effects.ends(number), isNote ? text.effects.customerNote : text.effects.customer, what,
         ...(details.training ? [] : [text.effects.saft]),
@@ -75,7 +76,7 @@ export function Cancel({ subject: { document, known, receipts, replacedBy }, why
             {why === 'data' && receipts.length === 0 ? (
               <>
                 <p>{t.replace.start.onlyCustomer}</p>
-                <InItsPlace id={id} label={t.replace.start.rightOne} />
+                <InItsPlace of={document} label={t.replace.start.rightOne} />
               </>
             ) : (
               (why === 'mistake' || notes.length > 0) && <p>{inTheWay.end}</p>
@@ -90,9 +91,11 @@ export function Cancel({ subject: { document, known, receipts, replacedBy }, why
 }
 
 /** Whoever can't get the original back doesn't cancel it: another invoice takes its place. Whoever issues can do it. */
-function InItsPlace({ id, label }: { id: string; label: string }) {
+function InItsPlace({ of: { id, kind }, label }: { of: Document; label: string }) {
   const { company, canWrite } = usePlaceOf()
   if (!canWrite) return null
+  // The server doesn't move what was paid to another one.
+  if (kind === 'FR') return <p>{t.received.noSwap}</p>
   return (
     <>
       <p className="actions">

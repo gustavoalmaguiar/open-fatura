@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Where an invoice is written. It saves itself, and the server says what is wrong and how much it is.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { serverNow } from '../call.ts'
 import { useOpen, usePlaceOf } from '../company/place.tsx'
 import type { Day } from '../contract/types.ts'
 import { dayOf } from '../days.ts'
@@ -25,6 +26,8 @@ import { NewLine } from './new-line.tsx'
 import { ERRORS, Notices } from './notices.tsx'
 import { Odds } from './odds.tsx'
 import type { OpenDraft } from './open.ts'
+import { isWithheld, leavesCashVat, paidOf, seriesFor, type Received } from './received.ts'
+import { ReceivedPart } from './received-part.tsx'
 import { repeatedLines } from './repeat.ts'
 import { SeriesPart } from './series-part.tsx'
 import { useSpoken } from './spoken.ts'
@@ -32,7 +35,7 @@ import { TotalsPart } from './totals.tsx'
 
 export function Editor({ draft }: { draft: OpenDraft }) {
   const place = usePlaceOf()
-  const { company, details, series } = place
+  const { company, details, series, paidSeries } = place
   const state = useOpen(draft)
   const { written, checked, isCurrent, saving } = state
   const { history, is: historyIs } = useHistory(written.customer)
@@ -77,7 +80,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
   }, [wanted])
 
   const attention = useAttention(draft, state, doubts, { search, newText, wrongDate, openForms })
-  const { typing, setTyping, halfWritten, shown, errorAt, odds } = attention
+  const { typing, setTyping, halfWritten, shown, errorAt, errorsAt, odds } = attention
   // Without an answer about the total, it asks again by itself.
   useEffect(() => {
     if (state.checkFailures === 0 || isCurrent || saving.is !== 'saved') return
@@ -116,6 +119,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
     }
     if (!isSettled) {
       setCannotReview(true)
+      if (draft.state.saving.is === 'conflict') focusOn(at.conflict)
       return say(t.draft.cannotReview)
     }
     // Whoever comes back begins where they were.
@@ -151,6 +155,16 @@ export function Editor({ draft }: { draft: OpenDraft }) {
       />
     )
   }
+  const todayHere = dayOf(serverNow() ?? Date.now() / 1000, details.time_zone)
+  const documentDay = written.date ?? todayHere
+  const receives = (received: Received, group?: string) => {
+    const now = draft.state.written
+    const { paid, wrong } = paidOf(received, { today: todayHere, company: details })
+    const series_id = seriesFor(received, { now: now.series_id, before: now.seriesBefore }, { series, paidSeries })
+    const seriesBefore = series_id === now.series_id ? now.seriesBefore : now.series_id
+    write({ ...now, series_id, seriesBefore, paid, received, wrongReceived: wrong }, t.draft.did.received, group && `received ${group}`)
+  }
+  const ofThisKind = written.received?.is === 'all' ? paidSeries : series
   const dateError = checked?.check.problems.find((it) => it.code === 'date_before_last')
   const canRepeat = last !== null && written.lines.length > 0 && before.size === 0
   const isEmpty = written.lines.length === 0
@@ -262,8 +276,9 @@ export function Editor({ draft }: { draft: OpenDraft }) {
                 onWrong={setWrongDate}
               />
               {oddities(at.date)}
-              {(series.length > 1 || errorAt(at.series) !== null) && (
+              {(ofThisKind.length > 1 || errorAt(at.series) !== null) && (
                 <SeriesPart
+                  of={ofThisKind}
                   value={written.series_id}
                   error={errorAt(at.series)}
                   onChange={(series_id) => write({ ...draft.state.written, series_id }, t.draft.did.series)}
@@ -285,6 +300,21 @@ export function Editor({ draft }: { draft: OpenDraft }) {
               }
             />
           </div>
+          {state.asksReceived && (
+            <ReceivedPart
+              received={written.received}
+              wrong={written.wrongReceived}
+              day={documentDay}
+              today={todayHere}
+              toReceive={isCurrent ? (checked?.check.to_receive ?? null) : null}
+              mayKeep={isWithheld(written.received) || (written.customer.is === 'record' && written.customer.customer.is_taxable_person !== false)}
+              wasTried={state.wasTried}
+              errors={errorsAt(at.received)}
+              wasCashVat={leavesCashVat(written.seriesBefore, series)}
+              odds={oddities(at.received)}
+              onChange={receives}
+            />
+          )}
         </div>
         <DeleteDraft draft={draft} />
       </main>

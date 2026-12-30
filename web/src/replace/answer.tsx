@@ -45,6 +45,8 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
   const { company, login, ask } = usePlaceOf()
   const [search, setSearch] = useState<string | null>(null)
   const [isInForm, setInForm] = useState(false)
+  /** They asked to review with the record open, or while it was still being saved. */
+  const [wasInForm, setWasInForm] = useState(false)
   const [wasTried, setTried] = useState(false)
   const { document, receipts, last } = wrong
   const { id, document_number: number } = document
@@ -53,7 +55,7 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
   const ofCustomer = problems.find((it) => placeOf(it) === 'customer')
   const isMissing = answers.customer.is === 'missing'
   const isSame = ofCustomer?.code === 'same_customer'
-  const customerError = isSame ? text.sameRecord : isMissing ? (wasTried ? t.common.choose : null) : (ofCustomer?.detail ?? null)
+  const customerError = wasInForm ? t.draft.openForm : isSame ? text.sameRecord : isMissing ? (wasTried ? t.common.choose : null) : (ofCustomer?.detail ?? null)
   const ofReason = problems.find((it) => placeOf(it) === 'reason')
   const back = () => goBackTo({ at: 'document', company, id })
   /** They pressed the button before the server said anything of what is written, and did nothing since then. */
@@ -64,6 +66,7 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
   }, [isWaiting, isReady])
   const review = () => {
     setTried(true)
+    if (isInForm) return setWasInForm(true)
     if (isReady) onReview()
     else setWaiting(check === null)
   }
@@ -137,7 +140,10 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
                 search={search}
                 onSearch={setSearch}
                 error={customerError}
-                onForm={setInForm}
+                onForm={(isOpen) => {
+                  setInForm(isOpen)
+                  setWasInForm(false)
+                }}
               >
                 {null}
               </CustomerPart>

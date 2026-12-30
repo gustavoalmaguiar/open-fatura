@@ -88,6 +88,29 @@ test('what was said about a record is not about the one that was corrected', () 
   assert.equal(oddsOf({ ...state, written: { ...state.written, customer: corrected } }, []).length, 0)
 })
 
+test('of how it was paid, everything that the server found shows, and once', () => {
+  const of = (code: string, pointer: string, detail: string) => ({ code, pointer, line: null, field: pointer.slice(1), value: null, detail }) as unknown as FieldProblem
+  const day = of('paid_earlier', '/payments/0/date', 'Outro dia.')
+  const less = of('paid_too_little', '/payments', 'Faltam 10,00 €.')
+  const empty = of('required', '/payments/1/amount', 'Falta preencher isto.')
+  const paid = { ...written, received: { is: 'part', amount: '5' } } as const
+  const state = (problems: FieldProblem[], wrongReceived: (typeof written)['wrongReceived'] = []) =>
+    ({ checked: { ...checked, check: { ...checked.check, problems, totals: null } }, written: { ...paid, wrongReceived }, saving: { is: 'saved' }, revision: 1 }) as const
+  const texts = (...given: Parameters<typeof state>) => problemsOf(state(...given)).map((it) => it.text)
+  assert.deepEqual(texts([day, day, less]), ['Outro dia.', 'Faltam 10,00 €.'])
+  // The page says better what isn't a number, and the rest still shows.
+  assert.deepEqual(texts([empty, day], [{ at: 'payments/1/amount', why: 'not_a_number' }]).length, 2)
+  assert.ok(!texts([empty, day], [{ at: 'payments/1/amount', why: 'not_a_number' }]).includes('Falta preencher isto.'))
+  assert.ok(texts([empty], [{ at: 'payments/0/amount', why: 'not_a_number' }]).includes('Falta preencher isto.'))
+})
+
+test('without knowing the series of the invoice it asks for it, and not again how it was paid', () => {
+  const required = { code: 'required', pointer: '/payments', line: null, field: 'payments', value: null, detail: 'Falta preencher.' } as unknown as FieldProblem
+  const state = { checked: { ...checked, check: { ...checked.check, problems: [required] } }, written: { ...written, received: { is: 'not_yet' } }, saving: { is: 'saved' }, revision: 1 } as const
+  assert.deepEqual(problemsOf({ ...state, asksReceived: true, asksSeries: true }).map((it) => it.at), [at.series])
+  assert.deepEqual(problemsOf({ ...state, asksReceived: true, asksSeries: false }).map((it) => it.at), [at.received])
+})
+
 test('that the customer has no name shows below them, and is not one of the things to look at', () => {
   const about = { code: 'customer_without_name', pointer: '/customer/name', line: null, field: 'customer.name', value: null, detail: 'Este cliente só tem o NIF.' } as unknown as FieldProblem
   const state = { checked: { ...checked, check: { ...checked.check, warnings: [about] } }, written }

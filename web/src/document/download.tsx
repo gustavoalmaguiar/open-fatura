@@ -18,11 +18,13 @@ type Props = {
   /** Someone already asked for it, so the next one says that it's a copy. */
   isPrinted: boolean
   /** `setHeld`: it came, and it waits for the server to say that whoever asked is still here. */
+  /** Something else comes first in the page. */
+  isSecond?: boolean
   print: (setHeld: (isHeld: true) => void) => Promise<AnyAnswer<PrintedDocument>>
   onReload: () => void
 }
 
-export function Download({ isPrinted, print, onReload }: Props) {
+export function Download({ isPrinted, isSecond = false, print, onReload }: Props) {
   const { canWrite, details } = usePlaceOf()
   const [isWorking, setWorking] = useState(false)
   /** To save it again. It goes away with whoever asked for it. */
@@ -84,7 +86,7 @@ export function Download({ isPrinted, print, onReload }: Props) {
       )}
       <p className="actions">
         <Button
-          look={isOriginalLeft && !asksFirst ? 'main' : 'neutral'}
+          look={isOriginalLeft && !asksFirst && !isSecond ? 'main' : 'neutral'}
           working={isWorking && text.downloading}
           onClick={() => {
             setSure(true)
