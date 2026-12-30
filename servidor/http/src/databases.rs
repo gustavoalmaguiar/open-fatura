@@ -146,14 +146,21 @@ pub(crate) async fn update_all(database: &Database) -> Result<String, String> {
         return Err(NONE.into());
     }
     let mut failed = Vec::new();
+    let mut already = 0;
     for place in &places {
-        if let Err(reason) = update(place).await {
-            failed.push(format!("{}: {reason}", place.name()));
+        match update(place).await {
+            Ok(had_the_tables) => already += usize::from(had_the_tables),
+            Err(reason) => failed.push(format!("{}: {reason}", place.name())),
         }
     }
     let done = places.len() - failed.len();
     if failed.is_empty() {
-        return Ok(format!("Bases de dados atualizadas: {done}."));
+        // Whoever ran the older program by mistake finds out that nothing changed.
+        let already = match already {
+            0 => String::new(),
+            _ => format!(" Já tinham as tabelas desta versão: {already}."),
+        };
+        return Ok(format!("Bases de dados atualizadas: {done}.{already}"));
     }
     Err(format!(
         "Bases de dados atualizadas: {done}. Estas não, e as empresas delas não podem trabalhar com esta \

@@ -486,7 +486,7 @@ As bases de dados mudam com o programa, e só num sentido: uma versão antiga n�
    open-fatura migrate
    ```
 
-   Está feito quando disser `Bases de dados atualizadas:` e o número das tuas empresas. Se pedir o `servidor/setup.sql`, corre o da versão nova e repete. Se uma empresa falhar, as outras ficam atualizadas, e o comando diz qual foi e porquê: resolve isso e corre-o outra vez, que ele não repete o que já fez. Se ficar parado sem dizer nada, pode haver alguém a prender uma tabela: [vê quem é](#outra-empresa).
+   Está feito quando disser `Bases de dados atualizadas:` e o número das tuas empresas. Se pedir o `servidor/setup.sql`, corre o da versão nova e repete. Se uma empresa falhar, as outras ficam atualizadas, e o comando diz qual foi e porquê: resolve isso e corre-o outra vez, que ele não repete o que já fez. Se disser também `Já tinham as tabelas desta versão:`, essas não mudaram: vê se correste mesmo o programa novo, ou se já o tinhas corrido. Se alguém estiver a prender uma tabela, o comando di-lo ao fim de 10 segundos, com a maneira de ver quem é, e continua sozinho quando ela ficar livre.
 5. **Arranca a nova**, com `OPEN_FATURA_PRINTING` e, se a usares, `OPEN_FATURA_SCREENS` a apontar para o que veio com ela:
 
    ```text
