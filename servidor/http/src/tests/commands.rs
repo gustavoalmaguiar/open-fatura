@@ -1103,6 +1103,23 @@ async fn a_stopped_company_is_described_in_a_file() {
     assert_eq!(told["tables"], known);
     let warning = format!("até à migração 9000, e esta só conhece até à {known}");
     assert!(said.contains(&warning), "{said}");
+
+    // Whatever can't be read is only one part of it.
+    assert!(!said.contains("não se conseguiu ler"), "{said}");
+    let broken = "create function broken() returns boolean language plpgsql stable as $$
+            begin raise exception 'broken' using errcode = 'XX001'; end $$;
+        alter table restorations rename to before;
+        create view restorations as select * from before where broken();
+        grant select on restorations to open_fatura_checks";
+    admin.execute(sqlx::raw_sql(broken)).await.unwrap();
+    let (result, said) = desk.run(describe, &[], &answers("broken")).await;
+    assert_eq!(result, Ok(Ending::Done));
+    assert!(
+        said.contains("Parte da base de dados não se conseguiu ler"),
+        "{said}"
+    );
+    let told = fs::read_to_string(file("broken")).unwrap();
+    assert!(told.contains("restorations"));
 }
 
 /// Nobody can tell, so it says what to do.

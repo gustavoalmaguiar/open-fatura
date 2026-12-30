@@ -671,9 +671,16 @@ impl Checker {
         sqlx::query("rollback to savepoint checking")
             .execute(&mut *tx)
             .await?;
-        let registered: Vec<Option<i32>> = sqlx::query_scalar("select version from signing_keys")
-            .fetch_all(tx)
-            .await?;
+        let read = sqlx::query_scalar("select version from signing_keys")
+            .fetch_all(&mut *tx)
+            .await;
+        let registered: Vec<Option<i32>> = match read {
+            Ok(registered) => registered,
+            Err(error) => {
+                found.go_on(tx, "the registered keys", Err(error)).await?;
+                return Ok(found);
+            }
+        };
         found.blame_unregistered(&registered);
         Ok(found)
     }

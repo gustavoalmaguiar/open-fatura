@@ -161,6 +161,12 @@ fn found_in(described: &Description) -> String {
             "Campos dos documentos com uma diferença que esta versão não conhece: {unknown}."
         ));
     }
+    if !described.unread.is_empty() {
+        lines.push(
+            "Parte da base de dados não se conseguiu ler. A descrição diz qual, e leva o resto."
+                .into(),
+        );
+    }
     if !check.is_whole {
         lines.push("A conferência não chegou ao fim, por isso pode haver mais.".into());
     }

@@ -1183,7 +1183,7 @@ async fn whatever_is_issued_has_its_sheet() {
     let described = it.it.checker.describe(company.id, "599999993", 40).await;
     let described = described.unwrap().unwrap();
     // Also the one of a receipt.
-    let used = described.series.iter().filter(|it| it.documents > 0);
+    let used = described.series.iter().filter(|it| it.documents > Some(0));
     let states: Vec<_> = used.map(|it| it.last_signature_state).collect();
     assert_eq!(states, vec![Some(SignatureState::Right); states.len()]);
     assert!(states.len() >= 5, "{states:?}");

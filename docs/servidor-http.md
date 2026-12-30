@@ -266,13 +266,15 @@ Quem produz o programa tem de dizer o que aconteceu, e não vê a tua base de da
 | Cada paragem por resolver, com o que a verificação escreveu. Das outras, só as datas | `open`, `closed` |
 | O que esta versão encontra agora, se já estava gravado e se a conferência chegou ao fim | `check` |
 | De cada documento nomeado: o número, a data, a hora, a versão da chave, se está completo e quantos campos tem que esta versão não conhece | `documents` |
-| De cada série: o tipo e o código com que foi criada, se está fechada, o último número, quantos documentos tem e a última assinatura, se a chave a confere. Se não confere, ou se falta a chave, di-lo em vez dela | `series` |
+| De cada série: o tipo e o código com que foi criada, se está fechada, o último número, quantos documentos tem e a última assinatura, se a chave a confere com o que lá está. Se não, diz em vez dela que não confere, que falta a chave ou que o documento não se consegue ler | `series` |
 | Se cada chave pública é a que a base de dados conhece, e quando se repôs uma cópia | `keys`, `restorations` |
+| As tabelas que não se conseguiram ler, por exemplo num disco estragado | `unread` |
 
 - **Não é o relato técnico que a lei pede.** Esse é quem produz o programa que o faz, e o ficheiro serve para ele o poder fazer. A empresa continua parada, e o ecrã diz o que há [entretanto](#sem-ninguém-pedir).
 - **Não leva nada dos clientes,** nem valores, artigos, motivos ou nomes de pessoas. Também não leva o nome da empresa.
 - **Só sai o que o programa escreve.** Um texto que não seja uma frase da verificação, ou um código que não seja aquele com que a série foi criada, vai a `null`. De um texto, ficam os números dos documentos que ele nomeia.
 - **O NIF de quem trabalha em nome individual é um dado dessa pessoa.** Entrega o ficheiro só a quem mantém o programa, por um meio em que confies, e guarda-o com a cópia da base de dados. **Nunca o ponhas num issue,** nem noutro sítio público.
+- **Uma assinatura que não confere não diz de quem é a culpa.** Pode ser desse documento, do anterior, cuja assinatura entra na dele, ou da chave que está na pasta.
 - **Só vem a primeira diferença de cada série,** como na verificação diária. Pode haver outras depois dela.
 - **Se as tabelas forem mais novas do que este programa,** ou um documento tiver campos que ele não conhece, uma versão mais nova escreveu nesta base de dados. O ecrã di-lo, e pede que se corra o comando com essa versão: o que esta dá por alterado pode estar certo.
 

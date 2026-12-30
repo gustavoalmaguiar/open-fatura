@@ -125,13 +125,13 @@ async fn it_says_what_stopped_the_company_and_how_it_is_now() {
         (a.code.as_deref(), b.code.as_deref()),
         (Some("A"), Some("B"))
     );
-    assert_eq!((a.last_number, a.documents), (Some(2), 2));
+    assert_eq!((a.last_number, a.documents), (Some(2), Some(2)));
     // Whoever opens the company again has to find it here.
     assert_eq!(a.last_signature.as_ref(), Some(&last.signature));
     assert_eq!(a.last_signature_state, Some(SignatureState::Right));
     assert_eq!(
         (b.last_number, b.documents, &b.last_signature),
-        (Some(0), 0, &None)
+        (Some(0), Some(0), &None)
     );
     assert_eq!(b.last_signature_state, None);
     // No migration has this number.
@@ -278,7 +278,7 @@ async fn nothing_of_a_customer_or_of_who_works_there_is_told() {
         .await;
     let series = &describe(&it).await.series[1];
     assert_eq!(series.last_signature, None);
-    assert_eq!(series.last_signature_state, Some(SignatureState::Wrong));
+    assert_eq!(series.last_signature_state, Some(SignatureState::NoMatch));
     // Without the log there is nothing to compare with.
     let forgotten = "set session_replication_role = replica;
         delete from audit_log where action = 'created a series'";
@@ -349,6 +349,67 @@ async fn it_says_which_keys_are_missing() {
         .await
         .unwrap();
     assert_eq!(known, None);
+}
+
+/// A disk that lost something also stops a company, and nobody else can say what is left.
+#[tokio::test]
+async fn what_cannot_be_read_leaves_the_rest() {
+    for state in ["XX001", "21000"] {
+        let mut it = setup().await;
+        created(&it).await;
+        it.issue().await;
+        stop(&it, CHANGED).await;
+        let mut admin = it.server.connect(ADMIN).await;
+        let broken = format!(
+            "create or replace function document_json(d documents) returns jsonb language plpgsql stable as $$
+             begin raise exception 'broken' using errcode = '{state}'; end $$"
+        );
+        admin.execute(AssertSqlSafe(broken)).await.unwrap();
+        let described = describe(&it).await;
+        let [a, b] = &described.series[..] else {
+            panic!("{described:?}")
+        };
+        assert_eq!((a.last_number, a.documents), (Some(1), Some(1)));
+        assert_eq!(a.last_signature, None);
+        assert_eq!(a.last_signature_state, Some(SignatureState::Unread));
+        assert_eq!(b.last_signature_state, None);
+        let [document] = &described.documents[..] else {
+            panic!("{described:?}")
+        };
+        assert!(document.is_there && !document.is_complete, "{state}");
+        assert_eq!(described.keys, [(1, KeyState::Right)].into());
+        assert!(described.unread.is_empty());
+    }
+}
+
+/// Each table by itself, and the others are still there.
+#[tokio::test]
+async fn it_says_which_tables_cannot_be_read() {
+    for table in ["audit_log", "restorations", "series", "signing_keys"] {
+        let mut it = setup().await;
+        created(&it).await;
+        it.issue().await;
+        stop(&it, CHANGED).await;
+        let mut admin = it.server.connect(ADMIN).await;
+        let broken = format!(
+            "create function broken() returns boolean language plpgsql stable as $$
+             begin raise exception 'broken' using errcode = 'XX001'; end $$;
+             alter table {table} rename to before;
+             create view {table} as select * from before where broken();
+             grant select on {table} to open_fatura_checks"
+        );
+        admin
+            .execute(sqlx::raw_sql(AssertSqlSafe(broken)))
+            .await
+            .unwrap();
+        let described = describe(&it).await;
+        assert_eq!(described.unread, [table].into());
+        assert_eq!(described.open.len(), 1);
+        assert_eq!(described.series.is_empty(), table == "series");
+        assert_eq!(described.keys.is_empty(), table == "signing_keys");
+        let named = described.series.iter().all(|it| it.code.is_some());
+        assert_eq!(named, table != "audit_log");
+    }
 }
 
 /// What it couldn't look at is no proof that all is well.

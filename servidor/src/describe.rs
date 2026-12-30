@@ -44,6 +44,8 @@ pub struct Description {
     pub series: Vec<SeriesState>,
     pub keys: BTreeMap<u32, KeyState>,
     pub restorations: Vec<Restoration>,
+    /// What the database couldn't give, such as `series` or `restorations`. What was in it isn't in the rest of this.
+    pub unread: BTreeSet<&'static str>,
 }
 
 /// What the check wrote, or writes now. `text` is `None` if it has something that the program never writes.
@@ -111,8 +113,8 @@ pub struct SeriesState {
     pub code: Option<String>,
     pub closed_at: Option<String>,
     pub last_number: Option<i64>,
-    /// How many are there.
-    pub documents: i64,
+    /// How many are there. `None` if they can't be counted.
+    pub documents: Option<i64>,
     /// Of the one with the last number, if its key made it for what is there.
     pub last_signature: Option<String>,
     /// `None` if there is no document with the last number.
@@ -123,10 +125,12 @@ pub struct SeriesState {
 #[serde(rename_all = "snake_case")]
 pub enum SignatureState {
     Right,
-    /// The key didn't make it for this document, or there is no complete one.
-    Wrong,
+    /// It doesn't match what is there. That can be because of the document, of the one before it, or of the key.
+    NoMatch,
     /// Nobody can tell, because the key of its version isn't here.
     WithoutKey,
+    /// Nobody can tell, because the document can't be read, or isn't complete.
+    Unread,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -176,10 +180,16 @@ impl Checker {
         if recorded.is_empty() {
             return Ok(None);
         }
-        let known = Known::read(&mut tx).await?;
-        let series = series(&mut tx, &self.keys).await?;
-        let restorations = restorations(&mut tx).await?;
-        let registered = registered_keys(&mut *tx).await?;
+        // Each part is read by itself, because the ones that can't be read are why some companies stop.
+        tx.execute("savepoint checking").await?;
+        let mut unread = BTreeSet::new();
+        let read = Known::read(&mut tx).await;
+        let known = or_unread(&mut tx, &mut unread, "audit_log", read).await?;
+        let series = series(&mut tx, &self.keys, &known, &mut unread).await?;
+        let read = restorations(&mut tx).await;
+        let restorations = or_unread(&mut tx, &mut unread, "restorations", read).await?;
+        let read = registered_keys(&mut *tx).await;
+        let registered = or_unread(&mut tx, &mut unread, "signing_keys", read).await?;
         let keys = registered
             .into_iter()
             .filter(|(version, _)| short(i64::from(*version)).is_some())
@@ -231,7 +241,31 @@ impl Checker {
             series,
             keys,
             restorations,
+            unread,
         }))
+    }
+}
+
+/// After an error, Postgres only goes on from the last savepoint.
+async fn go_on(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+    tx.execute("rollback to savepoint checking").await?;
+    Ok(())
+}
+
+/// What was read. If the tables can't give it, there is nothing, and `what` stays in `unread`.
+async fn or_unread<T: Default>(
+    tx: &mut PgConnection,
+    unread: &mut BTreeSet<&'static str>,
+    what: &'static str,
+    read: Result<T, sqlx::Error>,
+) -> Result<T, sqlx::Error> {
+    match read {
+        Err(error) if comes_from_the_tables(&error) => {
+            go_on(tx).await?;
+            unread.insert(what);
+            Ok(T::default())
+        }
+        read => read,
     }
 }
 
@@ -269,42 +303,51 @@ async fn failures(
     Ok((open, closed))
 }
 
-async fn series(tx: &mut PgConnection, keys: &Keys) -> Result<Vec<SeriesState>, sqlx::Error> {
-    let sql = format!(
-        "select s.id, s.kind, s.code, s.last_number, to_char(s.closed_at at time zone 'UTC', {UTC}) as closed_at,
-             i.documents, l.is_kind, l.is_code
-         from series s cross join lateral (
-             select bool_and(details ->> 'kind' = s.kind) as is_kind, bool_and(details ->> 'code' = s.code) as is_code
-             from audit_log where company_id = current_company() and action = 'created a series'
-                 and details ->> 'series_id' = s.id::text
-         ) l cross join lateral (
-             select count(*) as documents from (
-                 select from documents where company_id = current_company() and series_id = s.id
-                 union all select from receipts where company_id = current_company() and series_id = s.id
-             ) issued
-         ) i
-         where s.company_id = current_company() order by s.kind, s.code, s.id"
+async fn series(
+    tx: &mut PgConnection,
+    keys: &Keys,
+    known: &Known,
+    unread: &mut BTreeSet<&'static str>,
+) -> Result<Vec<SeriesState>, sqlx::Error> {
+    type Row = (
+        Option<Uuid>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
     );
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+    let sql = format!(
+        "select id, kind, code, last_number, to_char(closed_at at time zone 'UTC', {UTC}) from series
+         where company_id = current_company() order by kind, code, id"
+    );
+    let read = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .fetch_all(&mut *tx)
-        .await?;
+        .await;
+    let rows: Vec<Row> = or_unread(tx, unread, "series", read).await?;
     let mut all = Vec::new();
-    for row in rows {
-        let (kind, code): (Option<String>, Option<String>) =
-            (row.try_get("kind")?, row.try_get("code")?);
-        let (is_right_kind, is_right_code): (Option<bool>, Option<bool>) =
-            (row.try_get("is_kind")?, row.try_get("is_code")?);
-        let last_number: Option<i64> = row.try_get("last_number")?;
-        let id: Option<Uuid> = row.try_get("id")?;
+    for (id, kind, code, last_number, closed_at) in rows {
+        let count = "select (
+                 select count(*) from documents where company_id = current_company() and series_id = $1
+             ) + (
+                 select count(*) from receipts where company_id = current_company() and series_id = $1
+             )";
+        let count = sqlx::query_scalar(count)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map(Some);
+        let documents = or_unread(tx, unread, "documents", count).await?;
         let (last_signature, last_signature_state) =
             last_signature(tx, keys, id, last_number).await?;
         all.push(SeriesState {
             id,
-            kind: kind.filter(|it| is_right_kind == Some(true) && is_kind(it)),
-            code: code.filter(|it| is_right_code == Some(true) && is_series_identifier(it)),
-            closed_at: row.try_get("closed_at")?,
+            kind: kind.filter(|it| is_kind(it) && known.is_as_created(id, |(kind, _)| kind == it)),
+            code: code.filter(|it| {
+                is_series_identifier(it) && known.is_as_created(id, |(_, code)| code == it)
+            }),
+            closed_at,
             last_number: last_number.and_then(short),
-            documents: row.try_get("documents")?,
+            documents,
             last_signature,
             last_signature_state,
         });
@@ -349,7 +392,7 @@ async fn last_signature(
              where it.company_id = current_company() and it.series_id = $1 and it.number = $2 order by it.id limit 1"
         )
     };
-    let wrong = (None, Some(SignatureState::Wrong));
+    let unread = (None, Some(SignatureState::Unread));
     for (table, read) in [("documents", "document_json"), ("receipts", "receipt_json")] {
         let row = sqlx::query_as(sqlx::AssertSqlSafe(last(table, read)))
             .bind(series)
@@ -358,9 +401,8 @@ async fn last_signature(
         let row: Option<(Json<Value>, Option<String>)> = match row.await {
             Ok(row) => row,
             Err(error) if comes_from_the_tables(&error) => {
-                // After an error, Postgres only goes on from here.
-                tx.execute("rollback to savepoint checking").await?;
-                return Ok(wrong);
+                go_on(tx).await?;
+                return Ok(unread);
             }
             Err(error) => return Err(error),
         };
@@ -371,7 +413,7 @@ async fn last_signature(
         return Ok(match table {
             "receipts" => match Receipt::deserialize(&stored) {
                 Ok(it) => proved(keys, it.key_version, it.signed(previous), &it.signature),
-                Err(_) => wrong,
+                Err(_) => unread,
             },
             _ => match Document::deserialize(&stored) {
                 Ok(it) => proved(
@@ -380,7 +422,7 @@ async fn last_signature(
                     it.signed_after(previous),
                     &it.signature,
                 ),
-                Err(_) => wrong,
+                Err(_) => unread,
             },
         });
     }
@@ -398,7 +440,7 @@ fn proved(
     };
     match fields.is_some_and(|it| key.verify(&it, signature).is_ok()) {
         true => (Some(signature.into()), Some(SignatureState::Right)),
-        false => (None, Some(SignatureState::Wrong)),
+        false => (None, Some(SignatureState::NoMatch)),
     }
 }
 
@@ -421,8 +463,7 @@ async fn document(tx: &mut PgConnection, number: String) -> Result<NamedDocument
     let stored: Option<Json<Value>> = match read.await {
         Ok(stored) => stored,
         Err(error) if comes_from_the_tables(&error) => {
-            // After an error, Postgres only goes on from here.
-            tx.execute("rollback to savepoint checking").await?;
+            go_on(tx).await?;
             return Ok(NamedDocument {
                 number,
                 is_there: true,
@@ -495,7 +536,10 @@ fn compare(stored: &Value, known: &Value, place: &str, unknown: &mut BTreeSet<St
 }
 
 /// What a text can name to go in the description.
+#[derive(Default)]
 struct Known {
+    /// The kind and the code of each series, by its identifier, as the log says that they were created.
+    created: BTreeMap<String, Vec<(String, String)>>,
     /// Such as `FT A`, as the log says that they were created.
     series: BTreeSet<String>,
     tables: BTreeSet<String>,
@@ -503,16 +547,25 @@ struct Known {
 
 impl Known {
     async fn read(tx: &mut PgConnection) -> Result<Self, sqlx::Error> {
-        let series: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
-            "select details ->> 'kind', details ->> 'code' from audit_log
+        type Row = (Option<String>, Option<String>, Option<String>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "select details ->> 'series_id', details ->> 'kind', details ->> 'code' from audit_log
              where company_id = current_company() and action = 'created a series'",
         )
         .fetch_all(&mut *tx)
         .await?;
-        let series = series.into_iter().filter_map(|(kind, code)| {
-            let (kind, code) = (kind?, code?);
-            (is_kind(&kind) && is_series_identifier(&code)).then(|| format!("{kind} {code}"))
-        });
+        let mut series = BTreeSet::new();
+        let mut created: BTreeMap<String, Vec<_>> = BTreeMap::new();
+        for (id, kind, code) in rows {
+            let (kind, code) = (kind.unwrap_or_default(), code.unwrap_or_default());
+            if is_kind(&kind) && is_series_identifier(&code) {
+                series.insert(format!("{kind} {code}"));
+            }
+            created
+                .entry(id.unwrap_or_default())
+                .or_default()
+                .push((kind, code));
+        }
         let tables: Vec<String> = sqlx::query_scalar(
             "select relname::text from pg_class
              where relnamespace = 'public'::regnamespace and relkind = 'r'",
@@ -520,9 +573,20 @@ impl Known {
         .fetch_all(tx)
         .await?;
         Ok(Self {
-            series: series.collect(),
+            created,
+            series,
             tables: tables.into_iter().collect(),
         })
+    }
+
+    /// If the log has the series, and says this of it each time.
+    fn is_as_created(
+        &self,
+        series: Option<Uuid>,
+        is_this: impl Fn(&(String, String)) -> bool,
+    ) -> bool {
+        let created = series.and_then(|it| self.created.get(&it.to_string()));
+        created.is_some_and(|it| it.iter().all(is_this))
     }
 
     /// The whole text has to be one that the check writes, or it's left out. The documents that it names stay.
@@ -746,6 +810,7 @@ mod tests {
     fn known() -> Known {
         let series = ["FT A", "NC A", "RG A"];
         Known {
+            created: BTreeMap::new(),
             series: series.map(str::to_string).into(),
             tables: ["document_lines".to_string()].into(),
         }
