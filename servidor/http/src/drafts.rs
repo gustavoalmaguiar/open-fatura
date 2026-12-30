@@ -403,6 +403,12 @@ pub(crate) async fn check_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer
         to_confirm: to_confirm(&check.to_confirm),
         lines: check.lines.into_iter().map(amounts).collect(),
         totals: totals.transpose()?,
+        invoice_after: check.invoice_after.map(|it| contract::InvoiceAfter {
+            total: Decimal(it.total),
+            outstanding: Decimal(it.outstanding),
+            to_return: Decimal(it.to_return),
+            outstanding_in_debit_notes: Decimal(it.outstanding_in_debit_notes),
+        }),
     })
 }
 

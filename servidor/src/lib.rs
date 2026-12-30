@@ -61,7 +61,7 @@ pub use problem::{FieldProblem, ProblemCode};
 pub use proposal::{
     LastSale, LineProposal, ProposalRequest, ProposalSource, ProposedPrice, ProposedVat, UsualTerms,
 };
-pub use reading::{CompanyCard, OpenSeries, ShownDocument};
+pub use reading::{CompanyCard, InvoiceAfter, OpenSeries, ShownDocument};
 pub use receipt::{
     CancelReceiptRequest, IssuedReceipt, Receipt, ReceiptCancellation, ReceiptCheck,
     ReceiptCheckLine, ReceiptContent, ReceiptContentLine, ReceiptContentPayment, ReceiptError,
