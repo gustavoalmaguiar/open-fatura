@@ -20,6 +20,7 @@ import { addressOf, go, type Why } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { differenceOf, isAsItReads, isExempt, leftOf, NOTHING, priceOf, readable, returnOf, vatOf, type Change, type Changes, type Wrong } from './change.ts'
 import { newInvoice } from './correct.tsx'
+import { useCustomerKind } from './customer-kind.ts'
 import { Changed, News } from './news.tsx'
 import { Notes, type Known } from './notes.tsx'
 import { Reason } from './reason.tsx'
@@ -87,7 +88,7 @@ export function NoteForm({ document, start, why, onBack }: Props) {
   const lines = correctable.lines.filter((it) => leftOf(it) !== null)
 
   const change = worksOut[why](correctable, changes)
-  const customer = useCustomerKind(why === 'vat' ? document : null)
+  const customer = useCustomerKind(why === 'vat' ? document?.customer : undefined)
   const isUp = change.is === 'note' && change.kind === 'ND'
   const asksWho = why === 'vat' && isUp && customer === 'unknown'
   /** They already paid the VAT inside the price, so in general nothing is issued. */
@@ -321,17 +322,6 @@ function wrongText({ line, why }: Wrong, lines: CorrectableLine[]): string {
   const it = lines.find((other) => other.line_number === line)
   if (why === 'more_than_left') return text.moreThanLeft(withCents(it?.units_left ?? '0', 0), it?.unit ?? '')
   return why === 'no_reason' ? text.noReason : t.problem.number[why]
-}
-
-/** `unknown` while nobody wrote in the record if the customer has an activity. */
-function useCustomerKind(document: Document | null): 'private' | 'business' | 'unknown' {
-  const { company, ask } = usePlaceOf()
-  const id = document?.customer.id ?? null
-  const [loaded] = useLoaded(id && `customer ${id}`, () => ask((entry) => requests.getCustomer(entry, company, id ?? '')))
-  // Without a NIF in the invoice, the server also takes them for a final consumer.
-  if (document && (id === null || document.customer.nif === NO_NIF)) return 'private'
-  const isTaxable = loaded.body?.customer.is_taxable_person
-  return isTaxable === undefined || isTaxable === null ? 'unknown' : isTaxable ? 'business' : 'private'
 }
 
 type LinesProps = { title: string; before: ReactNode; lines: CorrectableLine[]; field: (line: CorrectableLine) => ReactNode }

@@ -118,11 +118,14 @@ test('the customer kept the original, and the right invoice goes out with a note
   const note = body.notes[0]?.document_number ?? ''
   // What to say to each one, and neither hears of the other.
   await page.getByText(`A ${it.document_number} não é sua. A nota de crédito ${note} credita-a toda, e não tem nada a pagar.`).waitFor()
-  await page.getByText(`Confirme, por favor, que recebeu a nota de crédito ${note}.`).waitFor()
+  await page.getByText(`Responda, por favor, a confirmar que recebeu a nota de crédito ${note}.`).waitFor()
   await page.getByText('Esta é a fatura certa da sua compra. Se já pagou, não pague outra vez.').waitFor()
   const messages = await page.locator('.letter').allTextContents()
   assert.deepEqual([messages.length, messages[0]?.includes('Certa'), messages[1]?.includes('Trocada'), messages.some((text) => /anula/.test(text))], [2, false, false, false])
-  await page.getByText('Guarde a prova').waitFor()
+  await page
+    .getByText('Guarde uma destas provas: a resposta de quem recebeu a fatura errada a confirmar que recebeu a nota, o duplicado da nota assinado, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota.', { exact: true })
+    .waitFor()
+  await page.getByText('Sem uma delas, perde os 23,00\u00a0€ de IVA da nota.', { exact: true }).waitFor()
   await someone.looksRight('a3-falta-enviar')
   // Another day nobody remembers, and with another record it can be the same customer.
   await page.reload()
@@ -614,7 +617,7 @@ test('on a phone, from the invoice to what is left to send', async () => {
   await someone.looksRight('b4-telemovel-rever')
   await presses(someone, ISSUE)
   await someone.title(/emitido$/)
-  await page.getByText('Guarde a prova').waitFor()
+  await page.getByText('Guarde uma destas provas: a resposta de quem recebeu a fatura errada').waitFor()
   await someone.looksRight('b5-telemovel-enviar')
   await someone.leaves()
 })
