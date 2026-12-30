@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import type { Correctable, Customer, Document, DraftCheck } from '../src/contract/types.ts'
 import { refusal } from './claims.ts'
-import { another, close, first, goesOnOnceOpen, password, SECRET, signsOutElsewhere, Someone, stopsAfter } from './place.ts'
+import { another, close, first, goesOnOnceOpen, password, SECRET, signsOutElsewhere, Someone, stopsAfter, TAB } from './place.ts'
 
 after(close)
 
@@ -501,7 +501,7 @@ test('with the keyboard alone', async () => {
   await begins(someone, it)
   await page.getByLabel('Não, a fatura era para outro').focus()
   await page.keyboard.press('Space')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(TAB)
   await page.keyboard.type(right.name)
   // While the list is still of what was written before, Enter takes nothing.
   await page.getByRole('option', { name: new RegExp(`^${right.name}`), selected: true }).waitFor()

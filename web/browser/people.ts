@@ -5,7 +5,7 @@ import { after, test } from 'node:test'
 import type { Page, Route } from 'playwright-core'
 import type { People } from '../src/contract/types.ts'
 import { refusal } from './claims.ts'
-import { address, another, close, first, password, SECRET, signsInElsewhere, Someone } from './place.ts'
+import { address, another, close, first, password, readsCopies, SECRET, signsInElsewhere, Someone, TAB } from './place.ts'
 
 after(close)
 
@@ -42,7 +42,7 @@ const REFUSED = 'O código não existe, já foi usado, passou do prazo ou é de 
 test('the accountant gets in with what the administrator sent, and only reads', async () => {
   const someone = await Someone.signedIn()
   const { page, context } = someone
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const canRead = await readsCopies(context)
   const heard = listens(someone)
   await page.getByRole('button', { name: /^A sua conta/ }).click()
   await page.getByRole('menuitem', { name: TITLE }).click()
@@ -74,7 +74,7 @@ test('the accountant gets in with what the administrator sent, and only reads', 
   assert.ok(letter.includes('o primeiro PDF que alguém descarrega'), letter)
   assert.ok(letter.endsWith('Só para desenvolver, com dados inventados. Os documentos não são faturas.'), letter)
   await page.getByRole('button', { name: 'Copiar Texto para enviar' }).click()
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), letter)
+  if (canRead) assert.equal(await page.evaluate(() => navigator.clipboard.readText()), letter)
   // Closing it now would lose the code, so the browser asks.
   const asked = page.waitForEvent('dialog')
   const reload = page.reload({ timeout: 1_000 }).catch(() => {})
@@ -344,9 +344,9 @@ test('with the keyboard alone', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
   await invites(someone)
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(TAB)
   await page.keyboard.press('Space')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(TAB)
   await page.keyboard.type('Zita Exemplo')
   await page.keyboard.press('Enter')
   await someone.title('Convite para Zita Exemplo')

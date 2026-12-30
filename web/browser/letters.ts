@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import type { Document, DraftCheck } from '../src/contract/types.ts'
-import { close, first, home, lineOf, login, others, password, Someone } from './place.ts'
+import { close, first, hiddenByBars, home, lineOf, login, noLetters, others, password, Someone } from './place.ts'
 
 after(close)
 
@@ -31,7 +31,7 @@ const cutOff = ({ page }: Someone) =>
   )
 
 for (const [letters, size] of [[24, 'desk'], [32, 'desk'], [24, 'phone']] as const) {
-  test(`with letters of ${letters} px in the browser everything grows, and nothing is cut: ${size}`, async () => {
+  test(`with letters of ${letters} px in the browser everything grows, and nothing is cut: ${size}`, { skip: noLetters(letters) }, async () => {
     const someone = await Someone.signedIn({ letters, size })
     const { page } = someone
     const looks = async (name: string) => {
@@ -68,31 +68,8 @@ for (const [letters, size] of [[24, 'desk'], [32, 'desk'], [24, 'phone']] as con
 /** A name or an address can be longer than any field. What always has the same size has to be all there. */
 const isShort = (it: string) => !/Nome Comprido|Rua do Exemplo/.test(it)
 
-/** Goes through the page with the keyboard, and says what stays below a bar (WCAG 2.2, 2.4.11). */
-async function hiddenByBars({ page }: Someone): Promise<string[]> {
-  const found: string[] = []
-  await page.evaluate(() => {
-    ;(document.activeElement as HTMLElement | null)?.blur()
-    scrollTo(0, 0)
-  })
-  for (let presses = 0; presses < 80; presses += 1) {
-    await page.keyboard.press('Tab')
-    const at = await page.evaluate(() => {
-      const it = document.activeElement
-      if (!it || it === document.body) return null
-      const mine = it.getBoundingClientRect()
-      const bars = [...document.querySelectorAll('.top, .bar')].filter((bar) => !bar.contains(it) && getComputedStyle(bar).position === 'sticky')
-      const isHidden = bars.some((bar) => {
-        const { top, bottom } = bar.getBoundingClientRect()
-        return mine.top < bottom - 1 && mine.bottom > top + 1
-      })
-      return `${isHidden ? 'hidden: ' : ''}${it.tagName} ${it.id} ${it.textContent?.slice(0, 40)}`
-    })
-    if (at === null) break
-    if (at.startsWith('hidden')) found.push(at)
-  }
-  return found
-}
+/** There the bar at the bottom is over nothing. Anywhere else, what is half below it counts as too small to be pressed. */
+const toTheEnd = ({ page }: Someone) => page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
 
 /** Opens each list, with its field near the top of the screen and near the end, and says which one goes on below a bar. */
 async function listsBelowBars({ page }: Someone): Promise<string[]> {
@@ -124,7 +101,7 @@ async function listsBelowBars({ page }: Someone): Promise<string[]> {
 
 // The last two are a phone that lies down, and what some browsers leave of it with the keyboard open.
 for (const [letters, width, height] of [[20, 375, 667], [24, 360, 640], [32, 320, 568], [32, 375, 812], [16, 320, 568], [16, 667, 375], [16, 667, 200]] as const) {
-  test(`the bars never hide where someone is, nor divide the total: letters of ${letters} px, in ${width} x ${height} px`, async () => {
+  test(`the bars never hide where someone is, nor divide the total: letters of ${letters} px, in ${width} x ${height} px`, { skip: noLetters(letters) }, async () => {
     const someone = await Someone.signedIn({ letters, size: 'phone' })
     const { page } = someone
     await page.setViewportSize({ width, height })
@@ -158,14 +135,14 @@ for (const [letters, width, height] of [[20, 375, 667], [24, 360, 640], [32, 320
     assert.ok(taken < height * 0.45, `the bars take ${taken} of ${height} px`)
     assert.deepEqual(await hiddenByBars(someone), [], 'in the draft')
     assert.deepEqual(await listsBelowBars(someone), [], 'the lists of the draft')
-    // There the bar at the bottom is over nothing. Anywhere else, what is half below it counts as too small to be pressed.
-    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+    await toTheEnd(someone)
     await someone.looksRight(`147-barra-${letters}-em-${width}x${height}`)
     // The record of the customer has the most fields.
     await page.getByRole('button', { name: 'Completar os dados' }).click()
     await page.getByLabel('Localidade').waitFor()
     assert.deepEqual((await cutOff(someone)).filter(isShort), [], 'in the record')
     assert.deepEqual(await hiddenByBars(someone), [], 'in the record')
+    await toTheEnd(someone)
     await someone.looksRight(`148-ficha-${letters}-em-${width}x${height}`)
     await someone.goes(home(first))
     await someone.title('Rascunhos')
@@ -175,7 +152,7 @@ for (const [letters, width, height] of [[20, 375, 667], [24, 360, 640], [32, 320
 }
 
 for (const [letters, width, height] of [[20, 375, 667], [24, 360, 640], [32, 320, 568], [32, 1280, 800]] as const) {
-  test(`the answers to how it was paid are all there: letters of ${letters} px, in ${width} px`, async () => {
+  test(`the answers to how it was paid are all there: letters of ${letters} px, in ${width} px`, { skip: noLetters(letters) }, async () => {
     // Only this one has a series of invoice-receipts.
     const bakery = others.at(-1) ?? assert.fail('no company')
     const someone = await (await Someone.arrives({ letters, size: width < 700 ? 'phone' : 'desk', path: home(bakery) })).signIn(login, password, bakery)
@@ -217,7 +194,7 @@ for (const [letters, width, height] of [[20, 375, 667], [24, 360, 640], [32, 320
   })
 }
 
-test('the choices of whoever only gives the NIF are all there: letters of 32 px, in 320 px', async () => {
+test('the choices of whoever only gives the NIF are all there: letters of 32 px, in 320 px', { skip: noLetters(32) }, async () => {
   const someone = await Someone.signedIn({ letters: 32, size: 'phone' })
   const { page } = someone
   await page.setViewportSize({ width: 320, height: 568 })
