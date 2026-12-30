@@ -328,7 +328,7 @@ field_codes! {
     /// Someone has to confirm it, in each payment. It was due on the day in which it was paid (Código do IVA, article 36(1)(c)).
     PaidEarlier "Vendeu e recebeu antes da data deste documento. Confirme as datas. A fatura devia ter saído no dia em que recebeu. Se só está atrasada, emita-a na mesma. Se está a passar outra no lugar de uma que anulou, ficam as datas verdadeiras.",
     /// Only a warning, and nobody has to confirm it (Código do IRS, article 101-B(1) and (2)).
-    WithheldAndWaived "Tem retenção e também a dispensa. Só combinam se uma parte for reembolso de despesas ou comissões. Na dúvida, fale com o contabilista.",
+    WithheldAndWaived "Tem retenção e também a dispensa. Só combinam se uma parte for reembolso de despesas ou comissões. Se não for o caso, tire uma das duas. Na dúvida, fale com o contabilista.",
     /// Someone has to confirm it. `value` is the number of the invoice or of the debit note that the customer owes.
     MayPayInvoice "Este cliente tem por receber {}, com este mesmo valor. Se é esse dinheiro, não emita outra: registe o pagamento dessa, ou a venda fica faturada duas vezes.",
     /// Someone has to confirm it. `value` is the number of the other document and the time when it was saved, as in
@@ -419,6 +419,20 @@ field_codes! {
     DebitedBefore "Esta linha tem uma nota de débito, que é preciso anular primeiro.",
     BeforeOtherNotes "Há notas mais recentes sobre esta fatura. Mude a data.",
     VatInPrice "O que um consumidor final pagou já tinha o IVA. Só segue se o preço tiver sido combinado sem ele.",
+    // Only in the particulars of a company.
+    /// This kind of company doesn't have it.
+    NotOfThisKind "Este tipo de empresa não tem este dado. Deixe-o em branco.",
+    /// More than the capital.
+    MoreThanCapital "Não pode ser mais do que o capital social. Corrija um dos dois.",
+    /// Someone answered that it's half of the capital or less.
+    MoreThanHalfCapital "É mais de metade do capital social. Corrija o valor, ou mude a resposta.",
+    /// Nobody confirmed that the answer is still right.
+    CapitalChanged "O capital social mudou. Diga outra vez se o capital próprio passa de metade dele, ou que ainda não sabe.",
+    RepeatedRegistration "Este registo já está na lista. Retire um dos dois.",
+    /// It's in the company, and wasn't sent.
+    UnknownRegistration "A empresa tem um registo que esta versão do programa não conhece. Não se pode mudar nem retirar aqui.",
+    /// Our choice.
+    TooManyRegistrations "Só cabem 50 registos. Retire os que já não usa.",
 }
 
 impl FieldCode {

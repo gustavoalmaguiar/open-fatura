@@ -213,11 +213,12 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
   "city": "Lisboa",
   "postal_code": "1000-001",
   "time_zone": "Europe/Lisbon",
+  "kind": "sole_trader",
   "administrator": {"user_code": "rita", "name": "Rita Exemplo"}
 }
 ```
 
-`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem `login` e, se esse nome entrar em mais do que uma empresa, `company`: são contas diferentes, cada uma com a sua palavra-passe. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
+`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. `kind` é o tipo de empresa: `sole_trader` em nome individual, `limited_by_quotas` numa "Lda.", `limited_by_shares` numa "S.A.", `general_partnership`, `limited_partnership`, `partnership_by_shares`, `individual_establishment`, `cooperative`, `foreign_branch` ou `other_entity`. Um administrador pode mudá-lo, e é ele que preenche [o resto](contrato.md#dados-da-empresa). **Um ficheiro escrito para uma versão anterior não tem `kind`, e já não serve:** junta-o antes de correr o comando. Sem ele, nada é criado, e a resposta diz que falta o tipo de empresa. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem `login` e, se esse nome entrar em mais do que uma empresa, `company`: são contas diferentes, cada uma com a sua palavra-passe. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
 
 | Momento | Caso | O que acontece |
 |---|---|---|
@@ -1013,7 +1014,14 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
 - **A lista de empresas de uma pessoa só tem aquelas em que entrou neste browser**, com o nome, o NIF, o código e o papel. Não diz quais estão paradas: só se vê ao abrir cada uma.
 - **Quem trabalha em muitas empresas entra uma a uma**, com uma palavra-passe em cada. [É a nossa leitura do que a AT exige](duvidas-at.md) (4.4).
-- **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Com [cerca de 9 segundos por 100 mil](base-de-dados.md#conferir-a-cadeia), que é uma estimativa para uma máquina livre, os 55 segundos chegam ao fim perto dos 600 mil, e antes disso num servidor mais lento ou ocupado. Quem pede um ano recebe `year_takes_too_long`, e pode tirá-lo mês a mês. Mas cada mês também confere tudo: quando só isso já não couber, recebe `month_takes_too_long` e nunca tem o ficheiro. Vê-se nos registos, em `the file took too long, and was given up`. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
+- **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Os 55 segundos chegam ao fim perto destes números:
+
+  | O que se pede | Documentos | Porquê |
+  |---|---|---|
+  | Um ano que tenha todos os documentos da empresa | 300 mil | Confere-os e escreve-os, em cerca de 18 segundos por 100 mil |
+  | Um mês com poucos | 650 mil, desde o primeiro ano | Quase só confere, em cerca de 8 segundos por 100 mil |
+
+  **São estimativas para uma máquina livre**, feitas com [medições](base-de-dados.md#conferir-a-cadeia) mais pequenas ou de uma máquina ocupada, e arredondadas para baixo. Num servidor mais lento ou ocupado falha antes. Quem pede um ano recebe `year_takes_too_long`, e pode tirá-lo mês a mês. Mas cada mês também confere tudo: quando só isso já não couber, recebe `month_takes_too_long` e nunca tem o ficheiro. Vê-se nos registos, em `the file took too long, and was given up`. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
 - **O contabilista ainda não tem tudo o que precisa no SAF-T.** O ecrã não mostra os totais do período, para os conferir com o ficheiro. Não diz que períodos já foram exportados, embora a empresa o tenha registado, nem o que mudou desde então, como uma fatura anulada depois. E um trimestre são três pedidos.
 - **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação. O aviso que vai dentro do ficheiro já se decide pelo número do certificado (`servidor/src/mode.rs`), e o nome e o ecrã por `training`. Hoje dizem sempre o mesmo. Ao separá-los, os três têm de passar a depender do certificado, ou um ficheiro podia avisar no nome e não lá dentro.
 - **O SAF-T não leva faturas trazidas de outro programa**, porque ainda não se podem importar. Quando puderem, têm de sair neste ficheiro (Despacho, 2.6.6; [dúvida 6.4](duvidas-at.md)).
@@ -1034,5 +1042,5 @@ Todos os pedidos estão ligados. Falta ainda:
 - recuperar para o programa as faturas passadas em impressos enquanto ele não podia emitir (Despacho, 2.4);
 - voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)), e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
-  - guardar com a falha fechada quem a fechou e o relato, sem nunca mais se poderem mudar;
+  - guardar com a falha fechada quem a fechou e o relato assinado. Hoje só lá fica o texto de quem a fecha, que já não se muda;
   - conferir a empresa inteira e fechar as falhas na mesma transação, para nada mudar entre uma coisa e a outra.

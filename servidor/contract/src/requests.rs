@@ -280,6 +280,30 @@ requests! {
             PreconditionRequired, ChangedMeanwhile
         ],
     }
+    /// Only for administrators. The revision is the one of the company. Saving the same twice gives the same answer.
+    ChangeCompanyEmail: Put "/app/companies/{company}/email" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: ChangeCompanyEmail,
+        answer: [200] NewRevision,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
+    }
+    /// Only for administrators. The revision is the one of the company. Saving the same twice gives the same answer.
+    ChangeParticulars: Put "/app/companies/{company}/particulars" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: ChangeParticulars,
+        answer: [200] NewRevision,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
+    }
     /// Someone looked at the rates in the records of the products. Only for administrators, who can correct them: an
     /// accountant sees `rates_to_review` too, and tells them what to change. Saying it twice is the same as once. Read
     /// the company again afterwards: a page that was open since December said the year before.

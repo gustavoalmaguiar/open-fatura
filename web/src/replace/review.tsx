@@ -39,7 +39,8 @@ type Props = {
   wasLost: boolean
   /** Ends when what there is now is here. */
   onReload: () => Promise<void>
-  onBack: () => void
+  /** To say that it's for an activity, the record opens there. */
+  onBack: (isForActivity: boolean) => void
 }
 
 /** They said it in the page before, and the server asks for it with its own name. */
@@ -212,7 +213,18 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
             label={text.newOne}
             name={right}
             details={customer && customer.id !== null && !nameless ? customerDetails(customer) : null}
-            underDetails={nameless && <p className="soft">{nameless}</p>}
+            underDetails={
+              nameless && (
+                <>
+                  <p className="soft">{nameless}</p>
+                  {!unknown && (
+                    <Button look="link" onClick={() => phase === 'ready' && onBack(true)}>
+                      {t.draft.customer.isForActivity}
+                    </Button>
+                  )}
+                </>
+              )
+            }
             lines={lines}
             totals={check.invoice}
             day={check.date}
@@ -244,7 +256,7 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
       )}
       <p className="actions">
         {!unknown && (
-          <Button isOff={phase !== 'ready'} onClick={onBack}>
+          <Button isOff={phase !== 'ready'} onClick={() => onBack(false)}>
             {t.common.back}
           </Button>
         )}

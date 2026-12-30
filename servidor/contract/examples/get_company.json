@@ -12,7 +12,37 @@
     "address": "Avenida Inventada, 2",
     "city": "Porto",
     "postal_code": "4000-001",
+    "email": "geral@empresa.example",
+    "email_changed": {
+      "user_code": "chefe",
+      "at": 1798452780
+    },
+    "email_is_from_a_copy": false,
     "time_zone": "Europe/Lisbon",
+    "particulars": {
+      "kind": "limited_by_quotas",
+      "registry": "Porto",
+      "capital": "5000.00",
+      "paid_in": "2500.00",
+      "equity": {
+        "half_or_less": "1200.00"
+      },
+      "in_liquidation": false,
+      "origin": null,
+      "registrations": [
+        {
+          "activity": {
+            "producer": "packaging"
+          },
+          "number": "PT01000000"
+        },
+        {
+          "activity": "construction",
+          "number": "12345"
+        }
+      ]
+    },
+    "equity_due": false,
     "cash_vat": false,
     "role": "admin",
     "stopped": false,

@@ -390,7 +390,8 @@ impl Seen {
         let mut sheet = match (&self.kept, &self.paper) {
             (Some(kept), _) => kept.clone(),
             (None, Paper::Document(issued)) => new_sheet(&issued.document, self.mode)?,
-            (None, Paper::Receipt(issued)) => new_receipt_sheet(&issued.receipt, self.mode)?,
+            // Only one from before there were sheets: `no_sheet` lets no other get here.
+            (None, Paper::Receipt(issued)) => older_receipt_sheet(&issued.receipt, self.mode)?,
         };
         if self.paper.is_cancelled() {
             sheet.notices.push("DOCUMENTO ANULADO".into());
@@ -409,9 +410,16 @@ pub(crate) fn new_sheet(document: &Document, mode: Mode) -> Result<Sheet, IssueE
 
 /// The same for a receipt.
 pub(crate) fn new_receipt_sheet(receipt: &Receipt, mode: Mode) -> Result<Sheet, IssueError> {
-    // For everything in table 4.4 of SAF-T (1.2).
-    let no_invoice = "Este documento não serve de fatura";
-    receipt_sheet(receipt, mode, vec![mode.notice().into(), no_invoice.into()])
+    let kinds = receipt.withholdings.iter().map(|it| &*it.kind);
+    let waiver = waiver(receipt.waives_withholding, kinds);
+    receipt_sheet(receipt, mode, waiver)
+}
+
+/// What the paper of one from before the sheets were kept said. Its original may be out, and never had what goes before
+/// the words of the law (Despacho n.º 8632/2014, 2.2.15).
+fn older_receipt_sheet(receipt: &Receipt, mode: Mode) -> Result<Sheet, IssueError> {
+    let waiver = receipt.waives_withholding.then(|| WAIVER.to_string());
+    receipt_sheet(receipt, mode, waiver)
 }
 
 /// The sheet that a document was issued with, if it's still that one.
@@ -462,7 +470,9 @@ async fn no_sheet(
         sqlx::query_as(why).bind(document).fetch_one(tx).await?;
     // A recovered one has to say `Cópia do documento original - FTD FT A/6` (Despacho n.º 8632/2014, 2.2.10), and
     // whatever is about it has the number of the original (2.5.7). Nothing here writes that yet, and what the
-    // original says never changes. So nothing comes out until then, and none of them has a sheet.
+    // original says never changes. So nothing comes out until then, and none of them has a sheet. Whoever writes it has to
+    // tell a receipt about one from a receipt from before the sheets: this one is new, and its page has every word of
+    // `new_receipt_sheet`, with the ones before the waiver of the tax.
     if is_about_a_recovered_one {
         return Err(IssueError::Original(OriginalError::CannotPrint));
     }
@@ -482,7 +492,14 @@ fn printed(signature: &str) -> Result<String, IssueError> {
 /// Every word of a receipt. No law has a list of them, as the Código do IVA has for invoices. There are the ones
 /// for every document of the program (Despacho n.º 8632/2014, 1.2 and 2.2, and Portaria n.º 195/2020), the ones that
 /// waive the tax (Código do IRS, article 101-B(2)), and what makes it a receipt: who received what, and for what.
-fn receipt_sheet(receipt: &Receipt, mode: Mode, notices: Vec<String>) -> Result<Sheet, IssueError> {
+fn receipt_sheet(
+    receipt: &Receipt,
+    mode: Mode,
+    waiver: Option<String>,
+) -> Result<Sheet, IssueError> {
+    // For everything in table 4.4 of SAF-T (1.2).
+    let no_invoice = "Este documento não serve de fatura";
+    let notices = vec![mode.notice().into(), no_invoice.into()];
     let mut withheld = in_words(
         &by_tax(&kept_in(receipt)?)?,
         receipt.lines.len(),
@@ -503,7 +520,6 @@ fn receipt_sheet(receipt: &Receipt, mode: Mode, notices: Vec<String>) -> Result<
             carried: money(carried),
         });
     }
-    let waiver = receipt.waives_withholding.then(|| WAIVER.to_string());
     withheld.reasons.extend(waiver);
     // Also when nothing did, because the total alone looks like what came in.
     let received = euros(&receipt.totals().received)?;
@@ -734,6 +750,16 @@ fn unbroken(amount: Decimal) -> String {
 /// Whoever doesn't want the tax withheld has to write exactly this (Código do IRS, article 101-B(2)).
 const WAIVER: &str = "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.";
 
+/// The words that waive the tax, if someone does. They can't change, so with some of that tax withheld too, what they are
+/// for goes before them. Otherwise the paper would say that it was withheld and that it wasn't.
+fn waiver<'a>(is_waived: bool, withheld: impl Iterator<Item = &'a str>) -> Option<String> {
+    let rest = match withholds_income(withheld) {
+        true => "Na parte restante: ",
+        false => "",
+    };
+    is_waived.then(|| format!("{rest}{WAIVER}"))
+}
+
 /// As in Portaria n.º 302/2016, annex I, 4.4.4.10.1, but shorter.
 fn mechanism(code: &str) -> Result<&'static str, SaftError> {
     Ok(match code {
@@ -795,17 +821,8 @@ fn sheet(document: &Document, mode: Mode, notices: Vec<String>) -> Result<Sheet,
         });
         withheld = in_words(&by_tax(&kept.collect::<Vec<_>>())?, 1, ASK_FOR_EACH_LAW);
         reasons.append(&mut withheld.reasons);
-        // The words of the law can't change, so what they are for goes before them.
         let kinds = document.withholdings.iter().map(|it| &*it.kind);
-        let rest = match withholds_income(kinds) {
-            true => "Na parte restante: ",
-            false => "",
-        };
-        reasons.extend(
-            document
-                .waives_withholding
-                .map(|_| format!("{rest}{WAIVER}")),
-        );
+        reasons.extend(waiver(document.waives_withholding.is_some(), kinds));
         let received = sum(document.payments.iter().map(|it| &it.amount));
         let received = received.ok_or(SaftError::InvalidField("PaymentAmount"))?;
         withheld
@@ -1401,8 +1418,10 @@ mod tests {
     }
 
     fn sheet(receipt: &Receipt) -> Sheet {
-        let notices = vec!["Este documento não serve de fatura".into()];
-        receipt_sheet(receipt, Mode::Training, notices).unwrap()
+        let mut sheet = new_receipt_sheet(receipt, Mode::Training).unwrap();
+        // The one of the program, which isn't about receipts.
+        sheet.notices.remove(0);
+        sheet
     }
 
     const INVOICE: &str = r#"{"company_id":"00000000-0000-0000-0000-000000000004","id":"00000000-0000-0000-0000-000000000001","series_id":"00000000-0000-0000-0000-000000000002","number":1,"document_number":"FT A/1","atcud":"AAAA1111-1","date":"2026-03-10","system_entry_date":"2026-03-10T15:00:00","saved_at":1773154800,"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Produtor, 1","issuer_city":"Braga","issuer_postal_code":"4700-001","customer_id":null,"customer_code":"Consumidor final","customer_nif":"999999990","customer_name":"Consumidor final","customer_address":"Desconhecido","customer_city":"Desconhecido","customer_postal_code":"Desconhecido","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"15.00","vat":"0.00"},{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.00","vat":"3.45"}],"net":"30.00","vat":"3.45","gross":"33.45","exact_amounts":true,"signature":"Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d","key_version":1,"lines":[{"line_number":1,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"ISE","vat_percent":"0","exemption_code":"M07","exemption_mention":"Isento artigo 9.º do CIVA","tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null},{"line_number":2,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null}],"content_hash":"x"}"#;

@@ -564,6 +564,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             Request::ChangePassword => "wrong_password",
             // Whoever asks isn't an administrator.
             Request::ChangeCompany
+            | Request::ChangeCompanyEmail
+            | Request::ChangeParticulars
             | Request::ReviewRates
             | Request::ListPeople
             | Request::InvitePerson

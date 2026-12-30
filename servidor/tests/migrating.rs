@@ -253,6 +253,100 @@ async fn no_migration_changes_what_a_database_knows_about_itself() {
     }
 }
 
+/// One from the tables of each version, with only what they had then. Nobody signed them: what matters is the text.
+#[tokio::test]
+async fn a_document_of_every_version_reads_the_same() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+    let files = std::fs::read_dir(folder).unwrap();
+    let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+    files.sort();
+    let server = Server::empty().await;
+    let mut owner = server.connect(OWNER).await;
+    let mut admin = server.connect(ADMIN).await;
+    admin
+        .execute("set session_replication_role = replica")
+        .await
+        .unwrap();
+    // What has no value by itself gets one of its type. Whatever is in both tables, a later version may read.
+    let fill = "create function pg_temp.fill(target regclass, given jsonb) returns jsonb language sql as $$
+        select jsonb_object_agg(attname, coalesce(given -> attname, case
+            when atthasdef or not attnotnull then null
+            when atttypid = 'uuid'::regtype then to_jsonb(gen_random_uuid())
+            when atttypid = 'bytea'::regtype then to_jsonb('\\x' || repeat('00', 32))
+            when atttypid = 'jsonb'::regtype then '[]'
+            when atttypid = 'boolean'::regtype then 'false'
+            when atttypid in ('date'::regtype, 'timestamp'::regtype, 'timestamptz'::regtype)
+                then to_jsonb('2026-12-28T10:00:00'::text)
+            when atttypid in ('smallint'::regtype, 'integer'::regtype, 'bigint'::regtype, 'numeric'::regtype)
+                then '1'
+            else to_jsonb('x'::text)
+        end)) filter (where given ? attname or attnotnull and not atthasdef)
+        from pg_attribute where attrelid = target and attnum > 0 and not attisdropped and attgenerated = '' $$";
+    admin.execute(fill).await.unwrap();
+    let mut migrations = Vec::new();
+    let mut saved = 0;
+    let company = Uuid::new_v4().to_string();
+    for (version, file) in (1..).zip(&files) {
+        let sql = std::fs::read_to_string(file).unwrap();
+        let sql = AssertSqlSafe(sql).into_sql_str();
+        migrations.push(Migration::new(
+            version,
+            "".into(),
+            MigrationType::Simple,
+            sql,
+            false,
+        ));
+        let migrator = Migrator::with_migrations(migrations.clone());
+        migrator.run(&mut owner).await.unwrap();
+        if version == 1 {
+            let there = format!(
+                "insert into companies (id, nif, name, address, city, postal_code)
+                 values ('{company}', '599999993', 'Loja', 'Rua', 'Lisboa', '1000-001')"
+            );
+            admin.execute(AssertSqlSafe(there)).await.unwrap();
+            continue;
+        }
+        let document = DOCUMENT
+            .replace("{company}", &company)
+            .replace("{name}", "Loja 😀")
+            .replace("{nif}", NIF)
+            .replace("{id}", &Uuid::new_v4().to_string())
+            .replace("{series}", &Uuid::new_v4().to_string())
+            .replace("{customer}", &Uuid::new_v4().to_string())
+            .replace("{product}", &Uuid::new_v4().to_string())
+            .replace("{number}", &version.to_string())
+            .replace("{date}", "2026-12-28")
+            .replace("{time}", "2026-12-28T10:00:00")
+            .replace("{saved_at}", "\"2026-12-28T10:00:00Z\"")
+            .replace("{signature}", &"A".repeat(172));
+        let insert = format!(
+            "do $$ declare
+                -- Since 0029, every new one has this. Before, there is no such column, and it's left out.
+                it jsonb := '{document}'::jsonb || '{{\"exact_amounts\": true}}';
+                target text;
+                one jsonb;
+                names text;
+            begin
+                for target, one in select 'documents', it - 'lines' union all
+                    select 'document_lines', line || jsonb_build_object(
+                        'company_id', it -> 'company_id', 'document_id', it -> 'id')
+                    from jsonb_array_elements(it -> 'lines') as line
+                loop
+                    one := pg_temp.fill(target::regclass, one);
+                    select string_agg(quote_ident(key), ', ') into names from jsonb_object_keys(one) as key;
+                    execute format('insert into %1$I (%2$s) select %2$s from jsonb_populate_record(null::%1$I, $1)',
+                        target, names) using one;
+                end loop;
+            end $$"
+        );
+        let result = admin.execute(AssertSqlSafe(insert)).await;
+        result.unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        saved += 1;
+    }
+    assert!(is_migrated(&mut owner).await.unwrap());
+    assert_eq!(common::read_as_before(&server).await, saved);
+}
+
 #[tokio::test]
 async fn documents_from_before_cancelling_are_still_intact() {
     documents_are_still_intact(2, "Loja 😀").await;
@@ -739,6 +833,9 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     assert_eq!(new.issue(&issuer, draft).await.unwrap().number, 1);
     let problems = checker.verify(company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
+    // With the one of the other company.
+    let all = if migrations > 3 { 5 } else { 4 };
+    assert_eq!(common::read_as_before(&server).await, all);
     for (number, draft) in (1..).zip(&drafts) {
         let document = company.issue(&issuer, *draft).await.unwrap();
         assert_eq!(document.number, number);

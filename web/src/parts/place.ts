@@ -4,6 +4,9 @@ import { useLayoutEffect, type RefObject } from 'react'
 /** The space that is left around the list. */
 const AROUND = 8
 
+/** One option. A phone that lies down always has this much on one side of a field, also with a text above the options. */
+const LEAST = 48
+
 /** Where the bar at the bottom begins, if it's over the page. It's higher with bigger letters, and then it can also go away with the page. */
 const endOfPage = () => {
   const bar = document.querySelector('.bar')
@@ -15,7 +18,7 @@ const endOfPage = () => {
 const topOfPage = () => Math.max(document.querySelector('header.top')?.getBoundingClientRect().bottom ?? 0, 0) + AROUND
 
 /** Opens a list where there is more room for it, as high as it fits there, and never outside the page. */
-export function usePlace(list: RefObject<HTMLElement | null>, isOpen: boolean, size: number): void {
+export function usePlace(list: RefObject<HTMLElement | null>, isOpen: boolean, size: number | string): void {
   useLayoutEffect(() => {
     const element = list.current
     const field = element?.parentElement
@@ -27,8 +30,9 @@ export function usePlace(list: RefObject<HTMLElement | null>, isOpen: boolean, s
     const height = element.offsetHeight + 8
     const goesUp = height > below && above > below
     element.classList.toggle('up', goesUp)
-    // Less the space around the options.
-    element.style.setProperty('--room', `${Math.max(goesUp ? above : below, 160) - 16}px`)
+    // Less what is around the options, such as a text above them.
+    const options = element.querySelector<HTMLElement>('[role=listbox]')?.offsetHeight ?? 0
+    element.style.setProperty('--room', `${Math.max((goesUp ? above : below) - (height - options), LEAST)}px`)
     if (element.getBoundingClientRect().right > document.documentElement.clientWidth - 8) element.classList.add('left')
   }, [list, isOpen, size])
 }

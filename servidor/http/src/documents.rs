@@ -3,6 +3,7 @@
 
 use crate::answer::{Answer, Failure};
 use crate::asked::Asked;
+use crate::company::shown_particulars;
 use crate::people::{self, role};
 use crate::records::USUAL_PAGE;
 use crate::refusals::{confirmed, refused, refused_cancellation};
@@ -34,7 +35,14 @@ pub(crate) async fn get_company(access: &Access, asked: &Asked) -> Result<Answer
         address: company.address,
         city: company.city,
         postal_code: company.postal_code,
+        email: company.email,
+        email_changed: company
+            .email_changed
+            .map(|(user_code, at)| contract::CompanyEmailChange { user_code, at }),
+        email_is_from_a_copy: company.email_is_from_a_copy,
         time_zone: company.time_zone,
+        particulars: shown_particulars(company.particulars)?,
+        equity_due: company.equity_due,
         cash_vat: company.cash_vat,
         role: role(company.role),
         stopped: company.stopped,

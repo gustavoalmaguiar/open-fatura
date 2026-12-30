@@ -53,6 +53,7 @@ COMPANY = {
     "city": "Lisboa",
     "postal_code": "1000-001",
     "time_zone": "Europe/Lisbon",
+    "kind": "limited_by_quotas",
     "administrator": {"user_code": "rita", "name": "Rita Exemplo"},
 }
 # Whoever does the accounts of many companies signs in to each one.

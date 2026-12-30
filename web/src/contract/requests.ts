@@ -141,7 +141,7 @@ export const getCompany = (entry: string, company: string, signal?: AbortSignal)
     method: 'GET',
     address: path`/app/companies/${company}`,
     statuses: [200],
-    fields: ['id', 'revision', 'nif', 'name', 'address', 'city', 'postal_code', 'time_zone', 'cash_vat', 'role', 'stopped', 'training', 'rates_to_review'],
+    fields: ['id', 'revision', 'nif', 'name', 'address', 'city', 'postal_code', 'email', 'email_changed', 'email_is_from_a_copy', 'time_zone', 'particulars', 'equity_due', 'cash_vat', 'role', 'stopped', 'training', 'rates_to_review'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
     entry, signal,
   })
@@ -154,6 +154,32 @@ export const changeCompany = (entry: string, company: string, revision: number, 
   call<T.NewRevision>()({
     method: 'PUT',
     address: path`/app/companies/${company}`,
+    statuses: [200],
+    fields: ['revision'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    entry, revision, body, signal,
+  })
+
+/**
+ * Only for administrators. The revision is the one of the company. Saving the same twice gives the same answer.
+ */
+export const changeCompanyEmail = (entry: string, company: string, revision: number, body: T.ChangeCompanyEmail, signal?: AbortSignal) =>
+  call<T.NewRevision>()({
+    method: 'PUT',
+    address: path`/app/companies/${company}/email`,
+    statuses: [200],
+    fields: ['revision'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    entry, revision, body, signal,
+  })
+
+/**
+ * Only for administrators. The revision is the one of the company. Saving the same twice gives the same answer.
+ */
+export const changeParticulars = (entry: string, company: string, revision: number, body: T.ChangeParticulars, signal?: AbortSignal) =>
+  call<T.NewRevision>()({
+    method: 'PUT',
+    address: path`/app/companies/${company}/particulars`,
     statuses: [200],
     fields: ['revision'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],

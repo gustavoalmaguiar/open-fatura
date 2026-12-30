@@ -8,10 +8,11 @@ use crate::databases::{self, Alone, Installation};
 use crate::listed;
 use crate::services::{COMMON, has_copy, owner, owner_of_any, refused_owner};
 use open_fatura_servidor::{
-    AccessError, Code, CompanyDetails, CompanyPeople, Created, Failure, FieldProblem, NewSeries,
-    Person, ProblemCode, Role, SERIES_KINDS, SeriesError, check_administrator, check_company,
-    check_series, create_company_once, create_series, expire_password, invite_administrator,
-    is_hidden, is_likely_company, open_failures, reset_access, restorations,
+    AccessError, COMPANY_KINDS, Code, CompanyDetails, CompanyPeople, Created, Failure,
+    FieldProblem, NewSeries, Person, ProblemCode, Role, SERIES_KINDS, SeriesError,
+    check_administrator, check_company, check_kind, check_series, create_company_once,
+    create_series, expire_password, invite_administrator, is_hidden, is_likely_company,
+    is_odd_kind, open_failures, reset_access, restorations,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -166,6 +167,8 @@ struct NewCompany {
     city: String,
     postal_code: String,
     time_zone: String,
+    /// As in `CompanyKind`, in the contract.
+    kind: String,
     administrator: Administrator,
 }
 
@@ -246,7 +249,8 @@ impl NewCompany {
 
     fn problems(&self) -> Vec<String> {
         let company = check_company(&self.nif, self.details());
-        let mut problems: Vec<_> = company.iter().map(|it| explain(it, false)).collect();
+        let company = company.into_iter().chain(check_kind(&self.kind));
+        let mut problems: Vec<_> = company.map(|it| explain(&it, false)).collect();
         problems.extend(self.administrator.problems());
         problems
     }
@@ -256,6 +260,23 @@ impl Administrator {
     fn problems(&self) -> Vec<String> {
         let problems = check_administrator(&self.user_code, &self.name);
         problems.iter().map(|it| explain(it, true)).collect()
+    }
+}
+
+/// For whoever answers in the terminal.
+pub(crate) fn name_of_kind(kind: &str) -> &str {
+    match kind {
+        "sole_trader" => "Em nome individual, sem sociedade",
+        "limited_by_quotas" => "Sociedade por quotas ou unipessoal (Lda.)",
+        "limited_by_shares" => "Sociedade anónima (S.A.)",
+        "general_partnership" => "Sociedade em nome coletivo",
+        "limited_partnership" => "Sociedade em comandita simples",
+        "partnership_by_shares" => "Sociedade em comandita por ações",
+        "individual_establishment" => "Estabelecimento individual de responsabilidade limitada",
+        "cooperative" => "Cooperativa",
+        "foreign_branch" => "Sucursal de uma empresa estrangeira",
+        "other_entity" => "Outra entidade, como uma associação",
+        kind => kind,
     }
 }
 
@@ -270,6 +291,7 @@ fn explain(problem: &FieldProblem, of_administrator: bool) -> String {
         ("city", _) => "a localidade",
         ("postal_code", _) => "o código postal",
         ("time_zone", _) => "o fuso horário",
+        ("kind", _) => "o tipo de empresa",
         ("user_code", _) => "o código de utilizador",
         _ => field,
     };
@@ -277,6 +299,7 @@ fn explain(problem: &FieldProblem, of_administrator: bool) -> String {
         (_, ProblemCode::Required) => "falta".into(),
         ("nif", _) => "tem nove algarismos e não começa por zero".into(),
         ("time_zone", _) => "tem de ser Europe/Lisbon, Atlantic/Madeira ou Atlantic/Azores".into(),
+        ("kind", _) => format!("tem de ser um destes: {}", COMPANY_KINDS.join(", ")),
         ("postal_code", ProblemCode::TooLong) => "tem até 8 caracteres, como 1000-001".into(),
         ("user_code", _) => {
             "tem entre 1 e 30 letras sem acentos, algarismos ou ._@-, sem espaços".into()
@@ -716,7 +739,7 @@ impl Terminal<'_> {
         let Administrator { user_code, name } = &company.administrator;
         self.say(&format!(
             "\nEmpresa a criar:\n  NIF              {}\n  Nome             {}\n  Morada           {}\n  \
-             Localidade       {} {}\n  Fuso horário     {}\n  Administrador    {} (código de utilizador {})\n\n\
+             Localidade       {} {}\n  Fuso horário     {}\n  Tipo             {}\n  Administrador    {} (código de utilizador {})\n\n\
              O NIF não se corrige depois, nem o código de utilizador. O resto, um administrador pode mudar.\n\
              Esta empresa é só para desenvolver, com dados inventados. Os documentos não são faturas, e \
              nenhuma empresa verdadeira pode usar este programa, nem em formação: não está certificado.",
@@ -726,9 +749,16 @@ impl Terminal<'_> {
             clean(details.postal_code),
             clean(details.city),
             details.time_zone,
+            name_of_kind(&company.kind),
             clean(name),
             user_code,
         ))?;
+        if is_odd_kind(&company.kind, details.name) {
+            self.say(
+                "ATENÇÃO: o nome acaba como o de uma sociedade, e o tipo é o de quem trabalha em nome individual. \
+                 Confirme-os antes de continuar.",
+            )?;
+        }
         if !is_likely_company(&company.nif) {
             let warning = "ATENÇÃO: o último algarismo do NIF não é o esperado. Confirme-o antes de continuar.";
             self.say(warning)?;
@@ -753,7 +783,15 @@ impl Terminal<'_> {
                 return Err(reason);
             }
         };
-        let created = create_company_once(&mut owner, &company.nif, details, user_code, name).await;
+        let created = create_company_once(
+            &mut owner,
+            &company.nif,
+            details,
+            &company.kind,
+            user_code,
+            name,
+        )
+        .await;
         drop(alone);
         match undo_kept(kept, created, again)? {
             (kept, Created::New(id, code)) => {
@@ -828,6 +866,7 @@ impl Terminal<'_> {
             postal_code: self.ask("Código postal, como 1000-001:", only("postal_code"))?,
             city: self.ask("Localidade:", only("city"))?,
             time_zone: self.ask_time_zone()?,
+            kind: self.ask_kind()?,
             administrator: self.ask_administrator()?,
         })
     }
@@ -847,6 +886,28 @@ impl Terminal<'_> {
             },
         )?;
         Ok(zone(&answer).unwrap_or_default().into())
+    }
+
+    fn ask_kind(&mut self) -> Result<String, String> {
+        let kind = |answer: &str| {
+            let place = answer.parse::<usize>().ok()?.checked_sub(1)?;
+            COMPANY_KINDS.get(place).copied()
+        };
+        self.say("\nQue empresa é:")?;
+        for (number, kind) in (1..).zip(COMPANY_KINDS) {
+            self.say(&format!("  {number:>2}  {}", name_of_kind(kind)))?;
+        }
+        let last = COMPANY_KINDS.len();
+        let answer = self.ask(
+            &format!("Escreva o número, de 1 a {last}:"),
+            |answer| match kind(answer) {
+                Some(_) => Vec::new(),
+                None => vec![format!(
+                    "o tipo de empresa: escreva um número de 1 a {last}"
+                )],
+            },
+        )?;
+        Ok(kind(&answer).unwrap_or_default().into())
     }
 
     fn ask_administrator(&mut self) -> Result<Administrator, String> {

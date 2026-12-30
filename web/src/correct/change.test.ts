@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { examples } from '../contract/examples.ts'
 import type { Correctable, CorrectableLine } from '../contract/types.ts'
-import { cameAfter, differenceOf, effectOf, isAsItReads, localTime, NOTHING, priceOf, readable, returnOf, vatOf, whysOf, type Basis } from './change.ts'
+import { type Basis, cameAfter, differenceOf, effectOf, isAsItReads, localTime, NOTHING, priceOf, readable, returnOf, vatAtRisk, vatOf, whysOf } from './change.ts'
 
 const example = examples.getCorrectable.answer as Correctable
 const line = (line_number: number, change: Partial<CorrectableLine> = {}): CorrectableLine => ({
@@ -112,4 +112,12 @@ test('a note that nobody counted with when a draft was written has to be seen', 
   assert.equal(after({ writtenAt: null, timeZone: 'Europe/Lisbon' }).length, 4)
   // While the page is open it's exact, however quick everyone is.
   assert.deepEqual(after({ notes: ['18:20:28', '18:20:29', '19:20:28'] }), ['19:20:31'])
+})
+
+test('says how much VAT is lost without a proof only if it gets to a cent, and if it is due', () => {
+  assert.deepEqual(vatAtRisk('2.3', false), { amount: '2.3' })
+  assert.deepEqual(vatAtRisk('0.0046', false), null)
+  assert.deepEqual(vatAtRisk('0.005', false), { amount: '0.005' })
+  assert.deepEqual(vatAtRisk('0', true), null)
+  assert.deepEqual(vatAtRisk('2.3', true), { amount: null })
 })

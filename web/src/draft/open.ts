@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // One draft that is open: what is written, what the server says about it, and how to go back. It lives as long as
 // the company is open, and not only while its screen is, so nothing is lost by going to another one.
-import type { Draft, DraftCheck, SaveDraft } from '../contract/types.ts'
+import type { Customer, Draft, DraftCheck, SaveDraft } from '../contract/types.ts'
 import { contentOf, isSameContent, isSameCustomer, type Written, type WrittenCustomer } from './content.ts'
 import { isOnlyHere } from './received.ts'
 import { Saver, type AnyAnswer, type Requests, type Snapshot } from './saver.ts'
@@ -225,8 +225,17 @@ export class OpenDraft {
     this.#emit()
   }
 
-  /** The record of the customer changed, which doesn't change the revision of the draft. */
-  recordChanged(): void {
+  /**
+   * The record of the customer changed, which doesn't change the revision of the draft. The invoice goes out with what the record has, so
+   * going back never brings what it had. Without a `customer`, only what the server thinks of it can have changed.
+   */
+  recordChanged(customer?: Customer): void {
+    if (customer) {
+      const isOf = ({ customer: it }: Written) => it.is === 'record' && it.customer.id === customer.id
+      for (const step of this.#steps) if (isOf(step.written)) step.written = { ...step.written, customer: { is: 'record', customer } }
+      // The invoice is already of someone else.
+      if (!isOf(this.saver.state.written)) return
+    }
     this.#records += 1
     this.#emit()
     if (this.saver.state.saving.is === 'saved' && this.saver.state.revision !== null) void this.check()

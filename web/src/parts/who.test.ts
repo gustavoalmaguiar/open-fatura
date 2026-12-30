@@ -3,12 +3,17 @@ import assert from 'node:assert/strict'
 import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { whoIs } from './who.ts'
+import { inThrees, isOfEntity, whoIs } from './who.ts'
 
 test('whoever has no name is shown by the NIF', () => {
-  assert.equal(whoIs({ name: null, nif: '599999993' }), 'NIF 599999993')
-  assert.equal(whoIs({ name: 'Ana', nif: '599999993' }), 'Ana')
+  assert.equal(whoIs({ name: null, nif: '123456789' }), 'NIF 123 456 789')
+  assert.equal(whoIs({ name: 'Ana', nif: '123456789' }), 'Ana')
   assert.equal(whoIs({ name: 'Ana', nif: null }), 'Ana')
+})
+
+test('only a Portuguese NIF is divided, and only its first digit says that it is of an entity', () => {
+  assert.deepEqual(['123456789', 'B12345678', '12345'].map(inThrees), ['123 456 789', 'B12345678', '12345'])
+  assert.deepEqual(['123456789', '599999993', '999999990'].map(isOfEntity), [false, true, true])
 })
 
 test('nobody who gave the NIF is called a final consumer, because their name is missing and they are not', () => {

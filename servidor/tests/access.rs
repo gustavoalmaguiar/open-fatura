@@ -7,9 +7,10 @@ mod common;
 use common::made_up::made_up;
 use common::{ADMIN, APP, CHECKS, Company, DETAILS, OWNER, Server, hash_of, message, new_code};
 use open_fatura_servidor::{
-    Access, AccessError, Code, CodeUse, Colleague, CompanyDetails, FieldProblem, Invitation,
-    Membership, Passwords, Role, Session, SessionLimits, create_company, expire_password,
-    invite_administrator, list_companies, reset_access,
+    Access, AccessError, COMPANY_KINDS, Code, CodeUse, Colleague, CompanyDetails, Equity,
+    FieldProblem, Invitation, Membership, Origin, Particulars, Passwords, Registration, Role,
+    Session, SessionLimits, create_company, expire_password, invite_administrator, list_companies,
+    reset_access,
 };
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
@@ -227,9 +228,23 @@ async fn only_administrators_change_who_is_in_the_company() {
                     .await,
             ),
             (
+                "particulars",
+                access
+                    .change_particulars(company, session, 1, &limited(), false)
+                    .await
+                    .map(drop),
+            ),
+            (
                 "company",
                 access
                     .change_company(company, session, 1, details)
+                    .await
+                    .map(drop),
+            ),
+            (
+                "email",
+                access
+                    .change_company_email(company, session, 1, Some("a@x.example"))
                     .await
                     .map(drop),
             ),
@@ -1323,6 +1338,663 @@ async fn an_old_screen_puts_no_address_back() {
     );
 }
 
+fn told(error: AccessError) -> Vec<String> {
+    let AccessError::Fields(problems) = error else {
+        panic!("{error:?}");
+    };
+    let told = |it: FieldProblem| {
+        let line = it.line.map_or(String::new(), |line| format!(" {line}"));
+        format!("{} {}{line}", it.field.unwrap(), it.code.code())
+    };
+    problems.into_iter().map(told).collect()
+}
+
+fn registration(activity: &str, of: Option<&str>, number: &str) -> Registration {
+    Registration {
+        activity: activity.into(),
+        of: of.map(Into::into),
+        number: number.into(),
+    }
+}
+
+/// The company of a branch.
+fn abroad() -> Origin {
+    Origin {
+        kind: "S.L.".into(),
+        seat: "Calle Uno, 1, Madrid".into(),
+        registry: "Madrid".into(),
+        number: "M-1".into(),
+    }
+}
+
+/// Everything that a company with a capital can have.
+fn limited() -> Particulars {
+    Particulars {
+        kind: Some("limited_by_quotas".into()),
+        registry: Some("Porto".into()),
+        capital: Some("5000.00".into()),
+        paid_in: Some("2500.00".into()),
+        equity: Some(Equity::HalfOrLess("-120.50".into())),
+        in_liquidation: true,
+        origin: None,
+        registrations: Some(vec![
+            registration("producer", Some("packaging"), "PT01000000"),
+            registration("producer", Some("tyres"), "PT04000000"),
+            registration("local_lodging", Some("Casa de Exemplo"), "1/AL"),
+            registration("local_lodging", Some("Outra Casa"), "2/AL"),
+            registration("other", Some("Registo de Exemplo"), "3"),
+        ]),
+    }
+}
+
+/// Código das Sociedades Comerciais, article 171. It has a revision, as everything else in the company.
+#[tokio::test]
+async fn a_company_says_what_the_law_asks_of_it() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(card.particulars, Particulars::default());
+    assert!(!card.equity_due);
+    let change = async |revision, new: &Particulars| {
+        let changed = access.change_particulars(company, &chefe, revision, new, false);
+        changed.await
+    };
+    let branch = Particulars {
+        kind: Some("foreign_branch".into()),
+        registry: Some("Lisboa".into()),
+        origin: Some(abroad()),
+        registrations: Some(Vec::new()),
+        ..Particulars::default()
+    };
+    let nothing_known = Particulars {
+        kind: Some("limited_by_shares".into()),
+        ..Particulars::default()
+    };
+    for (new, revision) in [(limited(), 2), (branch, 3), (nothing_known, 4)] {
+        assert_eq!(change(revision - 1, &new).await.unwrap(), revision);
+        // Again, because the answer got lost.
+        assert_eq!(change(revision - 1, &new).await.unwrap(), revision);
+        let card = access.company(company, &chefe).await.unwrap();
+        assert_eq!((card.revision, card.particulars), (revision, new));
+    }
+    assert!(matches!(
+        change(2, &limited()).await,
+        Err(AccessError::Changed)
+    ));
+    // All of the capital was paid, which is what it means to say nothing.
+    let paid = Particulars {
+        paid_in: Some("5000".into()),
+        ..limited()
+    };
+    change(4, &paid).await.unwrap();
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(card.particulars.paid_in, None);
+    // What is somewhere else in the company doesn't touch it.
+    access
+        .change_company(company, &chefe, 5, DETAILS)
+        .await
+        .unwrap();
+    let after = access.company(company, &chefe).await.unwrap();
+    assert_eq!(after.particulars, card.particulars);
+    let log =
+        "audit_log where action = 'changed the particulars of the company' and user_code = 'chefe'";
+    assert_eq!(it.count(log).await, 4);
+}
+
+#[tokio::test]
+async fn each_kind_of_company_only_has_what_is_of_it() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let refused = async |new: Particulars| {
+        let changed = access.change_particulars(company, &chefe, 1, &new, false);
+        told(changed.await.unwrap_err())
+    };
+    assert_eq!(refused(Particulars::default()).await, ["kind required"]);
+    let of = |kind: &str| Particulars {
+        kind: Some(kind.into()),
+        origin: Some(abroad()),
+        registrations: None,
+        ..limited()
+    };
+    assert_eq!(refused(of("lda")).await, ["kind invalid"]);
+    let [liquidation, origin] = ["in_liquidation not_of_this_kind", "origin not_of_this_kind"];
+    let money = [
+        "capital not_of_this_kind",
+        "paid_in not_of_this_kind",
+        "equity not_of_this_kind",
+    ];
+    for (kind, last) in [
+        ("sole_trader", vec![liquidation, origin]),
+        ("other_entity", vec![liquidation, origin]),
+        ("general_partnership", vec![origin]),
+        ("limited_partnership", vec![origin]),
+        ("individual_establishment", vec![origin]),
+        ("foreign_branch", vec![]),
+    ] {
+        let expected = [money.to_vec(), last].concat();
+        assert_eq!(refused(of(kind)).await, expected, "{kind}");
+    }
+    // It also has a capital, and the law doesn't ask it about the equity.
+    assert_eq!(refused(of("cooperative")).await, [money[2], origin]);
+    for kind in [
+        "limited_by_quotas",
+        "limited_by_shares",
+        "partnership_by_shares",
+    ] {
+        assert_eq!(refused(of(kind)).await, [origin], "{kind}");
+    }
+    // What was refused above is all that they can't have.
+    for (revision, kind) in (1..).zip(COMPANY_KINDS) {
+        let has_equity = kind.ends_with("shares") || kind == "limited_by_quotas";
+        let has_capital = has_equity || kind == "cooperative";
+        let new = Particulars {
+            kind: Some(kind.into()),
+            capital: limited().capital.filter(|_| has_capital),
+            paid_in: limited().paid_in.filter(|_| has_capital),
+            equity: limited().equity.filter(|_| has_equity),
+            in_liquidation: !["sole_trader", "other_entity"].contains(&kind),
+            origin: (kind == "foreign_branch").then(abroad),
+            ..limited()
+        };
+        let changed = access.change_particulars(company, &chefe, revision, &new, false);
+        assert_eq!(changed.await.unwrap(), revision + 1, "{kind}");
+        let card = access.company(company, &chefe).await.unwrap();
+        assert_eq!(card.particulars, new);
+    }
+}
+
+#[tokio::test]
+async fn what_is_wrong_in_the_particulars_says_where_it_is() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let refused = async |new: Particulars| {
+        let changed = access.change_particulars(company, &chefe, 1, &new, false);
+        told(changed.await.unwrap_err())
+    };
+    let some = |text: &str| Some(text.to_string());
+    let with = |change: &dyn Fn(&mut Particulars)| {
+        let mut new = limited();
+        change(&mut new);
+        new
+    };
+    let low = |amount: &str| Some(Equity::HalfOrLess(amount.into()));
+    for (new, expected) in [
+        (with(&|it| it.registry = some(" ")), "registry required"),
+        (
+            with(&|it| it.registry = Some("a".repeat(41))),
+            "registry too_long",
+        ),
+        (
+            with(&|it| it.registry = some("北")),
+            "registry cannot_print",
+        ),
+        // SAF-T doesn't take it there.
+        (
+            with(&|it| it.registry = some("Porto^")),
+            "registry invalid_characters",
+        ),
+        (
+            with(&|it| it.registry = some("Por\nto")),
+            "registry invalid_characters",
+        ),
+        (with(&|it| it.capital = some("0")), "capital zero"),
+        (with(&|it| it.capital = some("-1")), "capital negative"),
+        (with(&|it| it.capital = some("1,5")), "capital invalid"),
+        (
+            with(&|it| it.capital = some("5000.001")),
+            "capital too_precise",
+        ),
+        (
+            with(&|it| it.capital = some("10000000000000")),
+            "capital too_precise",
+        ),
+        (with(&|it| it.capital = None), "capital required"),
+        (
+            with(&|it| it.paid_in = some("5000.01")),
+            "paid_in more_than_capital",
+        ),
+        (with(&|it| it.paid_in = some("-0.01")), "paid_in negative"),
+        (
+            with(&|it| it.equity = low("2500.01")),
+            "equity more_than_half_capital",
+        ),
+        (with(&|it| it.equity = low("")), "equity invalid"),
+    ] {
+        assert_eq!(refused(new).await, [expected]);
+    }
+    type Part = fn(&mut Origin) -> &mut String;
+    let parts: [(&str, usize, Part); 4] = [
+        ("origin.kind", 40, |it| &mut it.kind),
+        ("origin.seat", 200, |it| &mut it.seat),
+        ("origin.registry", 40, |it| &mut it.registry),
+        ("origin.number", 30, |it| &mut it.number),
+    ];
+    for (field, longest, part) in parts {
+        for (text, code) in [
+            (String::new(), "required"),
+            ("a".repeat(longest + 1), "too_long"),
+            ("a\nb".into(), "invalid_characters"),
+            ("a\tb".into(), "invalid_characters"),
+        ] {
+            let mut origin = abroad();
+            *part(&mut origin) = text;
+            let new = Particulars {
+                kind: some("foreign_branch"),
+                origin: Some(origin),
+                ..Particulars::default()
+            };
+            assert_eq!(refused(new).await, [format!("{field} {code}")]);
+        }
+    }
+    let listed = |all: &[Registration]| Particulars {
+        registrations: Some(all.to_vec()),
+        ..limited()
+    };
+    let right = registration("construction", None, "1");
+    let [activity, number] = ["registrations.activity", "registrations.number"];
+    for (wrong, expected) in [
+        (
+            registration("sailing", None, "1"),
+            format!("{activity} invalid 2"),
+        ),
+        (
+            registration("producer", None, "1"),
+            format!("{activity} invalid 2"),
+        ),
+        (
+            registration("producer", Some("books"), "1"),
+            format!("{activity} invalid 2"),
+        ),
+        (
+            registration("construction", Some("x"), "1"),
+            format!("{activity} invalid 2"),
+        ),
+        (
+            registration("other", None, "1"),
+            format!("{activity} invalid 2"),
+        ),
+        (
+            registration("other", Some(&"a".repeat(41)), "1"),
+            format!("{activity} too_long 2"),
+        ),
+        (
+            registration("local_lodging", None, "1"),
+            format!("{activity} invalid 2"),
+        ),
+        (
+            registration("local_lodging", Some(""), "1"),
+            format!("{activity} required 2"),
+        ),
+        (
+            registration("local_lodging", Some(&"a".repeat(101)), "1"),
+            format!("{activity} too_long 2"),
+        ),
+        (
+            registration("construction", None, "1\n2"),
+            format!("{number} invalid_characters 2"),
+        ),
+        (
+            registration("construction", None, ""),
+            format!("{number} required 2"),
+        ),
+        (
+            registration("construction", None, &"1".repeat(21)),
+            format!("{number} too_long 2"),
+        ),
+        (right.clone(), format!("{number} repeated_registration 2")),
+    ] {
+        assert_eq!(refused(listed(&[right.clone(), wrong])).await, [expected]);
+    }
+    let many = |how_many: u8| {
+        let all = (0..how_many).map(|it| registration("construction", None, &it.to_string()));
+        listed(&all.collect::<Vec<_>>())
+    };
+    assert_eq!(
+        refused(many(51)).await,
+        ["registrations too_many_registrations"]
+    );
+    access
+        .change_particulars(company, &chefe, 1, &many(50), false)
+        .await
+        .unwrap();
+}
+
+/// Código das Sociedades Comerciais, article 65(5): from April, the last balance is another one.
+#[tokio::test]
+async fn an_answer_about_the_equity_is_of_one_year() {
+    let mut it = world().await;
+    let due = "select is_equity_due($1::date, $2::date)";
+    for (told_on, today, is_due) in [
+        ("2026-04-01", "2027-03-31", false),
+        ("2026-04-01", "2027-04-01", true),
+        ("2026-03-31", "2026-04-01", true),
+        ("2026-03-31", "2026-12-31", true),
+        ("2025-12-31", "2026-03-31", false),
+        ("2027-01-01", "2027-03-31", false),
+    ] {
+        let found = sqlx::query_scalar(due).bind(told_on).bind(today);
+        let found: bool = found.fetch_one(&mut it.admin).await.unwrap();
+        assert_eq!(found, is_due, "{told_on} {today}");
+    }
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let change = async |revision, new: &Particulars, confirms| {
+        let changed = access.change_particulars(company, &chefe, revision, new, confirms);
+        changed.await.unwrap()
+    };
+    let is_due = async || access.company(company, &chefe).await.unwrap().equity_due;
+    assert_eq!(change(1, &limited(), false).await, 2);
+    assert!(!is_due().await);
+    let old = "update companies set equity_told_on = equity_told_on - 400";
+    it.admin.execute(old).await.unwrap();
+    assert!(is_due().await);
+    // Another change says nothing about it.
+    let moved = Particulars {
+        registry: Some("Braga".into()),
+        ..limited()
+    };
+    assert_eq!(change(3, &moved, false).await, 4);
+    assert!(is_due().await);
+    assert_eq!(change(4, &moved, false).await, 4);
+    // The same answer, of this year.
+    assert_eq!(change(4, &moved, true).await, 5);
+    assert!(!is_due().await);
+    assert_eq!(change(5, &moved, true).await, 5);
+    it.admin.execute(old).await.unwrap();
+    let above = Particulars {
+        equity: Some(Equity::AboveHalf),
+        ..moved
+    };
+    assert_eq!(change(6, &above, false).await, 7);
+    assert!(!is_due().await);
+    // Half of another capital is another question, whatever the answer was.
+    let mut before = above;
+    let mut revision = 7;
+    for (capital, equity) in [
+        ("50000.00", Equity::AboveHalf),
+        ("60000.00", Equity::HalfOrLess("10.00".into())),
+        ("70000.00", Equity::HalfOrLess("10.00".into())),
+        ("10.00", Equity::AboveHalf),
+    ] {
+        let new = Particulars {
+            capital: Some(capital.into()),
+            paid_in: None,
+            equity: Some(equity),
+            ..before.clone()
+        };
+        let is_same = new.equity == before.equity;
+        if is_same {
+            let changed = access.change_particulars(company, &chefe, revision, &new, false);
+            assert_eq!(told(changed.await.unwrap_err()), ["equity capital_changed"]);
+            // With an old screen, it can be the other person who changed it.
+            let late = access.change_particulars(company, &chefe, revision - 1, &new, false);
+            assert!(matches!(late.await, Err(AccessError::Changed)));
+        }
+        assert_eq!(change(revision, &new, is_same).await, revision + 1);
+        (before, revision) = (new, revision + 1);
+    }
+    it.admin.execute(old).await.unwrap();
+    let more = Particulars {
+        capital: Some("20.00".into()),
+        ..before.clone()
+    };
+    assert_eq!(change(revision + 1, &more, true).await, revision + 2);
+    assert!(!is_due().await);
+    // Whoever doesn't know any more can say so.
+    let unknown = Particulars {
+        capital: Some("30.00".into()),
+        equity: None,
+        ..before
+    };
+    assert_eq!(change(revision + 2, &unknown, false).await, revision + 3);
+}
+
+/// Another version of the program saved it, and this one can't say what it is.
+#[tokio::test]
+async fn a_registration_that_nobody_here_knows_stays_as_it_is() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let change = async |revision, all: &[Registration]| {
+        let new = Particulars {
+            registrations: Some(all.to_vec()),
+            ..limited()
+        };
+        let changed = access.change_particulars(company, &chefe, revision, &new, false);
+        changed.await
+    };
+    let mine = registration("construction", None, "1");
+    assert_eq!(change(1, std::slice::from_ref(&mine)).await.unwrap(), 2);
+    let newer = [
+        registration("space_travel", None, "7"),
+        registration("producer", Some("rockets"), "8"),
+        registration("construction", Some("moon"), "9"),
+    ];
+    let all = [newer.to_vec(), vec![mine.clone()]].concat();
+    let saved = serde_json::to_string(&all).unwrap();
+    let sql = format!("update companies set registrations = '{saved}'");
+    it.admin.execute(AssertSqlSafe(sql)).await.unwrap();
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(card.particulars.registrations.as_ref(), Some(&all));
+    let missing = "registrations unknown_registration";
+    for (place, newer) in newer.iter().enumerate() {
+        let mut without = all.clone();
+        without.remove(place);
+        let refused = change(card.revision, &without).await.unwrap_err();
+        assert_eq!(told(refused), [missing]);
+        // With another number, it's another one.
+        let mut changed = all.clone();
+        changed[place].number = "10".into();
+        let refused = change(card.revision, &changed).await.unwrap_err();
+        let line = place + 1;
+        let invalid = format!("registrations.activity invalid {line}");
+        assert_eq!(told(refused), [missing, &invalid], "{newer:?}");
+        // Whoever has an old screen reads it again first.
+        let late = change(card.revision - 1, &without).await;
+        assert!(matches!(late, Err(AccessError::Changed)));
+    }
+    let nobody = Particulars {
+        registrations: None,
+        ..limited()
+    };
+    let refused = access.change_particulars(company, &chefe, card.revision, &nobody, false);
+    assert_eq!(told(refused.await.unwrap_err()), [missing]);
+    // The rest of the company still changes.
+    let other = registration("other", Some("Registo de Exemplo"), "2");
+    let more = [newer.to_vec(), vec![other]].concat();
+    let revision = change(card.revision, &more).await.unwrap();
+    assert_eq!(revision, card.revision + 1);
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(card.particulars.registrations, Some(more.clone()));
+    // The other version took them out, and an old screen still has them.
+    let gone = "update companies set registrations = '[]'";
+    it.admin.execute(gone).await.unwrap();
+    let late = change(card.revision, &more).await;
+    assert!(matches!(late, Err(AccessError::Changed)));
+}
+
+/// Whoever saves it in another way can't leave what no kind of company has.
+#[tokio::test]
+async fn the_tables_refuse_particulars_that_make_no_sense() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    it.access
+        .change_particulars(company, &chefe, 1, &limited(), false)
+        .await
+        .unwrap();
+    for change in [
+        "company_kind = 'lda'",
+        "company_kind = 'sole_trader'",
+        "company_kind = null",
+        // With only one of them.
+        "company_kind = 'general_partnership', registry = null, paid_in = null, has_low_equity = null, equity = null,
+            equity_told_on = null",
+        "company_kind = 'other_entity', capital = null, paid_in = null, has_low_equity = null, equity = null,
+            equity_told_on = null",
+        "company_kind = null, capital = null, paid_in = null, has_low_equity = null, equity = null, equity_told_on = null,
+            in_liquidation = false",
+        "registry = ''",
+        // This one has no answer about its equity (article 171(2)).
+        "company_kind = 'cooperative'",
+        "registry = 'Porto^'",
+        "registry = E'Por\\nto'",
+        "origin_registry = 'Madrid'",
+        "origin_kind = 'S.L.', origin_seat = 'Madrid', origin_registry = 'Madrid', origin_number = 'M-1'",
+        "capital = 0",
+        "capital = null",
+        "paid_in = 5000",
+        "equity = 2500.01",
+        "equity = null",
+        "has_low_equity = false",
+        "has_low_equity = null",
+        "equity_told_on = null",
+        "registrations = '{}'",
+        "registrations = '[1]'",
+        "registrations = '[{\"activity\": \"construction\", \"number\": \"\"}]'",
+        "registrations = '[{\"activity\": \"construction\", \"number\": \"1\", \"more\": 1}]'",
+        "registrations = '[{\"activity\": \"construction\", \"number\": \"1\\n2\"}]'",
+        "registrations = registrations || registrations",
+        "registrations = (select jsonb_agg(jsonb_build_object('activity', 'x', 'number', n::text))
+            from generate_series(1, 51) n)",
+    ] {
+        let sql = format!("update companies set {change}");
+        let error = it.admin.execute(AssertSqlSafe(sql)).await.unwrap_err();
+        let code = error
+            .as_database_error()
+            .unwrap()
+            .code()
+            .unwrap()
+            .into_owned();
+        assert_eq!(code, "23514", "{change}: {error}");
+    }
+    // A branch has all of it, or nothing.
+    let branch = "update companies set company_kind = 'foreign_branch', capital = null, paid_in = null, has_low_equity = null,
+        equity = null, equity_told_on = null";
+    it.admin.execute(branch).await.unwrap();
+    let all = "origin_kind = 'S.L.', origin_seat = 'Madrid', origin_registry = 'Madrid', origin_number = 'M-1'";
+    for missing in [
+        "",
+        "origin_kind",
+        "origin_seat",
+        "origin_registry",
+        "origin_number",
+    ] {
+        let mut sql = format!("update companies set {all}");
+        if !missing.is_empty() {
+            let is_wanted = |it: &&str| !it.trim_start().starts_with(missing);
+            let some: Vec<_> = all.split(',').filter(is_wanted).collect();
+            sql = format!("update companies set {}, {missing} = null", some.join(","));
+        }
+        let changed = it.admin.execute(AssertSqlSafe(sql)).await;
+        assert_eq!(changed.is_ok(), missing.is_empty(), "{missing}");
+    }
+    // Only an administrator changes it, and only through the function.
+    let mut app = it.server.connect(APP).await;
+    let direct = "update companies set registry = 'Faro'";
+    let error = app.execute(direct).await.unwrap_err();
+    assert!(message(error).contains("permission denied"));
+}
+
+/// Whoever changes it gets the answers of the customers.
+#[tokio::test]
+async fn only_an_administrator_says_where_the_customers_answer() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(
+        (card.revision, card.email, card.email_changed),
+        (1, None, None)
+    );
+    let first = Some("geral@empresa.example");
+    let change = |revision, email| access.change_company_email(company, &chefe, revision, email);
+    assert_eq!(change(1, first).await.unwrap(), 2);
+    // The first answer was lost.
+    assert_eq!(change(1, first).await.unwrap(), 2);
+    // An old screen doesn't put another one, and the other way around.
+    let other = Some("outra@empresa.example");
+    assert!(matches!(change(1, other).await, Err(AccessError::Changed)));
+    let old = access.change_company(company, &chefe, 1, DETAILS).await;
+    assert!(old.is_ok_and(|it| it == 2), "there was nothing to change");
+    let moved = CompanyDetails {
+        address: "Rua Inventada, 10",
+        ..DETAILS
+    };
+    let old = access.change_company(company, &chefe, 1, moved).await;
+    assert!(matches!(old, Err(AccessError::Changed)));
+    assert_eq!(
+        access
+            .change_company(company, &chefe, 2, moved)
+            .await
+            .unwrap(),
+        3
+    );
+    // Changing the rest leaves it there.
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(card.email.as_deref(), first);
+    let who = |card: open_fatura_servidor::CompanyCard| card.email_changed.map(|(who, _)| who);
+    assert_eq!(who(card).as_deref(), Some("chefe"));
+
+    // Another recipient, or another header.
+    for wrong in [
+        "",
+        "geral",
+        "a@x.example, b@x.example",
+        "a@x.example\r\nBcc: b@x.example",
+        "-a@x.example",
+    ] {
+        match change(3, Some(wrong)).await {
+            Err(AccessError::Fields(problems)) => {
+                let told = (problems[0].field, problems[0].code.code());
+                assert_eq!(told, (Some("email"), "invalid_email"), "{wrong}");
+            }
+            other => panic!("{wrong}: {other:?}"),
+        }
+    }
+    assert_eq!(change(3, None).await.unwrap(), 4);
+    // Whoever takes it away is also someone to ask.
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(card.email, None);
+    assert_eq!(who(card).as_deref(), Some("chefe"));
+    let log = "audit_log where action = 'changed the email of the company' and user_code = 'chefe'
+                   and details = '{}'";
+    assert_eq!(it.count(log).await, 2);
+    // The address of the copy may be an old one, and only an administrator knows. Without one, there is nothing to say.
+    let put_back = format!(
+        "insert into restorations (company_id, number, done_by, series)
+             select '{company}', coalesce(max(number), 0) + 1, 'Quem instala', '[]' from restorations"
+    );
+    let mut admin = it.server.connect(common::ADMIN).await;
+    let is_old = async || {
+        let card = access.company(company, &chefe).await.unwrap();
+        card.email_is_from_a_copy
+    };
+    admin
+        .execute(sqlx::AssertSqlSafe(put_back.clone()))
+        .await
+        .unwrap();
+    assert!(!is_old().await);
+    assert_eq!(change(4, first).await.unwrap(), 5);
+    assert!(!is_old().await);
+    admin.execute(sqlx::AssertSqlSafe(put_back)).await.unwrap();
+    assert!(is_old().await);
+    // Saying that it's right changes nothing else, and says who did it. Again, there is nothing to say.
+    for _ in 0..2 {
+        assert_eq!(change(5, first).await.unwrap(), 5);
+        assert!(!is_old().await);
+        let confirmed = "audit_log where action = 'confirmed the email of the company'
+                             and user_code = 'chefe'";
+        assert_eq!(it.count(confirmed).await, 1);
+    }
+
+    // Without the application in the way.
+    let wrong = "update companies set email = E'a@x.example\\nBcc: b@x.example'";
+    assert!(admin.execute(wrong).await.is_err());
+}
+
 /// One day these go in every document.
 #[tokio::test]
 async fn the_data_of_a_company_can_be_printed() {
@@ -2326,8 +2998,9 @@ async fn only_these_functions_see_how_people_sign_in() {
     for (role, expected) in [
         (
             APP,
-            "about_code about_session accept_invite change_company change_member change_password code_deadline \
-             company_people current_session end_session forget_old_access invite is_name_taken join_company \
+            "about_code about_session accept_invite change_company change_company_email change_member \
+             change_particulars change_password code_deadline company_people current_session end_session \
+             forget_old_access invite is_name_taken join_company \
              my_companies offer_recovery recover_access remove_member require_new_password sign_in \
              sign_in_parameters use_session withdraw_invitation",
         ),

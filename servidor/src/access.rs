@@ -2,6 +2,7 @@
 //! Signing in, and the people of each company. The rules are in the database, in
 //! `0007_access.sql`. This makes the random values and works out Argon2id.
 
+use crate::emails::is_address;
 use crate::installing::{check_administrator, check_details, check_name};
 use crate::issue::{begin, refuse_privileges};
 use crate::problem::{FieldProblem, ProblemCode};
@@ -188,6 +189,9 @@ fn name_of(field: Option<&str>) -> &str {
         Some("address") => "morada",
         Some("city") => "localidade",
         Some("postal_code") => "código postal",
+        Some("kind") => "tipo de empresa",
+        Some("registry") => "conservatória",
+        Some("capital") => "capital social",
         Some("time_zone") => "fuso horário (o do continente, da Madeira ou dos Açores)",
         field => field.unwrap_or("?"),
     }
@@ -228,6 +232,10 @@ impl From<sqlx::Error> for AccessError {
             ("access_of_who_signs_in", _) => Self::NeedsInvitation,
             ("access_of_someone_else", _) => Self::CodeForOneself,
             ("access_only_here", _) => Self::OnlyInstallation,
+            ("equity_of_this_capital", _) => Self::Fields(vec![FieldProblem::new(
+                ProblemCode::CapitalChanged,
+                "equity",
+            )]),
             ("access_keeps_an_admin", _) => Self::LastAdministrator,
             ("access_of_a_company", _) => Self::UnknownCompany,
             ("only_one_company", _) => Self::AnotherCompany,
@@ -482,7 +490,7 @@ pub struct PendingInvitation {
     pub ends_at: i64,
 }
 
-fn all_right(problems: Vec<FieldProblem>) -> Result<(), AccessError> {
+pub(crate) fn all_right(problems: Vec<FieldProblem>) -> Result<(), AccessError> {
     match problems.is_empty() {
         true => Ok(()),
         false => Err(AccessError::Fields(problems)),
@@ -1178,6 +1186,29 @@ impl Access {
         Ok(revision)
     }
 
+    /// Changes where the customers answer, or takes it away. The revision is the one of the company, as in
+    /// [`Self::change_company`].
+    pub async fn change_company_email(
+        &self,
+        company: Uuid,
+        session: &Session,
+        revision: i64,
+        email: Option<&str>,
+    ) -> Result<i64, AccessError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        if email.is_some_and(|it| !is_address(it)) {
+            let problem = FieldProblem::new(ProblemCode::InvalidEmail, "email");
+            return Err(AccessError::Fields(vec![problem]));
+        }
+        let revision = sqlx::query_scalar("select change_company_email($1, $2)")
+            .bind(revision)
+            .bind(email)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(revision)
+    }
+
     /// Someone looked at the rates of the records for this year, which is the one that they saw. Only an administrator, who
     /// can correct them. Saying it again changes nothing. The year of a page that has been open since December is the
     /// one that is saved, and then there is still this one to review.
@@ -1329,21 +1360,41 @@ pub async fn create_company(
     user_code: &str,
     name: &str,
 ) -> Result<(Uuid, Code), AccessError> {
+    create_company_of(owner, nif, details, None, user_code, name).await
+}
+
+/// The same, with the kind of company, as in [`crate::Particulars`]. Its administrators answer the rest.
+pub(crate) async fn create_company_of(
+    owner: &mut PgConnection,
+    nif: &str,
+    details: CompanyDetails<'_>,
+    kind: Option<&str>,
+    user_code: &str,
+    name: &str,
+) -> Result<(Uuid, Code), AccessError> {
     all_right(check_details(details))?;
     all_right(check_administrator(user_code, name))?;
     let code = Code::new()?;
-    let company = sqlx::query_scalar("select create_company($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+    // Without the last one, it also works in tables that nobody updated yet.
+    let sql = match kind {
+        Some(_) => "select create_company($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        None => "select create_company($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    };
+    let hash = code.hash();
+    let mut asking = sqlx::query_scalar(sql)
         .bind(nif)
         .bind(details.name)
         .bind(details.address)
         .bind(details.city)
         .bind(details.postal_code)
         .bind(details.time_zone)
-        .bind(&code.hash()[..])
+        .bind(&hash[..])
         .bind(user_code)
-        .bind(name)
-        .fetch_one(owner)
-        .await?;
+        .bind(name);
+    if let Some(kind) = kind {
+        asking = asking.bind(kind);
+    }
+    let company = asking.fetch_one(owner).await?;
     Ok((company, code))
 }
 

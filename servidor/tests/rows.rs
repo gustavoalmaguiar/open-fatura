@@ -10,7 +10,7 @@ mod common;
 use common::{ADMIN, IssueAsSeen, Setup, checker, issuer, setup};
 use open_fatura_servidor::{
     Document, ExportRequest, IssueError, Period, Receipt, ReceiptContent, ReceiptContentLine,
-    ReceiptContentPayment, ReceiptError, ReceiptRequest, ReceiptWarning,
+    ReceiptContentPayment, ReceiptError, ReceiptRequest, ReceiptWarning, ReceiptWithholding,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};
@@ -26,18 +26,30 @@ const NOTHING: &str = "'\"nothing\"'";
 /// queries that have this text. The connections that are already open may not notice.
 async fn only_one(it: &Setup, function: &str, argument: &str, first: &str, query: &str) {
     let mut admin = it.server.connect(ADMIN).await;
+    // The one that gives a row and not a value. In a query, it looks the same.
+    let returns = match function {
+        "document_read" => "table (document jsonb)",
+        _ => "jsonb",
+    };
+    let gives = |what: &str| match function {
+        "document_read" => format!("document := {what}; return next; return"),
+        _ => format!("return {what}"),
+    };
+    let (whole, first) = (gives("whole(it)"), gives(first));
     let change = format!(
-        "alter function {function}({argument}) rename to whole;
-         create function {function}(it {argument}) returns jsonb language plpgsql stable as $$
+        "alter function {function}({argument}) rename to whole_one;
+         create function whole(it {argument}) returns jsonb language sql stable
+             return (select t.* from whole_one(it) t);
+         create function {function}(it {argument}) returns {returns} language plpgsql stable as $$
          begin
              if strpos(current_query(), '{query}') = 0 then
-                 return whole(it);
+                 {whole};
              end if;
              if current_setting('test.made', true) = 'yes' then
                  raise exception '{SECOND}';
              end if;
              perform set_config('test.made', 'yes', true);
-             return {first};
+             {first};
          end $$;
          -- Without the indexes, it has to put the rows in order by itself, as it may do in a large company.
          alter database open_fatura set enable_indexscan = off;
@@ -73,9 +85,33 @@ async fn the_check_looks_at_each_document_before_the_next() {
     it.issue().await;
     it.issue().await;
     let changed = "whole(it) || '{\"customer_name\": \"Outro\"}'";
-    only_one(&it, "document_json", "documents", changed, "order by").await;
+    only_one(&it, "document_read", "documents", changed, "order by").await;
     let expected = "FT A/1: the content isn't the one that was issued";
     assert_eq!(found_before_the_error(&mut it).await, expected);
+}
+
+/// Starting the queries of a document again for each one took most of the time of a check and of a file. In the plan of the
+/// whole query, they are its own, and not of a function that nobody sees inside.
+#[tokio::test]
+async fn the_queries_of_a_document_are_planned_once_for_many() {
+    let mut it = setup().await;
+    let explain = |read: &str| format!("explain (format json) select {read} from documents d");
+    let mut plans = Vec::new();
+    for read in [
+        "(select document from document_read(d))",
+        "document_json(d)",
+    ] {
+        let plan: serde_json::Value = it.company.get(&mut it.app, &explain(read)).await;
+        plans.push(plan.to_string());
+    }
+    for table in [
+        "document_lines",
+        "document_payments",
+        "document_withholdings",
+    ] {
+        let is_there: Vec<_> = plans.iter().map(|it| it.contains(table)).collect();
+        assert_eq!(is_there, [true, false], "{table}: {plans:?}");
+    }
 }
 
 /// The first document proves which key is the right one, even if the next one can't be read.
@@ -111,7 +147,7 @@ async fn the_file_has_each_document_before_the_next() {
     it.issue().await;
     only_one(
         &it,
-        "document_json",
+        "document_read",
         "documents",
         NOTHING,
         "as cancellation",
@@ -171,6 +207,133 @@ fn request<'a>(it: &'a Setup, content: &'a ReceiptContent) -> ReceiptRequest<'a>
         content,
         seen: None,
         confirmed: &[ReceiptWarning::ClockBehind],
+    }
+}
+
+/// The hash of a document has each of its numbers as text. Whoever adds a column with one, and doesn't say it in what reads
+/// them, gets a number in its place: the hash of what is there changes, and no document can be checked any more. Nothing
+/// else says so until then, so this looks at every column that there is.
+#[tokio::test]
+async fn every_number_is_read_as_text() {
+    let mut it = setup().await;
+    let paid = it.company.add_series(&mut it.app, "FR", "P").await;
+    let draft = it.company.draft(&mut it.app).await;
+    let all_of_it = format!(
+        "update drafts set series_id = '{paid}', date = '2026-12-01';
+         update draft_lines set tax_point_date = null;
+         insert into draft_payments select company_id, id, 1, 'NU', 100 from drafts;
+         insert into draft_withholdings select company_id, id, 1, 'IRS', 'Lei', 29.17 from drafts"
+    );
+    it.company.run(&mut it.app, &all_of_it).await.unwrap();
+    let sale = it.try_issue(draft).await.unwrap();
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let invoice = it.issue().await;
+    let mut content = part(series, &invoice, "8");
+    content.withholdings.push(ReceiptWithholding {
+        document_id: invoice.id,
+        kind: "IRS".into(),
+        description: "Lei".into(),
+        amount: "2".into(),
+    });
+    let receipt = it.issuer.issue_as_seen(request(&it, &content)).await;
+    let receipt = receipt.unwrap().receipt;
+
+    let documents = [
+        ("documents", None),
+        ("document_lines", Some("lines")),
+        ("document_payments", Some("payments")),
+        ("document_withholdings", Some("withholdings")),
+    ];
+    let receipts = [
+        ("receipts", None),
+        ("receipt_lines", Some("lines")),
+        ("receipt_payments", Some("payments")),
+        ("receipt_withholdings", Some("withholdings")),
+    ];
+    // Everything else that has something of a document or of a receipt, and why its numbers don't matter here. A new
+    // table fails until someone says which of the two it is.
+    let not_in_the_hash = [
+        ("audit_log", "what happened, and not what the document says"),
+        ("drafts", "goes away when the document is issued"),
+        ("draft_lines", "goes away when the document is issued"),
+        ("cancellations", "has a hash of its own"),
+        ("receipt_cancellations", "has a hash of its own"),
+        ("document_sheets", "is text, and the document has its hash"),
+        ("receipt_sheets", "is text, and the receipt has its hash"),
+    ];
+    let mut admin = it.server.connect(ADMIN).await;
+    // Also what only has something of one of their lines.
+    let tables = documents.iter().chain(&receipts).map(|it| it.0);
+    let tables = tables.collect::<Vec<_>>().join(",");
+    let linked = format!(
+        "select coalesce(array_agg(distinct it::text), '{{}}') from (
+             select conrelid::regclass as it from pg_constraint
+             where contype = 'f' and confrelid = any('{{{tables}}}'::regclass[])
+             union all select attrelid::regclass from pg_attribute join pg_class c on c.oid = attrelid
+             where c.relkind in ('r', 'p') and c.relnamespace = 'public'::regnamespace
+                 and attname in ('document_id', 'receipt_id')
+         ) as all_of_them"
+    );
+    let linked: Vec<String> = it.company.get(&mut admin, &linked).await;
+    let known = documents.iter().chain(&receipts).map(|it| it.0);
+    let known: Vec<_> = known.chain(not_in_the_hash.map(|it| it.0)).collect();
+    let unknown: Vec<_> = linked
+        .iter()
+        .filter(|it| !known.contains(&&***it))
+        .collect();
+    assert!(unknown.is_empty(), "is it in the hash? {unknown:?}");
+    let one = "(select document from document_read(one)) from documents one";
+    let without_rules = "set session_replication_role = replica";
+    admin.execute(without_rules).await.unwrap();
+    for (tables, read, id) in [
+        (documents, one, sale.id),
+        (receipts, "receipt_json(one) from receipts one", receipt.id),
+    ] {
+        let mut numbers = Vec::new();
+        for (table, place) in tables {
+            let columns = format!(
+                "select coalesce(array_agg(attname::text), '{{}}') from pg_attribute
+                 where attrelid = '{table}'::regclass and atttypid = 'numeric'::regtype and not attisdropped"
+            );
+            let columns: Vec<String> = it.company.get(&mut admin, &columns).await;
+            assert!(!columns.is_empty(), "{table}");
+            // These can't be written as text by one column, or have no exact value.
+            let others = format!(
+                "select coalesce(string_agg(attname, ', '), '') from pg_attribute
+                 where attrelid = '{table}'::regclass and attnum > 0 and not attisdropped
+                     and atttypid in ('numeric[]'::regtype, 'real'::regtype, 'double precision'::regtype,
+                         'real[]'::regtype, 'double precision[]'::regtype, 'money'::regtype)"
+            );
+            let others: String = it.company.get(&mut admin, &others).await;
+            assert_eq!(
+                others, "",
+                "{table}: keep each number in a column of its own"
+            );
+            // Any value will do, also where only a note or another kind of document has one.
+            let filled = columns.iter().map(|it| format!("{it} = 1234.50"));
+            let fill = format!(
+                "do $$ declare rule text; begin
+                    for rule in select conname from pg_constraint
+                        where conrelid = '{table}'::regclass and contype = 'c'
+                    loop
+                        execute format('alter table {table} drop constraint %I', rule);
+                    end loop;
+                end $$;
+                update {table} set {}",
+                filled.collect::<Vec<_>>().join(", ")
+            );
+            admin
+                .execute(sqlx::raw_sql(AssertSqlSafe(fill)))
+                .await
+                .unwrap();
+            numbers.extend(columns.into_iter().map(|column| (table, place, column)));
+        }
+        let read = format!("select {read} where one.id = '{id}'");
+        let read: serde_json::Value = it.company.get(&mut admin, &read).await;
+        for (table, place, column) in numbers {
+            let row = place.map_or(&read, |place| &read[place][0]);
+            assert_eq!(row[&column], "1234.50", "{table}.{column} isn't text");
+        }
     }
 }
 

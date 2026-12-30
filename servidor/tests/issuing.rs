@@ -1412,15 +1412,21 @@ async fn other_accounts_cannot_issue() {
     let mut admin = server.connect(ADMIN).await;
     admin.execute("create role other login").await.unwrap();
     let mut other = server.connect("other").await;
-    let error = other
-        .execute("select issue_document_with_sheet('{}', null, null)")
-        .await
-        .unwrap_err();
-    let message = error.as_database_error().unwrap().message().to_string();
-    assert_eq!(
-        message,
-        "permission denied for function issue_document_with_sheet"
-    );
+    // The last two are inside of the first ones, and nobody calls them by themselves.
+    for (function, arguments) in [
+        ("issue_document_with_sheet", "'{}', null, null"),
+        ("issue_receipt_with_sheet", "'{}', null, null"),
+        ("issue_document", "'{}', null"),
+        ("issue_receipt", "'{}', null"),
+    ] {
+        let call = format!("select {function}({arguments})");
+        let error = other.execute(AssertSqlSafe(call)).await.unwrap_err();
+        let message = error.as_database_error().unwrap().message().to_string();
+        assert_eq!(
+            message,
+            format!("permission denied for function {function}")
+        );
+    }
 }
 
 /// An old page saves a draft in the moment between deleting it and committing the document.
