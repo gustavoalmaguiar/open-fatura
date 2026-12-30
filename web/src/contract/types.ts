@@ -1547,6 +1547,21 @@ export type LineProposal = {
 };
 
 /**
+ * One for each line that was asked for, in the same order.
+ */
+export type LineProposals = {
+  lines: Array<LineProposal>,
+};
+
+export type LineToPropose = {
+  product_id: string,
+  /**
+   * The one of the line, which decides the rate. `null` for the date of the document.
+   */
+  tax_point_date: Day | null,
+};
+
+/**
  * What goes in the address to list something.
  */
 export type List = {
@@ -2153,6 +2168,24 @@ export type ProposeLine = {
    * The one of the line, which decides the rate. `null` for the date of the document.
    */
   tax_point_date: Day | null,
+};
+
+/**
+ * Asks for the proposals of several lines of the same draft.
+ */
+export type ProposeLines = {
+  /**
+   * `null` for a final consumer, or if nobody chose one yet.
+   */
+  customer_id: string | null,
+  /**
+   * The one of the draft. `null` for today, where the company is.
+   */
+  date: Day | null,
+  /**
+   * Up to 2000, as in a document. A product can be there more than once.
+   */
+  lines: Array<LineToPropose>,
 };
 
 export type ProposedPrice = {

@@ -1017,6 +1017,38 @@ pub struct ProposeLine {
     pub tax_point_date: Option<Day>,
 }
 
+/// Asks for the proposals of several lines of the same draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ProposeLines {
+    /// `null` for a final consumer, or if nobody chose one yet.
+    #[serde(deserialize_with = "nullable")]
+    pub customer_id: Option<Uuid>,
+    /// The one of the draft. `null` for today, where the company is.
+    #[serde(deserialize_with = "nullable")]
+    pub date: Option<Day>,
+    /// Up to 2000, as in a document. A product can be there more than once.
+    pub lines: Vec<LineToPropose>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct LineToPropose {
+    pub product_id: Uuid,
+    /// The one of the line, which decides the rate. `null` for the date of the document.
+    #[serde(deserialize_with = "nullable")]
+    pub tax_point_date: Option<Day>,
+}
+
+/// One for each line that was asked for, in the same order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LineProposals {
+    pub lines: Vec<LineProposal>,
+}
+
 /// Where a proposal comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

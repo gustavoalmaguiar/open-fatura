@@ -775,6 +775,106 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<T.ProposeLine, null, T.LineProposal>,
+  proposeLines: {
+    "answer": {
+      "lines": [
+        {
+          "date": "2026-12-28",
+          "ended_exemption": null,
+          "price_options": [
+            {
+              "changed_on": null,
+              "sale": {
+                "date": "2026-12-28",
+                "discount_percent": "10",
+                "document": {
+                  "document_number": "FT FORMACAO/7",
+                  "id": "01980000-0000-7000-a000-000000000001"
+                },
+                "exemption_code": null,
+                "quantity": "10",
+                "tax_region": "PT",
+                "unit": "h",
+                "unit_price": "45.00",
+                "vat_category": "NOR",
+                "vat_percent": "23"
+              },
+              "source": "last_sale",
+              "unit_price": "45.00"
+            },
+            {
+              "changed_on": "2026-12-28",
+              "sale": null,
+              "source": "record",
+              "unit_price": "50"
+            }
+          ],
+          "tax_point_date": "2026-12-28",
+          "usual": {
+            "exemption_code": null,
+            "unit_price": "50",
+            "vat_category": "NOR"
+          },
+          "vat_options": [
+            {
+              "changed_on": null,
+              "exemption_code": null,
+              "exemption_mention": null,
+              "sale": {
+                "date": "2026-12-28",
+                "discount_percent": "10",
+                "document": {
+                  "document_number": "FT FORMACAO/7",
+                  "id": "01980000-0000-7000-a000-000000000001"
+                },
+                "exemption_code": null,
+                "quantity": "10",
+                "tax_region": "PT",
+                "unit": "h",
+                "unit_price": "45.00",
+                "vat_category": "NOR",
+                "vat_percent": "23"
+              },
+              "source": "last_sale",
+              "tax_region": "PT",
+              "vat_category": "NOR",
+              "vat_percent": "23"
+            }
+          ]
+        },
+        {
+          "date": "2026-12-28",
+          "ended_exemption": null,
+          "price_options": [],
+          "tax_point_date": "2026-12-20",
+          "usual": {
+            "exemption_code": null,
+            "unit_price": null,
+            "vat_category": null
+          },
+          "vat_options": []
+        }
+      ]
+    },
+    "body": {
+      "customer_id": "01980000-0000-7000-b000-000000000001",
+      "date": "2026-12-28",
+      "lines": [
+        {
+          "product_id": "01980000-0000-7000-c000-000000000001",
+          "tax_point_date": null
+        },
+        {
+          "product_id": "01980000-0000-7000-c000-000000000002",
+          "tax_point_date": "2026-12-20"
+        }
+      ]
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/proposals",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.ProposeLines, T.LineProposals>,
   saveProduct: {
     "answer": {
       "dropped_price": null,

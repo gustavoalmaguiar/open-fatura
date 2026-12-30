@@ -722,6 +722,11 @@ async fn nothing_of_another_company_shows() {
         (Request::ListProducts, draft, Value::Null),
         (Request::GetProduct, elsewhere.company.product, Value::Null),
         (Request::ProposeLine, elsewhere.company.product, Value::Null),
+        (
+            Request::ProposeLines,
+            draft,
+            json!({"customer_id": null, "date": null, "lines": []}),
+        ),
         (Request::SaveProduct, elsewhere.company.product, product),
         (Request::ListDrafts, draft, Value::Null),
         (Request::GetDraft, draft, Value::Null),

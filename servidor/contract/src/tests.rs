@@ -1303,7 +1303,10 @@ fn whoever_only_reads_changes_nothing() {
     for request in Request::ALL {
         let spec = request.spec();
         let changes = spec.effect != Effect::Reads && spec.answer != "PrintedDocument";
-        let is_not_for_all = matches!(request, Request::ListPeople | Request::ProposeLine);
+        let is_not_for_all = matches!(
+            request,
+            Request::ListPeople | Request::ProposeLine | Request::ProposeLines
+        );
         // About how someone signs in, which each person does for themselves.
         let is_about_oneself = [
             Request::SignIn,

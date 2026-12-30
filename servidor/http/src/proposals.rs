@@ -5,9 +5,10 @@ use crate::answer::{Answer, Failure};
 use crate::asked::Asked;
 use crate::documents::{named, reference};
 use crate::records::usual_terms;
-use crate::refusals::refused;
+use crate::refusals::{refused, refused_draft};
+use open_fatura_servidor as server;
 use open_fatura_servidor::{
-    Issuer, LastSale, ProposalRequest, ProposalSource, ProposedPrice, ProposedVat,
+    Issuer, LastSale, ProposalRequest, ProposalSource, ProposalsRequest, ProposedPrice, ProposedVat,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal, ProposeLine};
@@ -31,9 +32,40 @@ pub(crate) async fn propose_line(issuer: &Issuer, asked: &Asked) -> Result<Answe
     };
     let proposal = issuer.propose_line(request).await;
     let proposal = proposal.map_err(|error| refused(error, company))?;
+    Answer::json(&shown(proposal)?)
+}
+
+pub(crate) async fn propose_lines(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::ProposeLines {
+        customer_id,
+        date,
+        lines,
+    } = asked.body()?;
+    let company = asked.company()?;
+    let lines = lines.into_iter().map(|it| server::LineToPropose {
+        product: it.product_id,
+        tax_point_date: it.tax_point_date.map(|Day(day)| day),
+    });
+    let lines: Vec<_> = lines.collect();
+    let request = ProposalsRequest {
+        company,
+        session: asked.session()?,
+        customer: customer_id,
+        date: date.as_ref().map(|Day(day)| day.as_str()),
+        lines: &lines,
+    };
+    let proposals = issuer.propose_lines(request).await;
+    let proposals = proposals.map_err(|error| refused_draft(error, company))?;
+    let lines = proposals.into_iter().map(shown);
+    Answer::json(&contract::LineProposals {
+        lines: lines.collect::<Result<_, _>>()?,
+    })
+}
+
+fn shown(proposal: server::LineProposal) -> Result<contract::LineProposal, Failure> {
     let prices = proposal.prices.into_iter().map(price);
     let vat = proposal.vat.into_iter().map(vat);
-    Answer::json(&contract::LineProposal {
+    Ok(contract::LineProposal {
         date: Day(proposal.date),
         tax_point_date: Day(proposal.tax_point_date),
         price_options: prices.collect::<Result<_, _>>()?,

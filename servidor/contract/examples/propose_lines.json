@@ -1,0 +1,100 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/proposals",
+  "revision": null,
+  "query": null,
+  "body": {
+    "customer_id": "01980000-0000-7000-b000-000000000001",
+    "date": "2026-12-28",
+    "lines": [
+      {
+        "product_id": "01980000-0000-7000-c000-000000000001",
+        "tax_point_date": null
+      },
+      {
+        "product_id": "01980000-0000-7000-c000-000000000002",
+        "tax_point_date": "2026-12-20"
+      }
+    ]
+  },
+  "status": 200,
+  "answer": {
+    "lines": [
+      {
+        "date": "2026-12-28",
+        "tax_point_date": "2026-12-28",
+        "price_options": [
+          {
+            "source": "last_sale",
+            "unit_price": "45.00",
+            "sale": {
+              "document": {
+                "id": "01980000-0000-7000-a000-000000000001",
+                "document_number": "FT FORMACAO/7"
+              },
+              "date": "2026-12-28",
+              "quantity": "10",
+              "unit": "h",
+              "unit_price": "45.00",
+              "discount_percent": "10",
+              "tax_region": "PT",
+              "vat_category": "NOR",
+              "vat_percent": "23",
+              "exemption_code": null
+            },
+            "changed_on": null
+          },
+          {
+            "source": "record",
+            "unit_price": "50",
+            "sale": null,
+            "changed_on": "2026-12-28"
+          }
+        ],
+        "vat_options": [
+          {
+            "source": "last_sale",
+            "tax_region": "PT",
+            "vat_category": "NOR",
+            "vat_percent": "23",
+            "exemption_code": null,
+            "exemption_mention": null,
+            "sale": {
+              "document": {
+                "id": "01980000-0000-7000-a000-000000000001",
+                "document_number": "FT FORMACAO/7"
+              },
+              "date": "2026-12-28",
+              "quantity": "10",
+              "unit": "h",
+              "unit_price": "45.00",
+              "discount_percent": "10",
+              "tax_region": "PT",
+              "vat_category": "NOR",
+              "vat_percent": "23",
+              "exemption_code": null
+            },
+            "changed_on": null
+          }
+        ],
+        "ended_exemption": null,
+        "usual": {
+          "unit_price": "50",
+          "vat_category": "NOR",
+          "exemption_code": null
+        }
+      },
+      {
+        "date": "2026-12-28",
+        "tax_point_date": "2026-12-20",
+        "price_options": [],
+        "vat_options": [],
+        "ended_exemption": null,
+        "usual": {
+          "unit_price": null,
+          "vat_category": null,
+          "exemption_code": null
+        }
+      }
+    ]
+  }
+}

@@ -422,6 +422,7 @@ async fn answer(
             Request::GetProduct => records::get_product(issuer, &asked).await,
             Request::SaveProduct => records::save_product(issuer, &asked).await,
             Request::ProposeLine => proposals::propose_line(issuer, &asked).await,
+            Request::ProposeLines => proposals::propose_lines(issuer, &asked).await,
             Request::ListDrafts => drafts::list_drafts(issuer, &asked).await,
             Request::GetDraft => drafts::get_draft(issuer, &asked).await,
             Request::SaveDraft => drafts::save_draft(issuer, &asked).await,

@@ -79,7 +79,8 @@ pub use particulars::{COMPANY_KINDS, Equity, Origin, Particulars, Registration, 
 pub use print::{PrintError, PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
 pub use proposal::{
-    LastSale, LineProposal, ProposalRequest, ProposalSource, ProposedPrice, ProposedVat, UsualTerms,
+    LastSale, LineProposal, LineToPropose, ProposalRequest, ProposalSource, ProposalsRequest,
+    ProposedPrice, ProposedVat, UsualTerms,
 };
 pub use reading::{CompanyCard, InvoiceAfter, OpenSeries, ShownDocument};
 pub use receipt::{

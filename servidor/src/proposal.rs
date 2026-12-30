@@ -3,14 +3,16 @@
 //! to a document by itself.
 
 use crate::access::Session;
-use crate::issue::{IssueError, Issuer};
+use crate::issue::{IssueError, Issuer, LONGEST_DOCUMENT};
 use crate::list::DocumentReference;
 use crate::problem::{FieldProblem, ProblemCode, date, decimal};
-use crate::writing::begin_to_write;
+use crate::writing::{DraftError, begin_to_write};
 use open_fatura_motor::{Decimal, ExemptionReason, TaxRegion, VatCategory, vat_rate};
 use serde::{Deserialize, Serialize};
 use sqlx::AssertSqlSafe;
+use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// What a product usually has, in its record. Each part can be missing.
@@ -94,6 +96,24 @@ pub struct ProposalRequest<'a> {
     pub tax_point_date: Option<&'a str>,
 }
 
+/// Asks the same for several lines at once, as when the customer of a draft changes.
+#[derive(Debug, Clone, Copy)]
+pub struct ProposalsRequest<'a> {
+    pub company: Uuid,
+    pub session: &'a Session,
+    pub customer: Option<Uuid>,
+    pub date: Option<&'a str>,
+    /// As many as a document can have.
+    pub lines: &'a [LineToPropose],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineToPropose {
+    pub product: Uuid,
+    /// As in [`ProposalRequest`].
+    pub tax_point_date: Option<String>,
+}
+
 /// Where a proposal comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProposalSource {
@@ -175,6 +195,7 @@ pub struct LastSale {
 /// What the database knows.
 #[derive(Deserialize)]
 struct Known {
+    product: Uuid,
     today: String,
     time_zone: String,
     unit: String,
@@ -213,6 +234,7 @@ fn sale_json(row: &str) -> String {
 fn read() -> String {
     format!(
         "select jsonb_build_object(
+            'product', p.id,
             'today', to_char(statement_timestamp() at time zone c.time_zone, 'YYYY-MM-DD'),
             'time_zone', c.time_zone,
             'unit', p.unit,
@@ -233,7 +255,7 @@ fn read() -> String {
             'vat_sale', {}
         )
         from companies c
-            join products p on p.company_id = current_company() and p.id = $1
+            join products p on p.company_id = current_company() and p.id = any($1)
             left join lateral last_sale(p.id, $2, true, $3) of_price on true
             left join lateral last_sale(p.id, $2, false, $3) of_vat on true
         where c.id = current_company() and ($2 is null or exists (
@@ -264,6 +286,40 @@ fn sources(has_sale: bool, has_record: bool, both: bool) -> Vec<ProposalSource> 
 }
 
 impl Known {
+    /// About each of the products that the company has. None if it doesn't have the customer.
+    async fn read(
+        tx: &mut PgConnection,
+        products: &[Uuid],
+        customer: Option<Uuid>,
+    ) -> Result<HashMap<Uuid, Self>, sqlx::Error> {
+        let customer_reasons: Vec<_> = ExemptionReason::all()
+            .filter(|it| it.depends_on_customer())
+            .map(ExemptionReason::code)
+            .collect();
+        // Safe, because all of it is written here.
+        let known: Vec<Json<Self>> = sqlx::query_scalar(AssertSqlSafe(read()))
+            .bind(products)
+            .bind(customer)
+            .bind(customer_reasons)
+            .fetch_all(tx)
+            .await?;
+        Ok(known.into_iter().map(|Json(it)| (it.product, it)).collect())
+    }
+
+    fn proposal(&self, date: Option<&str>, tax_point_date: Option<&str>) -> LineProposal {
+        let date = date.unwrap_or(&self.today).to_string();
+        let tax_point_date = tax_point_date.unwrap_or(&date).to_string();
+        let (vat, ended_exemption) = self.vat(&date, &tax_point_date);
+        LineProposal {
+            prices: self.prices(),
+            vat,
+            ended_exemption,
+            usual: self.usual.clone(),
+            date,
+            tax_point_date,
+        }
+    }
+
     fn prices(&self) -> Vec<ProposedPrice> {
         let sale = self.price_sale.as_ref().filter(|it| it.unit == self.unit);
         let last = sale.map(|it| &it.unit_price);
@@ -362,28 +418,66 @@ impl Issuer {
             }
         }
         let (mut tx, _) = begin_to_write(&self.pool, request.company, request.session).await?;
-        let customer_reasons: Vec<_> = ExemptionReason::all()
-            .filter(|it| it.depends_on_customer())
-            .map(ExemptionReason::code)
+        let known = Known::read(&mut tx, &[request.product], request.customer).await?;
+        let known = known.get(&request.product).ok_or(IssueError::NotFound)?;
+        Ok(known.proposal(request.date, request.tax_point_date))
+    }
+
+    /// The same as [`Self::propose_line`] for each of the lines, in the same order, all from the same moment. A product
+    /// can be there more than once. If one of them doesn't exist, it says which, and proposes nothing.
+    pub async fn propose_lines(
+        &self,
+        request: ProposalsRequest<'_>,
+    ) -> Result<Vec<LineProposal>, DraftError> {
+        let lines = request.lines;
+        let is_wrong = |day: Option<&str>| day.and_then(|it| date(it).err());
+        let mut problems: Vec<_> = is_wrong(request.date)
+            .map(|code| FieldProblem::new(code, "date"))
+            .into_iter()
             .collect();
-        // Safe, because all of it is written here.
-        let known: Option<Json<Known>> = sqlx::query_scalar(AssertSqlSafe(read()))
-            .bind(request.product)
-            .bind(request.customer)
-            .bind(customer_reasons)
-            .fetch_optional(&mut *tx)
-            .await?;
-        let Json(known) = known.ok_or(IssueError::NotFound)?;
-        let date = request.date.unwrap_or(&known.today).to_string();
-        let tax_point_date = request.tax_point_date.unwrap_or(&date).to_string();
-        let (vat, ended_exemption) = known.vat(&date, &tax_point_date);
-        Ok(LineProposal {
-            prices: known.prices(),
-            vat,
-            ended_exemption,
-            usual: known.usual,
-            date,
-            tax_point_date,
-        })
+        if lines.len() > LONGEST_DOCUMENT {
+            problems.push(FieldProblem::new(ProblemCode::TooManyLines, "lines"));
+            return Err(DraftError::Invalid(problems));
+        }
+        for (number, line) in (1..).zip(lines) {
+            let wrong = is_wrong(line.tax_point_date.as_deref());
+            let wrong = wrong.map(|code| FieldProblem::new(code, "tax_point_date"));
+            problems.extend(wrong.map(|it| it.in_line(number)));
+        }
+        if !problems.is_empty() {
+            return Err(DraftError::Invalid(problems));
+        }
+        let (mut tx, _) = begin_to_write(&self.pool, request.company, request.session).await?;
+        let has_customer: bool = sqlx::query_scalar(
+            "select $1 is null or exists (
+                 select from customers where company_id = current_company() and id = $1
+             )",
+        )
+        .bind(request.customer)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !has_customer {
+            let problem = FieldProblem::new(ProblemCode::NotFound, "customer_id");
+            return Err(DraftError::Invalid(vec![problem]));
+        }
+        let products: Vec<_> = lines.iter().map(|it| it.product).collect();
+        let known = Known::read(&mut tx, &products, request.customer).await?;
+        let mut proposals = Vec::with_capacity(lines.len());
+        for (number, line) in (1..).zip(lines) {
+            match known.get(&line.product) {
+                Some(it) => {
+                    proposals.push(it.proposal(request.date, line.tax_point_date.as_deref()));
+                }
+                None => {
+                    let missing = FieldProblem::new(ProblemCode::NotFound, "product_id");
+                    problems.push(missing.in_line(number));
+                }
+            }
+        }
+        if problems.is_empty() {
+            Ok(proposals)
+        } else {
+            Err(DraftError::Invalid(problems))
+        }
     }
 }
