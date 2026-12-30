@@ -729,14 +729,31 @@ requests! {
             SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields, EmailChanged, CompanyStopped
         ],
     }
-    /// Someone says that it went to the wrong person. Only for administrators. Asking twice gives the same.
+    /// Someone says that it went to the wrong person. Only for administrators. The revision is how many `marks` it has, so that
+    /// asking again after a lost answer never undoes what someone else said. While it's a mistake, asking again gives the same.
     MarkEmailMistake: Post "/app/companies/{company}/emails/{id}/mistake" {
         effect: Writes,
-        needs_revision: false,
+        needs_revision: true,
         query: (),
         body: (),
         answer: [200] SentEmail,
-        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound],
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound,
+            PreconditionRequired, ChangedMeanwhile
+        ],
+    }
+    /// Takes the mark away. Only for administrators, and only while there is an address. The revision is the one of
+    /// `MarkEmailMistake`.
+    TakeBackEmailMistake: Post "/app/companies/{company}/emails/{id}/not-a-mistake" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: (),
+        answer: [200] SentEmail,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
     }
     /// Only for administrators, and from `erase_from` on. Of a mistake, also before. Everything else about it stays.
     EraseSentAddress: Post "/app/companies/{company}/emails/{id}/erase" {

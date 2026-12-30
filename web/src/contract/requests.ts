@@ -697,16 +697,31 @@ export const sendDocument = (entry: string, company: string, id: string, body: T
   })
 
 /**
- * Someone says that it went to the wrong person. Only for administrators. Asking twice gives the same.
+ * Someone says that it went to the wrong person. Only for administrators. The revision is how many `marks` it has, so that
+ * asking again after a lost answer never undoes what someone else said. While it's a mistake, asking again gives the same.
  */
-export const markEmailMistake = (entry: string, company: string, id: string, signal?: AbortSignal) =>
+export const markEmailMistake = (entry: string, company: string, id: string, revision: number, signal?: AbortSignal) =>
   call<T.SentEmail>()({
     method: 'POST',
     address: path`/app/companies/${company}/emails/${id}/mistake`,
     statuses: [200],
-    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake', 'erase_from', 'erased'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found'],
-    entry, id, signal,
+    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake', 'marks', 'erase_from', 'erased'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'precondition_required', 'changed_meanwhile'],
+    entry, id, revision, signal,
+  })
+
+/**
+ * Takes the mark away. Only for administrators, and only while there is an address. The revision is the one of
+ * `MarkEmailMistake`.
+ */
+export const takeBackEmailMistake = (entry: string, company: string, id: string, revision: number, signal?: AbortSignal) =>
+  call<T.SentEmail>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/emails/${id}/not-a-mistake`,
+    statuses: [200],
+    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake', 'marks', 'erase_from', 'erased'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    entry, id, revision, signal,
   })
 
 /**
@@ -717,7 +732,7 @@ export const eraseSentAddress = (entry: string, company: string, id: string, bod
     method: 'POST',
     address: path`/app/companies/${company}/emails/${id}/erase`,
     statuses: [200],
-    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake', 'erase_from', 'erased'],
+    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake', 'marks', 'erase_from', 'erased'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
     entry, id, body, signal,
   })

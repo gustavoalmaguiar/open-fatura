@@ -410,10 +410,25 @@ async fn a_document_goes_by_email() {
     let problem = problem.refuses(erase, Code::InvalidFields);
     assert_eq!(json!(problem.errors[0].code), "not_a_mistake");
     let mark = Request::MarkEmailMistake;
-    let refused = ana.ask_about(mark, email, Value::Null).await;
+    let nothing = Value::Null;
+    let refused = ana.save_as(mark, email, Some(0), &nothing).await;
     refused.refuses(mark, Code::NotAllowed);
-    let marked = chefe.ask_about(mark, email, Value::Null).await.did(mark);
+    let marked = chefe.save_as(mark, email, Some(0), &nothing).await;
+    let marked = marked.did(mark);
     assert_eq!(marked["mistake"]["user_code"], "chefe");
+    let take_back = Request::TakeBackEmailMistake;
+    let refused = ana.save_as(take_back, email, Some(1), &nothing).await;
+    refused.refuses(take_back, Code::NotAllowed);
+    let right = chefe.save_as(take_back, email, Some(1), &nothing).await;
+    let right = right.did(take_back);
+    assert_eq!(right["mistake"], Value::Null);
+    let said = right["marks"].as_array().unwrap().iter();
+    let said: Vec<_> = said.map(|it| &it["is_mistake"]).collect();
+    assert_eq!(said, [&json!(true), &json!(false)]);
+    let late = chefe.save_as(mark, email, Some(0), &nothing).await;
+    late.refuses(mark, Code::ChangedMeanwhile);
+    let marked = chefe.save_as(mark, email, Some(2), &nothing).await;
+    let marked = marked.did(mark);
     let problem = chefe.ask_about(erase, email, later).await;
     let problem = problem.refuses(erase, Code::InvalidFields);
     assert_eq!(pointers(&problem), ["/before_the_day"]);
@@ -422,6 +437,9 @@ async fn a_document_goes_by_email() {
     let erased = chefe.ask_about(erase, email, now).await.did(erase);
     assert_eq!(erased["to"], Value::Null);
     assert_eq!(erased["erased"]["user_code"], "chefe");
+    let problem = chefe.save_as(take_back, email, Some(3), &nothing).await;
+    let problem = problem.refuses(take_back, Code::InvalidFields);
+    assert_eq!(json!(problem.errors[0].code), "address_erased");
 }
 
 #[tokio::test]

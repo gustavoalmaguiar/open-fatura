@@ -437,6 +437,7 @@ async fn answer(
             }
             Request::SendDocument => sending::send_document(services, post, &asked).await,
             Request::MarkEmailMistake => sending::mark_email_mistake(issuer, &asked).await,
+            Request::TakeBackEmailMistake => sending::take_back_email_mistake(issuer, &asked).await,
             Request::EraseSentAddress => sending::erase_sent_address(issuer, &asked).await,
             Request::GetReceiptEmails => sending::get_receipt_emails(issuer, mailer, &asked).await,
             Request::SendReceipt => sending::send_receipt(services, post, &asked).await,

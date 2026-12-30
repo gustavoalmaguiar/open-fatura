@@ -624,6 +624,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::RequireNewPassword
             | Request::CancelReceipt
             | Request::MarkEmailMistake
+            | Request::TakeBackEmailMistake
             | Request::EraseSentAddress
             | Request::ExportSaft => "not_allowed",
             Request::GetCustomer

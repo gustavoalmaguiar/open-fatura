@@ -33,6 +33,7 @@
           "detail": "O servidor de email não aceitou o endereço (código 550 5.1.1)."
         },
         "mistake": null,
+        "marks": [],
         "erase_from": "2037-01-01",
         "erased": null
       }
