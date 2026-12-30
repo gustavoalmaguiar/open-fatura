@@ -9,6 +9,7 @@ import { Attempted, useAttempt } from '../correct/attempted.tsx'
 import { isInvoice } from '../correct/change.ts'
 import { readKnown, type Known, type Note } from '../correct/notes.tsx'
 import type { AnyAnswer } from '../draft/saver.ts'
+import { Stopped } from '../draft/doubt.tsx'
 import { Button } from '../parts/button.tsx'
 import { useDebounced } from '../parts/debounced.ts'
 import { Link } from '../parts/link.tsx'
@@ -102,7 +103,7 @@ export function ReplaceScreen({ id, invoice, note, step, wasLost }: Props) {
     return (
       <main className="page narrow">
         <Title>{t.company.stopped}</Title>
-        <p>{t.company.stoppedText}</p>
+        <Stopped mayBeOut={wasLost} what="both" see={{ to: addressOf({ at: 'document', company, id }), label: t.review.stoppedBut.see(document.document_number) }} />
         <p className="actions">
           <Button onClick={back}>{t.correct.toDocument}</Button>
         </p>

@@ -5,7 +5,7 @@ import { after, test } from 'node:test'
 import type { Route } from 'playwright-core'
 import type { Document, Receipt } from '../src/contract/types.ts'
 import { claims, refusal } from './claims.ts'
-import { close, lineOf, Someone } from './place.ts'
+import { close, goesOnOnceOpen, lineOf, Someone, stopsAfter } from './place.ts'
 
 after(close)
 
@@ -125,6 +125,8 @@ test('a customer keeps tax, and the server says what is paid', async () => {
   await someone.title(/^Recibo de teste RG .* emitido$/)
   await page.getByText('Entraram 686,00\u00a0€.').waitFor()
   await page.getByText('Artigo 94.º, n.º 1, alínea c), do Código do IRC').waitFor()
+  // It's of a single invoice, whose number is already above.
+  assert.equal(await page.locator('.sums').getByRole('link').count(), 0)
   assert.equal(Number((await reads(someone, it)).outstanding), 0)
   await someone.leaves()
 })
@@ -1101,6 +1103,11 @@ test('with two invoices, someone says of which one the tax was', async () => {
   await issue(someone)
   await someone.title(/^Recibo de teste RG .* emitido$/)
   assert.deepEqual([Number((await reads(someone, it)).outstanding), Number((await reads(someone, other)).outstanding)], [0, 0])
+  // The customer can ask whoever issued it how much was withheld of each invoice.
+  await page.locator('.sums dt', { hasText: `IRC retido na ${other.document_number}` }).waitFor()
+  await someone.looksRight('91-retencao-de-cada-fatura')
+  await page.locator('.sums').getByRole('link', { name: other.document_number }).click()
+  await someone.title(`Documento de teste ${other.document_number}`)
   await someone.leaves()
 })
 
@@ -1654,5 +1661,43 @@ test('an invoice that a receipt keeps from being cancelled leads there, and back
   await cancels(someone, it.document_number)
   await page.getByText('Motivo: Fatura repetida').waitFor()
   assert.equal(await page.getByRole('button', { name: 'Registar pagamento' }).count(), 0)
+  await someone.leaves()
+})
+
+test('if the company stops while nobody knows if a receipt went out, nothing sends them to make it somewhere else', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, '41.35')
+  await opens(someone, it)
+  await page.getByRole('button', { name: 'Registar pagamento' }).click()
+  await someone.title('Registar pagamento')
+  await page.getByLabel('Transferência ou débito direto').check()
+  await page.getByText('Fica pago').waitFor()
+  await stopsAfter(someone, '**/receipts/*/issue')
+  await page.getByRole('button', { name: ISSUE, exact: true }).click()
+  await page.getByRole('heading', { level: 1, name: 'Não sabemos se o recibo foi emitido' }).waitFor({ timeout: 40_000 })
+  await page.getByText('Não registe este pagamento noutra página.').waitFor()
+  await page.getByRole('heading', { name: 'Não sabemos se o recibo saiu.' }).waitFor()
+  assert.equal(await page.getByText('Portal das Finanças').count(), 0)
+  // Whoever loads it again reads the same, before why nothing can be done.
+  await page.route('**/receipts/*/check', (route) => route.fulfill(refusal('company_stopped')))
+  await page.reload()
+  await page.getByRole('heading', { name: 'Não sabemos se o recibo saiu.' }).waitFor()
+  assert.equal(await page.getByText('Portal das Finanças').count(), 0)
+  await someone.looksRight('90-parada-recibo')
+  await page.getByRole('link', { name: 'Ver o documento e os recibos dele' }).click()
+  await page.getByText('Já tem um recibo').waitFor()
+  await someone.leaves()
+})
+
+test('whoever was registering a payment when the company stopped goes on there once it is open again', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, '41.36')
+  await registers(someone, it)
+  await page.getByLabel('Transferência ou débito direto').check()
+  await page.getByText('Fica pago').waitFor()
+  await goesOnOnceOpen(someone, '**/receipts/*/issue', ISSUE)
+  await someone.title(/^Recibo de teste RG .* emitido$/)
   await someone.leaves()
 })

@@ -40,7 +40,7 @@ function Inside() {
     case 'company':
       return <Home />
     case 'draft':
-      return <DraftScreen key={route.id} id={route.id} step="write" isNew={route.isNew} wasLost={false} />
+      return <DraftScreen key={route.id} id={route.id} step="write" isNew={route.isNew} wasLost={route.wasLost ?? false} />
     case 'review':
       return <DraftScreen key={route.id} id={route.id} step="review" isNew={false} wasLost={route.wasLost} />
     case 'document':
