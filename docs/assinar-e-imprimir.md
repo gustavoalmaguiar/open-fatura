@@ -76,11 +76,15 @@ O que é só de um programa, como a maneira de guardar a chave ou o desenho da p
 
 **O servidor e os programas só se servem do mesmo commit deste pacote.** Um campo novo na folha chega para um programa mais antigo acabar com `1`, sem PDF. É de propósito: é melhor uma fatura por imprimir do que uma sem a informação que falta.
 
-**A exceção é `lists`, e só nos originais.** São as listas compridas que vão por baixo do que está depois do total: num recibo, quanto se reteve de cada fatura.
+**Houve um campo `lists`, que saiu a 30 de dezembro de 2026.** Levava a repartição da retenção por fatura nos recibos com mais de três, e era quem imprime que dizia se cabia. O servidor já não o manda, e decide sozinho o que o papel diz. **Por causa disto, os dois não têm de mudar no mesmo dia:**
 
-- **Quem imprime mede, e desenha tudo ou recusa.** Se com as listas o total não ficar na última página (Despacho n.º 8632/2014, 2.2.11), o programa acaba com `1`, sem PDF, e a razão é exatamente `no room for the lists`. Nunca tira uma parte. É assim que o servidor sabe o que está no papel.
-- **No original**, se for essa a razão, o servidor pede outra folha só com as somas, que diz a quem se pede o resto. Faz o mesmo com um programa mais antigo, que recusa a folha porque não conhece o campo. Por qualquer outra razão, o original não sai: uma avaria não pode passar por falta de espaço, porque as 2.ªs vias ficavam assim para sempre. E um servidor mais antigo não manda as listas. Por isso, **para tirar originais, estes dois podem mudar em dias diferentes**.
-- **Numa 2.ª via, não.** Tem de ter o mesmo que o original (2.2.15), por isso o servidor guarda se ele levou a lista, e pede sempre a mesma versão. Se o programa não a conseguir desenhar, a 2.ª via não sai, e o registo do servidor diz `the printing program can't draw the lists that the original has`. **Nunca voltes a um programa anterior às listas** depois de tirar originais com elas. E um programa novo que tenha menos espaço na página não consegue repetir as maiores.
+| Servidor | Programa que imprime | O que acontece |
+|---|---|---|
+| Novo | De antes, conheça ou não `lists` | Funciona: a folha não tem o campo, que era opcional |
+| De antes | Novo | Nos originais, o programa recusa a folha com `lists`, com a razão ``unknown field `lists` ``, e o servidor pede-a logo sem ele. Sai com as somas e a frase, como agora. As verificações exigem que a razão comece por estas palavras |
+| De antes | Novo, numa 2.ª via de um recibo cujo original levou `lists` | Recusa, e a 2.ª via não sai. O registo do servidor diz `the printing program can't draw the lists that the original has`. Com o servidor novo, sai com as somas e a frase |
+
+O último caso só existe em recibos de formação, impressos com um programa que desenhava as listas, como o de testes. Nessas 2.ªs vias, o texto não é o do original.
 
 Se mudares o protocolo:
 

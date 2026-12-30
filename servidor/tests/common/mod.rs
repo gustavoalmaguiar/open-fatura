@@ -1706,3 +1706,32 @@ pub fn worth_nothing_and_one_more(notes: &[Document]) -> Vec<Uuid> {
     let found = nothing.into_iter().chain(others.into_iter().take(1));
     found.map(|it| it.id).collect()
 }
+
+/// One of the programs of Postgres that whoever keeps copies uses.
+fn postgres(program: &str, folder: &Path, arguments: &[&str]) {
+    let mut command = Command::new(program);
+    command
+        .args(["--host", folder.to_str().unwrap(), "--username", ADMIN])
+        .args(arguments);
+    let output = command.output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{program}: {said}");
+}
+
+/// A copy of the whole database, as whoever keeps them makes it.
+pub fn dump(it: &Setup, name: &str) -> PathBuf {
+    let file = it.server.folder().join(name);
+    let to = file.to_str().unwrap();
+    postgres(
+        "pg_dump",
+        it.server.folder(),
+        &["-Fc", "-f", to, "open_fatura"],
+    );
+    file
+}
+
+pub fn put_back(it: &Setup, file: &Path, options: &[&str]) {
+    let mut arguments = options.to_vec();
+    arguments.push(file.to_str().unwrap());
+    postgres("pg_restore", it.server.folder(), &arguments);
+}
