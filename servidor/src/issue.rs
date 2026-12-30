@@ -4,6 +4,7 @@ use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
 use crate::letters::{blank_field, unprintable};
+use crate::mode::Mode;
 use crate::print::PrintingError;
 use crate::problem::FieldProblem;
 use crate::reading::ShownDocument;
@@ -50,6 +51,10 @@ pub enum IssueError {
     /// This version of the program doesn't say who makes it, and the header of a training document would be
     /// blank (Despacho n.º 8632/2014, 1.5). So would the one of a SAF-T file.
     NoProducer,
+    /// A series isn't for training, or has a certificate. This version of the program knows no others.
+    OnlyTraining,
+    /// The series is from before the program had a certificate, and nothing new goes there.
+    SeriesBeforeCertificate,
     /// Somebody deleted the draft, and it doesn't come back.
     DraftDeleted,
     /// Nobody chose the customer of the draft, not even a final consumer.
@@ -267,6 +272,10 @@ impl fmt::Display for IssueError {
             Self::CustomerMissing => f.write_str("nobody chose the customer"),
             Self::SeriesClosed => f.write_str("the series is closed"),
             Self::NoProducer => f.write_str("this version doesn't say who makes it"),
+            Self::OnlyTraining => f.write_str("this version only has series for training"),
+            Self::SeriesBeforeCertificate => {
+                f.write_str("the series is from before the certificate")
+            }
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
             Self::CannotCorrect(error) => error.fmt(f),
             Self::HasCorrections => f.write_str("the document has notes that still count"),
@@ -614,7 +623,7 @@ impl Issuer {
         let (signature, version, key) = self.sign(&fields).await?;
         document.signature = signature;
         document.key_version = version;
-        check_qr(&document, &totals)?;
+        check_qr(&document, &totals, series.mode)?;
         document.content_hash = document.hash();
         sqlx::query("select issue_document($1, $2)")
             .bind(Json(&document))
@@ -656,6 +665,9 @@ impl Issuer {
         lines: &[MotorLine],
         totals: &Totals,
     ) -> Result<(Document, Vec<FieldProblem>), IssueError> {
+        if let Some(invoice) = content.copied_from() {
+            Mode::check_related(tx, content.series_id, &[invoice]).await?;
+        }
         let (document, mut warnings) =
             series.next(last, company, draft, content, totals, &self.producer)?;
         warnings.extend(unusual_rates(content, &document.date));
@@ -1061,22 +1073,23 @@ pub(crate) struct Series {
     /// Only [`Self::check_last`] gives it, after checking it.
     pub last_document: Option<Json<serde_json::Value>>,
     pub signature_before_last: Option<String>,
+    pub mode: Mode,
     /// The year of the documents that it recovers, if it's only for them.
     pub recovers_year: Option<i16>,
 }
 
 impl Series {
-    pub async fn lock(tx: &mut PgConnection, series: Uuid) -> Result<Self, sqlx::Error> {
+    pub async fn lock(tx: &mut PgConnection, series: Uuid) -> Result<Self, IssueError> {
         let row = sqlx::query("select * from lock_series($1, (current_session()).person)")
             .bind(series)
-            .fetch_one(tx)
+            .fetch_one(&mut *tx)
             .await?;
-        Self::from_row(&row)
+        Self::from_row(&row, Mode::of_series(tx, series).await?)
     }
 
     /// The same as [`Self::lock`], but nobody waits for it, and whoever asked won't issue anything.
     /// It's all from the same moment.
-    pub async fn read(tx: &mut PgConnection, series: Uuid) -> Result<Self, sqlx::Error> {
+    pub async fn read(tx: &mut PgConnection, series: Uuid) -> Result<Self, IssueError> {
         let row = sqlx::query(
             "select session_code() as user_code, s.kind, s.code, s.validation_code, s.last_number,
                  s.closed_at is not null as closed, s.recovers_year,
@@ -1106,13 +1119,14 @@ impl Series {
              where s.company_id = current_company() and s.id = $1",
         )
         .bind(series)
-        .fetch_one(tx)
+        .fetch_one(&mut *tx)
         .await?;
-        Self::from_row(&row)
+        Self::from_row(&row, Mode::of_series(tx, series).await?)
     }
 
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+    fn from_row(row: &PgRow, mode: Mode) -> Result<Self, IssueError> {
         Ok(Self {
+            mode,
             user_code: row.try_get("user_code")?,
             kind: row.try_get("kind")?,
             code: row.try_get("code")?,
@@ -1233,6 +1247,7 @@ impl Series {
         let copy = |field: fn(&DraftCustomer) -> &String, otherwise: &str| {
             customer.map_or(otherwise.to_string(), |customer| field(customer).clone())
         };
+        let producer = self.mode.issuer(producer);
         let document = Document {
             company_id,
             id,
@@ -1245,7 +1260,6 @@ impl Series {
             saved_at: self.now,
             user_code: self.user_code.clone().ok_or(IssueError::UnknownUser)?,
             cash_vat: draft.cash_vat,
-            // Every series is for training. The database refuses any other.
             issuer_nif: producer.nif.clone(),
             issuer_name: producer.name.clone(),
             issuer_address: producer.address.clone(),
@@ -1338,13 +1352,17 @@ fn check(
 
 /// Whether the QR code can have the document. It refuses some things that SAF-T takes, and a
 /// document can't be printed without it.
-pub(crate) fn check_qr(document: &Document, totals: &Totals) -> Result<(), IssueError> {
-    qr_message(document, totals).map(drop)
+pub(crate) fn check_qr(document: &Document, totals: &Totals, mode: Mode) -> Result<(), IssueError> {
+    qr_message(document, totals, mode).map(drop)
 }
 
 /// The text of the QR code. It's always the one the document was issued with, also after it's
 /// cancelled (AT, frequently asked question 4443).
-pub(crate) fn qr_message(document: &Document, totals: &Totals) -> Result<String, IssueError> {
+pub(crate) fn qr_message(
+    document: &Document,
+    totals: &Totals,
+    mode: Mode,
+) -> Result<String, IssueError> {
     let kind = document.kind().ok_or(QrError::InvalidField("D"));
     QrFields {
         issuer_nif: &document.issuer_nif,
@@ -1359,7 +1377,7 @@ pub(crate) fn qr_message(document: &Document, totals: &Totals) -> Result<String,
         stamp_duty: Decimal::ZERO,
         withheld: Decimal::ZERO,
         signature: Some(&document.signature),
-        certificate: 0,
+        certificate: mode.certificate(),
         other: None,
     }
     .message()

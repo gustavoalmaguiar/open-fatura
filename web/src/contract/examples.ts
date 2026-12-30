@@ -2043,6 +2043,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  series_before_certificate: {
+    "code": "series_before_certificate",
+    "detail": "Esta série é de antes do certificado. Peça outra a quem gere o programa.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   company_stopped: {
     "code": "company_stopped",
     "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",

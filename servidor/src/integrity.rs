@@ -777,7 +777,8 @@ const LOGGED: [(&str, &str); 5] = [
              and not exists (
                  select from series s
                  where s.company_id = current_company() and s.id::text = a.details ->> 'series_id'
-                     and to_jsonb(s) @> (a.details - 'series_id')
+                     -- The older ones don't say it, and then there was none.
+                     and to_jsonb(s) @> (jsonb_build_object('certificate', 0) || a.details - 'series_id')
              )
          order by 1 limit 1",
     ),
