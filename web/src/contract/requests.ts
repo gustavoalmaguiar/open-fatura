@@ -141,7 +141,7 @@ export const getCompany = (entry: string, company: string, signal?: AbortSignal)
     method: 'GET',
     address: path`/app/companies/${company}`,
     statuses: [200],
-    fields: ['id', 'revision', 'nif', 'name', 'address', 'city', 'postal_code', 'email', 'email_changed', 'email_is_from_a_copy', 'time_zone', 'cash_vat', 'role', 'stopped', 'training'],
+    fields: ['id', 'revision', 'nif', 'name', 'address', 'city', 'postal_code', 'email', 'email_changed', 'email_is_from_a_copy', 'time_zone', 'particulars', 'equity_due', 'cash_vat', 'role', 'stopped', 'training', 'rates_to_review'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
     entry, signal,
   })
@@ -171,6 +171,34 @@ export const changeCompanyEmail = (entry: string, company: string, revision: num
     fields: ['revision'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
     entry, revision, body, signal,
+  })
+
+/**
+ * Only for administrators. The revision is the one of the company. Saving the same twice gives the same answer.
+ */
+export const changeParticulars = (entry: string, company: string, revision: number, body: T.ChangeParticulars, signal?: AbortSignal) =>
+  call<T.NewRevision>()({
+    method: 'PUT',
+    address: path`/app/companies/${company}/particulars`,
+    statuses: [200],
+    fields: ['revision'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    entry, revision, body, signal,
+  })
+
+/**
+ * Someone looked at the rates in the records of the products. Only for administrators, who can correct them: an
+ * accountant sees `rates_to_review` too, and tells them what to change. Saying it twice is the same as once. Read
+ * the company again afterwards: a page that was open since December said the year before.
+ */
+export const reviewRates = (entry: string, company: string, body: T.ReviewRates, signal?: AbortSignal) =>
+  call<null>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/rates/review`,
+    statuses: [204],
+    fields: [],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
+    entry, body, signal,
   })
 
 /**

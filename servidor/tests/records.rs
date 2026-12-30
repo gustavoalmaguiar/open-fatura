@@ -6,8 +6,8 @@ mod common;
 
 use common::{ADMIN, APP, Company, NAMELESS, OWNER, PERSON_NIF, Setup, message, setup};
 use open_fatura_servidor::{
-    CustomerContent, FieldProblem, Found, IssueError, ProductContent, RecordError, SavedCustomer,
-    SavedProduct, UsualTerms,
+    Access, AccessError, CustomerContent, FieldProblem, Found, IssueError, ProductContent,
+    RecordError, SavedCustomer, SavedProduct, SessionLimits, UsualTerms,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::Arc;
@@ -1346,4 +1346,267 @@ async fn a_company_only_reads_its_own_records() {
     assert_eq!((theirs.content, theirs.warnings), (customer("C1"), vec![]));
     let theirs = it.issuer.product(other.id, ana, other.product).await;
     assert_eq!(theirs.unwrap().content, product("P1"));
+}
+
+/// Nobody can wait for January, so the question takes the time. Everything is in the time of the company.
+#[tokio::test]
+async fn the_rates_are_to_review_once_a_year_starts() {
+    let mut it = setup().await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let company = it.company.clone();
+    let with_a_rate = "update products set usual_vat_category = 'NOR'";
+    company.run(&mut admin, with_a_rate).await.unwrap();
+    let mut asks = async |zone: &str, added: Option<&str>, now: &str| {
+        let set = match added {
+            Some(added) => format!("update products set added_at = '{added}'"),
+            None => "delete from products".into(),
+        };
+        let zone = format!("update companies set time_zone = '{zone}'");
+        company.run(&mut admin, &zone).await.unwrap();
+        company.run(&mut admin, &set).await.unwrap();
+        let ask = format!("select vat_rates_to_review('{now}')");
+        company.get::<Option<i32>>(&mut admin, &ask).await
+    };
+    let (lisbon, azores) = ("Europe/Lisbon", "Atlantic/Azores");
+    for (zone, added, now, expected) in [
+        (lisbon, "2027-11-05 10:00Z", "2027-12-31 23:59Z", None),
+        (lisbon, "2027-11-05 10:00Z", "2028-01-01 00:00Z", Some(2028)),
+        // It's still December there.
+        (azores, "2027-11-05 10:00Z", "2028-01-01 00:59Z", None),
+        (azores, "2027-11-05 10:00Z", "2028-01-01 01:00Z", Some(2028)),
+        // Someone who only comes back in March, or years later, is asked about the year that it is.
+        (lisbon, "2027-11-05 10:00Z", "2028-03-20 10:00Z", Some(2028)),
+        (lisbon, "2027-11-05 10:00Z", "2031-03-20 10:00Z", Some(2031)),
+        // Of this year, as in a company that started in March.
+        (lisbon, "2028-03-01 10:00Z", "2028-03-20 10:00Z", None),
+        (lisbon, "2028-01-01 00:00Z", "2028-03-20 10:00Z", None),
+        (azores, "2028-01-01 00:30Z", "2028-03-20 10:00Z", Some(2028)),
+    ] {
+        let year = asks(zone, Some(added), now).await;
+        assert_eq!(year, expected, "{zone}: added {added}, now {now}");
+    }
+    assert_eq!(asks(lisbon, None, "2028-03-20 10:00Z").await, None);
+    // The application can't say when a record is from.
+    let company = &it.company;
+    let mine = "update products set added_at = '2020-01-01'";
+    let refused = company.run(&mut it.app, mine).await.unwrap_err();
+    assert!(message(refused).contains("permission denied"));
+}
+
+/// Someone takes the role away after the application looked at it, and before anything is saved.
+#[tokio::test]
+async fn whoever_loses_the_role_half_way_reviews_nothing() {
+    let it = setup().await;
+    let access = Access::new(it.server.pool(APP).await, SessionLimits::default());
+    let access = access.await.unwrap();
+    let company = it.company.clone();
+    let mut admin = it.server.connect(ADMIN).await;
+    let hold = "begin; lock table audit_log in share mode";
+    admin.execute(sqlx::raw_sql(hold)).await.unwrap();
+    let reviewing =
+        tokio::spawn(async move { access.review_rates(company.id, &company.chefe, 2026).await });
+    let mut other = it.server.connect(ADMIN).await;
+    let waits = "select exists (select from pg_locks where relation = 'audit_log'::regclass and not granted)";
+    timeout(Duration::from_secs(20), async {
+        while !sqlx::query_scalar::<_, bool>(waits)
+            .fetch_one(&mut other)
+            .await
+            .unwrap()
+        {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let demoted = "update memberships set role = 'member' where code = 'chefe'";
+    it.as_owner(demoted).await;
+    admin.execute("rollback").await.unwrap();
+    let refused = reviewing.await.unwrap();
+    assert!(
+        matches!(refused, Err(AccessError::NotAllowed)),
+        "{refused:?}"
+    );
+    let saved = "select count(*) from audit_log where action = 'reviewed the VAT rates'";
+    let saved: i64 = sqlx::query_scalar(saved)
+        .fetch_one(&mut other)
+        .await
+        .unwrap();
+    assert_eq!(saved, 0);
+}
+
+/// Nothing to look at, so nobody is asked. The other records of the company don't matter: one is enough.
+#[tokio::test]
+async fn only_whoever_has_a_rate_is_asked_to_review_it() {
+    let mut it = setup().await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let company = &it.company;
+    let more = "update products set added_at = '2020-06-01';
+        insert into products (company_id, id, code, kind, description, unit, added_at)
+            select company_id, gen_random_uuid(), 'P9', kind, description, unit, added_at from products";
+    company.run(&mut admin, more).await.unwrap();
+    let ask = "select vat_rates_to_review('2028-01-02')";
+    for (category, reason, expected) in [
+        ("null", "null", None),
+        ("'ISE'", "'M07'", None),
+        ("'NS'", "'M99'", None),
+        ("'RED'", "null", Some(2028)),
+        ("'INT'", "null", Some(2028)),
+        ("'NOR'", "null", Some(2028)),
+    ] {
+        let set = format!(
+            "update products set usual_vat_category = {category}, usual_exemption_code = {reason} where code = 'P9'"
+        );
+        company.run(&mut admin, &set).await.unwrap();
+        let year: Option<i32> = company.get(&mut admin, ask).await;
+        assert_eq!(year, expected, "{category}");
+    }
+    // A stopped company can't do anything with it, and hears of it again afterwards.
+    let stop =
+        "insert into integrity_failures (company_id, problem) values (current_company(), 'x')";
+    company.run(&mut it.app, stop).await.unwrap();
+    assert_eq!(company.get::<Option<i32>>(&mut admin, ask).await, None);
+    let close = "update integrity_failures set closed_at = now(), report = 'x'";
+    company.run(&mut admin, close).await.unwrap();
+    assert_eq!(
+        company.get::<Option<i32>>(&mut admin, ask).await,
+        Some(2028)
+    );
+}
+
+/// The ones that were already there when this came: an update in December asks nothing about the year that is ending.
+#[tokio::test]
+async fn an_older_record_is_never_from_after_2026() {
+    let it = setup().await;
+    let migration = include_str!("../migrations/0045_review_rates.sql");
+    let start = migration.find("least(").unwrap();
+    let end = start + migration[start..].find(";\n").unwrap();
+    let mut admin = it.server.connect(ADMIN).await;
+    for (now, expected) in [
+        ("2026-12-30 10:00Z", "2026-12-30 10:00Z"),
+        ("2027-02-10 10:00Z", "2026-12-31 12:00Z"),
+        ("2028-06-10 10:00Z", "2026-12-31 12:00Z"),
+    ] {
+        let sql = migration[start..end].replace("now()", &format!("'{now}'::timestamptz"));
+        let sql = format!("select {sql} = '{expected}'");
+        let is_it: bool = it.company.get(&mut admin, &sql).await;
+        assert!(is_it, "{now}");
+    }
+}
+
+#[tokio::test]
+async fn an_administrator_says_that_the_rates_were_reviewed() {
+    let mut it = setup().await;
+    let access = Access::new(it.server.pool(APP).await, SessionLimits::default());
+    let access = Arc::new(access.await.unwrap());
+    let company = it.company.clone();
+    let accountant = company.invite(&mut it.app, "conta", "reader").await;
+    let (chefe, ana) = (&company.chefe, &company.ana);
+    let sees = async |session| {
+        let card = access.company(company.id, session).await.unwrap();
+        card.rates_to_review
+    };
+    assert_eq!(sees(chefe).await, None, "every record is new");
+    let mut admin = it.server.connect(ADMIN).await;
+    let older = "update products set added_at = '2020-06-01', usual_vat_category = 'NOR'";
+    company.run(&mut admin, older).await.unwrap();
+    let year = "select extract(year from now() at time zone 'Europe/Lisbon')::integer";
+    let year: i32 = company.get(&mut admin, year).await;
+    let this_year = u16::try_from(year).unwrap();
+    assert_eq!(sees(chefe).await, Some(year));
+    assert_eq!(sees(&accountant).await, Some(year));
+    assert_eq!(sees(ana).await, None);
+
+    // Whoever can't correct the records doesn't hide it from who can.
+    for session in [&accountant, ana] {
+        let refused = access.review_rates(company.id, session, this_year).await;
+        assert!(
+            matches!(refused, Err(AccessError::NotAllowed)),
+            "{refused:?}"
+        );
+    }
+    // Neither does a year that nobody could have seen, nor the page of last December.
+    for wrong in [this_year + 1, 1999] {
+        let refused = access.review_rates(company.id, chefe, wrong).await;
+        let Err(AccessError::Fields(fields)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(fields[0].field, Some("year"));
+    }
+    access
+        .review_rates(company.id, chefe, this_year - 1)
+        .await
+        .unwrap();
+    assert_eq!(sees(chefe).await, Some(year));
+
+    // Two people at once, and someone who presses it again.
+    let mut tasks = JoinSet::new();
+    for _ in 0..4 {
+        let (access, company) = (Arc::clone(&access), company.clone());
+        tasks.spawn(async move {
+            access
+                .review_rates(company.id, &company.chefe, this_year)
+                .await
+        });
+    }
+    for result in tasks.join_all().await {
+        result.unwrap();
+    }
+    assert_eq!(sees(chefe).await, None);
+    assert_eq!(sees(&accountant).await, None);
+    let logged = "select string_agg(user_code || ' ' || (details ->> 'year'), ', ' order by details ->> 'year')
+        from audit_log where action = 'reviewed the VAT rates'";
+    let logged: String = company.get(&mut admin, logged).await;
+    assert_eq!(logged, format!("chefe {}, chefe {year}", year - 1));
+    // Next year it starts again.
+    let next = format!("select vat_rates_to_review('{}-01-02')", year + 1);
+    let next: Option<i32> = company.get(&mut admin, &next).await;
+    assert_eq!(next, Some(year + 1));
+
+    // The database refuses it too, whatever the application asks.
+    let log = "insert into audit_log (company_id, user_code, action, details)
+        values (current_company(), session_code(), 'reviewed the VAT rates', '{\"year\": 2001}')";
+    let refused = company.run(&mut it.app, log).await.unwrap_err();
+    assert!(message(refused).contains("only an administrator can do this"));
+}
+
+/// In the older records it's a day when nothing happened. So only this question reads it, and nothing that is shown or
+/// exported. `draft_json` copies the whole record, and the program drops it there: what a draft has of a product has a
+/// name for each thing.
+#[tokio::test]
+async fn nothing_else_reads_when_a_record_was_added() {
+    let mut it = setup().await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let functions = |what: &str| {
+        format!(
+            "select coalesce(array_agg(proname::text order by proname), '{{}}') from pg_proc
+             where pronamespace = 'public'::regnamespace and prokind = 'f' and {what}"
+        )
+    };
+    let named = functions("pg_get_functiondef(oid) ~ 'added_at'");
+    let whole = functions(
+        "(pg_get_functiondef(oid) ~* 'to_jsonb\\((\\w+)(\\.\\*)?\\)[^()]*from products \\1'
+             or prorettype = 'products'::regtype)",
+    );
+    for (readers, expected) in [(named, "vat_rates_to_review"), (whole, "draft_json")] {
+        let readers: Vec<String> = it.company.get(&mut admin, &readers).await;
+        assert_eq!(readers, [expected]);
+    }
+    let draft = it.company.draft(&mut it.app).await;
+    let session = &it.company.ana;
+    let shown = it
+        .issuer
+        .draft(it.company.id, session, draft)
+        .await
+        .unwrap();
+    let shown = serde_json::to_string(&shown).unwrap();
+    assert!(shown.contains("\"product\""), "{shown}");
+    assert!(!shown.contains("added_at"), "{shown}");
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_file() {
+            let code = std::fs::read_to_string(&path).unwrap();
+            assert!(!code.contains("added_at"), "{}", path.display());
+        }
+    }
 }

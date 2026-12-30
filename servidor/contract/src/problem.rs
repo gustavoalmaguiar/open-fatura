@@ -419,6 +419,20 @@ field_codes! {
     DebitedBefore "Esta linha tem uma nota de débito, que é preciso anular primeiro.",
     BeforeOtherNotes "Há notas mais recentes sobre esta fatura. Mude a data.",
     VatInPrice "O que um consumidor final pagou já tinha o IVA. Só segue se o preço tiver sido combinado sem ele.",
+    // Only in the particulars of a company.
+    /// This kind of company doesn't have it.
+    NotOfThisKind "Este tipo de empresa não tem este dado. Deixe-o em branco.",
+    /// More than the capital.
+    MoreThanCapital "Não pode ser mais do que o capital social. Corrija um dos dois.",
+    /// Someone answered that it's half of the capital or less.
+    MoreThanHalfCapital "É mais de metade do capital social. Corrija o valor, ou mude a resposta.",
+    /// Nobody confirmed that the answer is still right.
+    CapitalChanged "O capital social mudou. Diga outra vez se o capital próprio passa de metade dele, ou que ainda não sabe.",
+    RepeatedRegistration "Este registo já está na lista. Retire um dos dois.",
+    /// It's in the company, and wasn't sent.
+    UnknownRegistration "A empresa tem um registo que esta versão do programa não conhece. Não se pode mudar nem retirar aqui.",
+    /// Our choice.
+    TooManyRegistrations "Só cabem 50 registos. Retire os que já não usa.",
 }
 
 impl FieldCode {

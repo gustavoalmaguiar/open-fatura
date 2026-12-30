@@ -1728,7 +1728,7 @@ async fn a_changed_note_stops_the_company() {
         assert!(it.it.is_stopped().await);
         it.it.tamper(&undo).await;
         let mut owner = it.it.server.connect(OWNER).await;
-        let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+        let close = "update integrity_failures set closed_at = now(), report = 'Relatório' where closed_at is null";
         it.it.company.run(&mut owner, close).await.unwrap();
         assert_eq!(it.verify().await, Vec::<String>::new());
     }

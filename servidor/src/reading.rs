@@ -7,6 +7,7 @@ use crate::document::Issued;
 use crate::integrity::{Problem, Stored};
 use crate::issue::{IssueError, Issuer, refuse};
 use crate::list::DocumentReference;
+use crate::particulars::Particulars;
 use open_fatura_motor::{Decimal, parse_decimal, to_cents};
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
@@ -31,6 +32,9 @@ pub struct CompanyCard {
     pub email_is_from_a_copy: bool,
     /// Such as `Europe/Lisbon`.
     pub time_zone: String,
+    pub particulars: Particulars,
+    /// The answer about the equity is of the balance of another year.
+    pub equity_due: bool,
     /// Some open series is in the cash accounting scheme. The company itself can't be, because it also has
     /// operations outside of it (0002_issue.sql).
     pub cash_vat: bool,
@@ -41,6 +45,8 @@ pub struct CompanyCard {
     /// Every series is for training, and so is every document. A company without series isn't ready for
     /// anything else either.
     pub training: bool,
+    /// The year whose VAT rates nobody looked at yet, for [`Access::review_rates`]. Always `None` for whoever only issues.
+    pub rates_to_review: Option<i32>,
 }
 
 /// A series that isn't closed.
@@ -202,6 +208,9 @@ impl Access {
         let mut tx = begin_for(&self.pool, company, session).await?;
         let row = sqlx::query(
             "select revision, nif, name, address, city, postal_code, email, time_zone,
+                 company_kind, registry, capital::text, paid_in::text, has_low_equity, equity::text, in_liquidation,
+                 origin_kind, origin_seat, origin_registry, origin_number, registrations,
+                 coalesce(is_equity_due(equity_told_on, (now() at time zone time_zone)::date), false) as equity_due,
                  (current_session()).role,
                  exists (
                      select from series
@@ -219,7 +228,10 @@ impl Access {
                      where a.company_id = current_company() and a.action = 'changed the email of the company'
                      order by a.at desc, a.id desc limit 1
                  ) as email_changed,
-                 company_email_is_from_a_copy() as email_is_from_a_copy
+                 company_email_is_from_a_copy() as email_is_from_a_copy,
+                 -- Whoever only issues can't correct the records, and it would only be in their way.
+                 case when (current_session()).role in ('admin', 'reader')
+                     then vat_rates_to_review(statement_timestamp()) end as rates_to_review
              from companies where id = current_company()",
         )
         .fetch_one(&mut *tx)
@@ -237,10 +249,13 @@ impl Access {
                 .map(|Json(it)| it),
             email_is_from_a_copy: row.try_get("email_is_from_a_copy")?,
             time_zone: row.try_get("time_zone")?,
+            particulars: Particulars::of_row(&row)?,
+            equity_due: row.try_get("equity_due")?,
             cash_vat: row.try_get("cash_vat")?,
             role: Role::from_name(row.try_get("role")?)?,
             stopped: row.try_get("stopped")?,
             training: row.try_get("training")?,
+            rates_to_review: row.try_get("rates_to_review")?,
         })
     }
 

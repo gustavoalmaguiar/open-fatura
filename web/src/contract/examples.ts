@@ -177,10 +177,35 @@ export const examples = {
         "user_code": "chefe"
       },
       "email_is_from_a_copy": false,
+      "equity_due": false,
       "id": "01980000-0000-7000-8000-000000000001",
       "name": "Empresa de Exemplo, Lda.",
       "nif": "599999993",
+      "particulars": {
+        "capital": "5000.00",
+        "equity": {
+          "half_or_less": "1200.00"
+        },
+        "in_liquidation": false,
+        "kind": "limited_by_quotas",
+        "origin": null,
+        "paid_in": "2500.00",
+        "registrations": [
+          {
+            "activity": {
+              "producer": "packaging"
+            },
+            "number": "PT01000000"
+          },
+          {
+            "activity": "construction",
+            "number": "12345"
+          }
+        ],
+        "registry": "Porto"
+      },
       "postal_code": "4000-001",
+      "rates_to_review": 2026,
       "revision": 2,
       "role": "admin",
       "stopped": false,
@@ -221,6 +246,51 @@ export const examples = {
     "revision": 2,
     "status": 200
   } satisfies Example<null, T.ChangeCompanyEmail, T.NewRevision>,
+  changeParticulars: {
+    "answer": {
+      "revision": 3
+    },
+    "body": {
+      "confirms_equity": false,
+      "particulars": {
+        "capital": "5000.00",
+        "equity": {
+          "half_or_less": "1200.00"
+        },
+        "in_liquidation": false,
+        "kind": "limited_by_quotas",
+        "origin": null,
+        "paid_in": "2500.00",
+        "registrations": [
+          {
+            "activity": {
+              "producer": "packaging"
+            },
+            "number": "PT01000000"
+          },
+          {
+            "activity": "construction",
+            "number": "12345"
+          }
+        ],
+        "registry": "Porto"
+      }
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/particulars",
+    "query": null,
+    "revision": 2,
+    "status": 200
+  } satisfies Example<null, T.ChangeParticulars, T.NewRevision>,
+  reviewRates: {
+    "answer": null,
+    "body": {
+      "year": 2026
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/rates/review",
+    "query": null,
+    "revision": null,
+    "status": 204
+  } satisfies Example<null, T.ReviewRates, null>,
   listPeople: {
     "answer": {
       "invitations": [

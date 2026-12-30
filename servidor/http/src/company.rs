@@ -4,9 +4,12 @@
 
 use crate::answer::{Answer, Failure, invalid};
 use crate::asked::{Asked, Revision};
+use crate::documents::named;
 use crate::people::{refused_here, role};
+use crate::records::name_of;
 use open_fatura_servidor::{
-    Access, Colleague, CompanyDetails, Invitation, NewCode, PendingInvitation, Role,
+    Access, Colleague, CompanyDetails, Equity, Invitation, NewCode, Origin, Particulars,
+    PendingInvitation, Registration, Role,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, FieldCode, NewSecret};
@@ -126,6 +129,13 @@ pub(crate) async fn change_company_email(
     Answer::json(&contract::NewRevision { revision })
 }
 
+pub(crate) async fn review_rates(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::ReviewRates { year } = asked.body()?;
+    let reviewed = access.review_rates(asked.company()?, asked.session()?, year);
+    reviewed.await.map_err(refused_here)?;
+    Ok(Answer::nothing())
+}
+
 pub(crate) async fn change_company(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
     let contract::ChangeCompany {
         name,
@@ -145,4 +155,105 @@ pub(crate) async fn change_company(access: &Access, asked: &Asked) -> Result<Ans
     let changed = access.change_company(asked.company()?, asked.session()?, revision, details);
     let revision = changed.await.map_err(refused_here)?;
     Answer::json(&contract::NewRevision { revision })
+}
+
+/// Changes what the company says of itself.
+pub(crate) async fn change_particulars(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::ChangeParticulars {
+        particulars,
+        confirms_equity,
+    } = asked.body()?;
+    let (company, session, revision) = (asked.company()?, asked.session()?, read_revision(asked)?);
+    let new = sent_particulars(particulars)?;
+    let changed = access.change_particulars(company, session, revision, &new, confirms_equity);
+    let revision = changed.await.map_err(|error| {
+        let mut failure = refused_here(error);
+        // They are inside of it in the request.
+        for problem in &mut failure.problem.errors {
+            problem.pointer.insert_str(0, "/particulars");
+        }
+        failure
+    })?;
+    Answer::json(&contract::NewRevision { revision })
+}
+
+fn sent_particulars(sent: contract::Particulars) -> Result<Particulars, Failure> {
+    let registration = |it: contract::Registration| -> Result<_, Failure> {
+        let (activity, of) = match it.activity {
+            contract::Activity::Producer(of) => ("producer".into(), Some(name_of(&of)?)),
+            contract::Activity::LocalLodging(name) => ("local_lodging".into(), Some(name)),
+            contract::Activity::Other(name) => ("other".into(), Some(name)),
+            contract::Activity::Unknown(it) => (it.name, it.of),
+            activity => (name_of(&activity)?, None),
+        };
+        let number = it.number;
+        Ok(Registration {
+            activity,
+            of,
+            number,
+        })
+    };
+    let all = sent
+        .registrations
+        .map(|all| all.into_iter().map(registration).collect());
+    Ok(Particulars {
+        kind: sent.kind.as_ref().map(name_of).transpose()?,
+        registry: sent.registry,
+        capital: sent.capital.map(|it| it.0),
+        paid_in: sent.paid_in.map(|it| it.0),
+        equity: sent.equity.map(|it| match it {
+            contract::Equity::AboveHalf => Equity::AboveHalf,
+            contract::Equity::HalfOrLess(amount) => Equity::HalfOrLess(amount.0),
+        }),
+        in_liquidation: sent.in_liquidation,
+        origin: sent.origin.map(|it| Origin {
+            kind: it.kind,
+            seat: it.seat,
+            registry: it.registry,
+            number: it.number,
+        }),
+        registrations: all.transpose()?,
+    })
+}
+
+/// The other way around.
+pub(crate) fn shown_particulars(kept: Particulars) -> Result<contract::Particulars, Failure> {
+    // One of a newer version can't keep the company from opening, which is what every screen starts with.
+    let registration = |it: Registration| {
+        let known = match (&*it.activity, &it.of) {
+            ("producer", Some(of)) => named(of).ok().map(contract::Activity::Producer),
+            ("local_lodging", Some(name)) => Some(contract::Activity::LocalLodging(name.clone())),
+            ("other", Some(name)) => Some(contract::Activity::Other(name.clone())),
+            (activity, None) => named(activity).ok(),
+            _ => None,
+        };
+        let unknown = contract::UnknownActivity {
+            name: it.activity,
+            of: it.of,
+        };
+        let activity = known.unwrap_or(contract::Activity::Unknown(unknown));
+        let number = it.number;
+        contract::Registration { activity, number }
+    };
+    let all = kept.registrations;
+    let all = all.map(|all| all.into_iter().map(registration).collect());
+    Ok(contract::Particulars {
+        // The tables only take the ones that this version knows.
+        kind: kept.kind.as_deref().map(named).transpose()?,
+        registry: kept.registry,
+        capital: kept.capital.map(contract::Decimal),
+        paid_in: kept.paid_in.map(contract::Decimal),
+        equity: kept.equity.map(|it| match it {
+            Equity::AboveHalf => contract::Equity::AboveHalf,
+            Equity::HalfOrLess(amount) => contract::Equity::HalfOrLess(contract::Decimal(amount)),
+        }),
+        in_liquidation: kept.in_liquidation,
+        origin: kept.origin.map(|it| contract::Origin {
+            kind: it.kind,
+            seat: it.seat,
+            registry: it.registry,
+            number: it.number,
+        }),
+        registrations: all,
+    })
 }

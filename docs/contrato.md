@@ -547,7 +547,7 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 
 **O email da empresa é para onde os clientes respondem**, quando recebem um documento por email. O ecrã di-lo ao pé do campo: "É para este email que os clientes respondem." Por baixo, mostra a todos quem o mudou e quando (`email_changed`), também depois de alguém o tirar: quem o mudasse ficava com as respostas, e no registo ninguém dava por isso. Com `email_is_from_a_copy`, o endereço veio de uma cópia de segurança e pode já ter sido trocado. O ecrã pergunta a um administrador: "Este email vem de uma cópia de segurança. Ainda está certo?" Se sim, grava o mesmo. Até lá, nada se envia. Só um administrador o muda, com `changeCompanyEmail`, à parte do resto: assim, um ecrã que não o mostre nunca o apaga. Leva a mesma `revision` da empresa. Sem ele, nada se envia. Não aparece em nenhum documento.
 
-`changeCompany` muda o nome, a morada e o fuso horário. **O NIF nunca muda**: outro NIF é outra empresa. O regime de IVA também não se muda aqui, porque é de cada série.
+`changeCompany` muda o nome, a morada e o fuso horário. O nome, a morada e a localidade vão cada um numa linha do papel, por isso não podem ter mudanças de linha nem caracteres que ninguém vê (`invalid_characters`). **O NIF nunca muda**: outro NIF é outra empresa. O regime de IVA também não se muda aqui, porque é de cada série.
 
 - **Os documentos já emitidos ficam como estão.** Cada um tem a sua cópia dos dados de quem o emitiu.
 - **Um rascunho aberto fica igual, e o que a pessoa reviu continua a valer.** Os documentos de treino levam os dados de quem produz o programa, e não os da empresa, por isso mudar a empresa não dá `draft_changed`. Depois de gravar, o ecrã diz: "Os documentos já emitidos não mudam. Os rascunhos também ficam como estão." Quem tem um rascunho aberto não vê nenhum aviso.
@@ -556,12 +556,74 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 - **Só o fuso horário já conta.** Os Açores têm uma hora a menos. Perto da meia-noite, o dia pode passar a ser outro: um rascunho sem data dá `draft_changed`, e uma série com um documento do dia seguinte só volta a emitir com esse dia ou um posterior. **A qualquer hora, a hora escrita nos documentos anda para trás na mesma série:** depois de um das 10:15 em Lisboa, pode sair um das 9:20 nos Açores. O programa não avisa nem pede confirmação, porque compara as horas em UTC e a ordem está certa. É escolha nossa ([dúvida 4.1](duvidas-at.md)). O ecrã pede uma confirmação antes de mudar o fuso, e diz isto.
 - **Mudar o fuso não muda o IVA do que já está escrito.** A região está em cada linha, em `tax_region`. O que muda é a [proposta](#escrever-uma-linha) para um cliente que ainda não comprou o artigo, que passa a ter a região nova. Quem já comprou continua com a da última venda. O ecrã di-lo ao lado do fuso.
 
+**O que a lei quer ver nos papéis de certas empresas** muda-se à parte, com `changeParticulars`, só por um administrador. Lê-se em `particulars`, no `getCompany`. Um ecrã que não mostre estes campos nunca os apaga.
+
+| Campo | De quem |
+|---|---|
+| `kind` | De todas. É o único que não pode ficar por responder |
+| `registry`, a conservatória | De todas, e só facultativa para quem trabalha em nome individual e para as outras entidades. O número lá é o NIF |
+| `capital` e `paid_in` | Das sociedades por quotas, das anónimas, das comanditas por ações e, se quiserem, das cooperativas. `paid_in` a `null` quer dizer que está todo pago |
+| `equity` | Das três primeiras: se o capital próprio do último balanço passa de metade do social (`above_half`) ou, se não passa, quanto é (`half_or_less`). `null` se ninguém souber |
+| `in_liquidation` | De todas, menos de quem trabalha em nome individual e das outras entidades |
+| `origin` | Só das sucursais: o tipo, a sede, a conservatória e o número da sociedade no país dela. Vai tudo ou nada. A morada da sucursal é a da empresa |
+| `registrations` | De qualquer uma, até 50. `null` é por responder, e a lista vazia diz que não há nenhum |
+
+- **As sociedades** indicam isto em toda a atividade externa, e também as sucursais, que juntam a isso onde a sociedade está matriculada no país dela ([Código das Sociedades Comerciais](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei_76-A-2006.pdf), artigo 171.º). Os tipos de sociedade são os do artigo 1.º, n.º 2.
+- **Quem estiver no registo comercial indica a conservatória no SAF-T,** seja de que tipo for ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1.2). Por isso, ninguém fica impedido de a escrever. Esse campo não aceita `^`, e o servidor recusa-o logo aqui.
+- **`registrations` depende do ofício, e não do tipo de empresa.** Quem faz obras tem um alvará ou um certificado ([Lei n.º 41/2015](https://files.diariodarepublica.pt/1s/2015/06/10700/0351403549.pdf), artigo 17.º, n.º 3), quem vende casas de outros tem uma licença ([Lei n.º 15/2013](https://files.diariodarepublica.pt/1s/2013/02/02800/0076000769.pdf), artigo 13.º), e há também as agências de viagens ([Decreto-Lei n.º 17/2018](https://files.diariodarepublica.pt/1s/2018/03/04800/0121501234.pdf), artigo 5.º), a segurança privada (Lei n.º 34/2013, artigo 37.º, na redação da [Lei n.º 46/2019](https://files.diariodarepublica.pt/1s/2019/07/12800/0337703415.pdf)), o alojamento local, que também mostra o nome do estabelecimento ([Decreto-Lei n.º 128/2014](https://files.diariodarepublica.pt/1s/2014/08/16600/0457004577.pdf), artigo 17.º), os transitários ([Decreto-Lei n.º 255/99](https://files.diariodarepublica.pt/1s/1999/07/156a00/42074210.pdf), artigo 12.º) e a animação turística (Decreto-Lei n.º 108/2009, artigo 8.º, na redação do [Decreto-Lei n.º 186/2015](https://files.diariodarepublica.pt/1s/2015/09/17200/0694706982.pdf)). Se faltar algum, `other` leva o nome.
+- **Um `producer` tem um número por cada tipo de resíduo,** e tem de o pôr nas faturas ([Decreto-Lei n.º 152-D/2017](https://faolex.fao.org/docs/pdf/por215351.pdf), artigo 19.º, n.º 6, e [perguntas da APA](https://apambiente.pt/sites/default/files/_Residuos/FluxosEspecificosResiduos/FAQ_visible_fee_numero_registo_produtores.pdf)). A lista junta os tipos desse diploma (artigo 2.º, n.º 1) aos dos plásticos de utilização única, como os [toalhetes e os balões](https://apambiente.pt/sites/default/files/_Residuos/FluxosEspecificosResiduos/ERE/Plasticos_utilizacao_unica/faq_toalhetes_baloes.pdf). Um tipo novo acrescenta-se ao programa e ao contrato, sem mudar a base de dados.
+- **Em `self_care` ainda não há onde pedir o número:** a APA não abriu esse registo ([perguntas da APA](https://apambiente.pt/sites/default/files/_Residuos/FluxosEspecificosResiduos/Autocuidados/faq_autocuidados.pdf), C1). O ecrã aceita-o de quem já o tenha, mas não o exige nem diz que falta.
+- **O capital próprio volta a perguntar-se todos os anos.** Quase todas as sociedades apresentam as contas nos três meses a seguir ao fim do ano (artigo 65.º, n.º 5), por isso a partir de 1 de abril `equity_due` vem `true`, e até lá vale a resposta que havia. Quem responder o mesmo manda `confirms_equity`. Sem isso, mudar outro campo não rejuvenesce a resposta.
+- **Mudar o capital pede outra vez o capital próprio,** porque a pergunta é sobre metade dele. Se a resposta for a mesma e faltar `confirms_equity`, o servidor recusa com `capital_changed`, em `/particulars/equity`. O ecrã pergunta logo que a pessoa muda o capital, e lembra que ela também pode responder que ainda não sabe (`null`).
+- **Nenhum destes textos pode ter mais de uma linha,** nem caracteres que ninguém vê: são para ir no meio de uma linha do papel.
+- **A sede é a morada da empresa,** a de `changeCompany`. Quem tem a loja noutro sítio escreve lá a sede.
+- **Um campo que não é daquele tipo de empresa** é `not_of_this_kind`. O ecrã limpa-o quando a pessoa muda o tipo.
+- **Quem cria a empresa já diz o tipo,** no [`create-company`](servidor-http.md#os-comandos-de-quem-instala). Só vem a `null` nas que se criaram antes de haver esta pergunta.
+- **Os papéis ainda não levam nada disto.** Por agora, só se guarda e se mostra.
+- **Um registo gravado por uma versão mais nova do programa** vem em `unknown`, com o que está na base de dados. A empresa abre na mesma. O ecrã mostra o número, como "Registo que esta versão não conhece", sem deixar mudá-lo nem retirá-lo, e envia-o como veio. Se faltar ou vier diferente, o servidor recusa com `unknown_registration` e não grava nada. O resto da ficha pode mudar.
+
+O ecrã destes campos tem de dizer, ao lado de cada um:
+
+- **Na conservatória e no capital:** que a resposta está na certidão permanente da empresa.
+- **No capital próprio:** que só vai aparecer nas faturas se for metade do capital social ou menos, e que é a lei que o manda. Tem três respostas: mais de metade, metade ou menos, com o valor, e uma para quem ainda não sabe e vai perguntar ao contabilista. Esta última manda `null`.
+- **Nos registos:** uma resposta para quem não tem nenhum, que manda a lista vazia. Sem ela, fica por responder.
+- **No alojamento local:** que o nome é o que está no registo do estabelecimento. Quem tem vários junta um registo por cada um.
+- **Nos produtores:** que também o é quem embala o que vende, e quem traz de fora do país o que é o primeiro a vender cá, mesmo sem fabricar nada. Há muita gente que não o sabe.
+- **A quem deixou campos por preencher:** que a lei quer esses dados nas faturas de uma sociedade, e que a falta deles não impede ninguém de emitir. O aviso aparece se `kind` ou `registry` forem `null` e, onde há `equity`, também se `capital` ou `equity` o forem. Em nome individual, e nas outras entidades, a conservatória em branco não o faz aparecer.
+- **A quem diz que trabalha em nome individual, com um nome que acaba em "Lda." ou "S.A.":** que confirme os dois antes de gravar. O servidor aceita-os.
+
 **Mudar aqui não avisa as Finanças.** Depois de gravar um nome ou uma morada, o ecrã diz: "Esta mudança só fica no programa. Pode ter de a comunicar também às Finanças, e há prazos. Confirme com o seu contabilista." O ecrã não diz se é preciso, porque depende da empresa:
 
 - Quando muda alguma coisa do que se declarou no início da atividade, é preciso entregar uma declaração de alterações, em regra em 15 dias. Há dispensa para o que está sujeito a registo na conservatória do registo comercial, e para as entidades inscritas no ficheiro central de pessoas coletivas que não estejam sujeitas a esse registo ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva32.aspx), artigo 32.º, n.ºs 1 a 3).
 - Mudar o domicílio fiscal também se comunica, e só produz efeitos depois disso ([Lei Geral Tributária](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/lgt/Pages/lgt19.aspx), artigo 19.º, n.ºs 3 e 4). O programa não sabe se a morada da empresa é o domicílio fiscal.
 
 As duas ligações foram abertas a 28 de dezembro de 2026.
+
+### Rever as taxas de IVA, uma vez por ano
+
+Em janeiro, o Orçamento do Estado pode passar produtos de uma taxa para outra. A ficha de cada artigo guarda a categoria que tinha, e continua a propô-la. **O programa conhece as taxas que existem, e não sabe que taxa tem cada produto.** Por isso, uma vez por ano, pede a alguém que veja.
+
+`getCompany` traz o ano por rever em `rates_to_review`, como `2027`. Vem a `null` quando não há nada a mostrar:
+
+| Quem pergunta, e quando | `rates_to_review` |
+|---|---|
+| Quem só emite (`member`) | Sempre `null`: não corrige fichas, e não é a ele que se pede |
+| Uma empresa em que nenhuma ficha de antes deste ano tem a taxa reduzida, a intermédia ou a normal | `null`: quem só vende sem IVA não tem nada para rever |
+| Uma empresa parada | `null`, até voltar a trabalhar |
+| Um administrador, ou quem só consulta, a partir de 1 de janeiro | O ano, até alguém o rever. A hora é a da empresa: nos Açores começa uma hora depois |
+| Quem só volta em março, ou anos depois | O ano em que está, e nunca os que passaram |
+
+**O que o ecrã faz**
+
+- **Mostra-o no início, e nunca ao emitir.** Não impede nada, e fica lá até alguém responder.
+- **Diz**, a um administrador: *"Em janeiro, alguns produtos podem ter mudado de taxa de IVA, e este programa não sabe quais. Confirme com o seu contabilista, e corrija as fichas dos artigos que mudaram."*
+- **Nunca mostra uma lista de produtos suspeitos**, nem diz que algum mudou.
+- **A um administrador** dá um caminho para os artigos, e um botão para dizer que já os viu. Envia `reviewRates` com **o ano que a página mostrava**, e lê a empresa outra vez. Uma página aberta desde dezembro responde pelo ano anterior, e o novo continua por rever.
+- **A quem só consulta** não dá o botão, e diz: *"Em janeiro, alguns produtos podem ter mudado de taxa de IVA, e este programa não sabe quais. Veja as fichas dos artigos, e diga a um administrador da empresa quais tem de corrigir."* Deixa de o ver quando ele responder. `reviewRates` só aceita administradores: se o contabilista o pudesse dar por visto, quem corrige as fichas nunca sabia.
+
+Repetir `reviewRates` não faz mal, também depois de uma resposta perdida. Um ano que ainda não começou dá `invalid_fields`, em `/year`.
+
+**O que não apanha:** uma lei que mude taxas a meio do ano. Quem já respondeu em janeiro não volta a ser avisado.
 
 ### Recibos
 
