@@ -39,7 +39,7 @@ was before, and neither says where a protection may be.
 --discreet is for a log that everyone can read. One that isn't caught says where a protection may be missing,
 so it only counts them. It doesn't name the caught ones either, or the one left out would be the other. And
 it only speaks at the end: they run in the order of the list, one that escapes takes longer, and GitHub writes
-the time in every line.
+the time in every line. Of one that hangs, it only says how many tests didn't end.
 
 --summary says how a part went, from its file of --results, and how many never ran. It runs nothing. A part that
 was stopped, or that never started, leaves no other sign of that.
@@ -202,6 +202,8 @@ def cargo_test(copy, *arguments, limit=None):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            # Whoever is stopped can be half way through a letter.
+            errors="replace",
             start_new_session=True,
         )
         running.add(process)
@@ -400,6 +402,13 @@ def learn(files):
     print(f"{len(known)} of {len(entries)} have the test that notices them")
 
 
+def for_everyone(result):
+    """The same, without what says where it was. If those tests aren't the ones of the entry, or if it waited as long
+    as all of them take, the ones of the entry didn't notice it."""
+    result = re.sub(r"\bHUNG for \d+ s\b", "HUNG", result)
+    return re.sub(r"\bthese didn't end: (.*)", lambda it: f"tests that didn't end: {it[1].count(', ') + 1}", result)
+
+
 def summary(entries, part, file):
     """How a part went, without the names of the ones that aren't caught, also in the page of the run on GitHub."""
     turn, parts = part
@@ -419,7 +428,7 @@ def summary(entries, part, file):
     if len(found) < len(entries):
         said.append("The ones that didn't run wait for someone to run this night again.")
     text = "\n\n".join(said) + "\n"
-    print("\n".join([text, *(f"{name}: {it.splitlines()[0]}" for name, it in others.items())]))
+    print("\n".join([text, *(f"{name}: {for_everyone(it.splitlines()[0])}" for name, it in others.items())]))
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page:
             page.write(text)
@@ -550,7 +559,7 @@ def main():
     if options.discreet:
         for name, found in sorted(results.items()):
             if found["result"] != NOT_CAUGHT and not found["result"].startswith("caught by"):
-                print(f"{name}: {found['result']}")
+                print(f"{name}: {for_everyone(found['result'])}")
         missed = sum(found["result"] == NOT_CAUGHT for found in results.values())
         if missed:
             print(f"{missed} {MISSED} To know which, run the same on your computer without --discreet")

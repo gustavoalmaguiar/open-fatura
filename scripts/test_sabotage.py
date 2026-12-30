@@ -48,6 +48,7 @@ case "$code" in
     hangs) echo "test it_works has been running for over 60 seconds"
         echo "test it_waits has been running for over 60 seconds"
         echo "test it_works ... ok"; sleep 60;;
+    "hangs half way through a letter") printf 'n\\303'; sleep 60;;
     "bad template") echo "the template is wrong"; echo "test it_works ... FAILED"; exit 101;;
     "bad migration"|"Postgres dies") echo "test it_works ... FAILED"
         echo "thread 'it_works' (42) panicked at servidor/tests/common/mod.rs:92:58:"
@@ -154,7 +155,8 @@ class Night(unittest.TestCase):
             "not noticed": "1 NOT CAUGHT. A test is missing for this. The program did not change. To know which",
             "does not compile": "DOES NOT COMPILE",
             # Not the one that only took long.
-            "hangs": "HUNG for 3 s, and these didn't end: it_waits\n",
+            "hangs": "HUNG, and tests that didn't end: 1\n",
+            "hangs half way through a letter": "HUNG, but no test was running for more than a minute\n",
             "no Postgres": "POSTGRES DID NOT START",
             "Postgres dies": "POSTGRES STOPPED HALF WAY",
             "bad migration": "POSTGRES REFUSES THE MIGRATION",
@@ -188,7 +190,12 @@ class Night(unittest.TestCase):
                 self.assertEqual("1 had another problem" in page, not caught and code != "not noticed", page)
                 self.assertNotIn("again", page)
                 # It names the same ones as the other step.
-                self.assertEqual(len(re.findall(r"^\d+: .*", log, re.MULTILINE)), len(named), log)
+                self.assertEqual(re.findall(r"^\d+: .*", log, re.MULTILINE), named, log)
+                # If the test isn't one of the entry's, its name says that those didn't notice it.
+                self.assertNotIn("it_waits", said + log + page)
+                if code == "hangs":
+                    results = (process.options["cwd"] / "night.json").read_text()
+                    self.assertIn("HUNG for 3 s, and these didn't end: it_waits", results)
 
     def test_says_how_many_did_not_run(self):
         process = self.start(PARTS, "noticed", "hangs")
@@ -228,7 +235,7 @@ class Night(unittest.TestCase):
         self.assertNotEqual(process.returncode, 0)
         process = self.start(PARTS, "good", before="hangs before")
         said, _ = process.communicate(timeout=60)
-        slow = "THE TESTS ALREADY FAIL WITHOUT IT: HUNG for 3 s, but no test was running for more than a minute"
+        slow = "THE TESTS ALREADY FAIL WITHOUT IT: HUNG, but no test was running for more than a minute"
         self.assertIn(slow, said)
         self.assertNotEqual(process.returncode, 0)
 
