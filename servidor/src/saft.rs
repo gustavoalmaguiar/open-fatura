@@ -619,7 +619,7 @@ async fn for_each_document(
         let mut next = first;
         while next <= last {
             let page = sqlx::query(
-                "select document_json(d) as document, cancellation_json(c) as cancellation,
+                "select (select document from document_read(d)) as document, cancellation_json(c) as cancellation,
                      received.payments
                  from documents d
                      left join cancellations c

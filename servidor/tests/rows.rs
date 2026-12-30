@@ -26,18 +26,30 @@ const NOTHING: &str = "'\"nothing\"'";
 /// queries that have this text. The connections that are already open may not notice.
 async fn only_one(it: &Setup, function: &str, argument: &str, first: &str, query: &str) {
     let mut admin = it.server.connect(ADMIN).await;
+    // The one that gives a row and not a value. In a query, it looks the same.
+    let returns = match function {
+        "document_read" => "table (document jsonb)",
+        _ => "jsonb",
+    };
+    let gives = |what: &str| match function {
+        "document_read" => format!("document := {what}; return next; return"),
+        _ => format!("return {what}"),
+    };
+    let (whole, first) = (gives("whole(it)"), gives(first));
     let change = format!(
-        "alter function {function}({argument}) rename to whole;
-         create function {function}(it {argument}) returns jsonb language plpgsql stable as $$
+        "alter function {function}({argument}) rename to whole_one;
+         create function whole(it {argument}) returns jsonb language sql stable
+             return (select t.* from whole_one(it) t);
+         create function {function}(it {argument}) returns {returns} language plpgsql stable as $$
          begin
              if strpos(current_query(), '{query}') = 0 then
-                 return whole(it);
+                 {whole};
              end if;
              if current_setting('test.made', true) = 'yes' then
                  raise exception '{SECOND}';
              end if;
              perform set_config('test.made', 'yes', true);
-             return {first};
+             {first};
          end $$;
          -- Without the indexes, it has to put the rows in order by itself, as it may do in a large company.
          alter database open_fatura set enable_indexscan = off;
@@ -73,9 +85,33 @@ async fn the_check_looks_at_each_document_before_the_next() {
     it.issue().await;
     it.issue().await;
     let changed = "whole(it) || '{\"customer_name\": \"Outro\"}'";
-    only_one(&it, "document_json", "documents", changed, "order by").await;
+    only_one(&it, "document_read", "documents", changed, "order by").await;
     let expected = "FT A/1: the content isn't the one that was issued";
     assert_eq!(found_before_the_error(&mut it).await, expected);
+}
+
+/// Starting the queries of a document again for each one took most of the time of a check and of a file. In the plan of the
+/// whole query, they are its own, and not of a function that nobody sees inside.
+#[tokio::test]
+async fn the_queries_of_a_document_are_planned_once_for_many() {
+    let mut it = setup().await;
+    let explain = |read: &str| format!("explain (format json) select {read} from documents d");
+    let mut plans = Vec::new();
+    for read in [
+        "(select document from document_read(d))",
+        "document_json(d)",
+    ] {
+        let plan: serde_json::Value = it.company.get(&mut it.app, &explain(read)).await;
+        plans.push(plan.to_string());
+    }
+    for table in [
+        "document_lines",
+        "document_payments",
+        "document_withholdings",
+    ] {
+        let is_there: Vec<_> = plans.iter().map(|it| it.contains(table)).collect();
+        assert_eq!(is_there, [true, false], "{table}: {plans:?}");
+    }
 }
 
 /// The first document proves which key is the right one, even if the next one can't be read.
@@ -111,7 +147,7 @@ async fn the_file_has_each_document_before_the_next() {
     it.issue().await;
     only_one(
         &it,
-        "document_json",
+        "document_read",
         "documents",
         NOTHING,
         "as cancellation",

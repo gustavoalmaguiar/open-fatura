@@ -357,6 +357,7 @@ async fn by_hand(it: &Setup, sql: &str) {
 async fn assert_verified(it: &Setup) {
     let verified = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(verified, Vec::<String>::new());
+    common::read_as_before(&it.server).await;
 }
 
 #[tokio::test]

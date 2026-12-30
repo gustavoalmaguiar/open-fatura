@@ -946,7 +946,7 @@ async fn changed_document(
         // By number and not by how many, which would sort the rest of the series each time and leave out what
         // is there twice. For `limit all`, see `Rows`.
         let page = sqlx::query_as(
-            "select document_json(d), s.sheet from documents d
+            "select (select document from document_read(d)), s.sheet from documents d
                  left join document_sheets s
                      on s.company_id = current_company() and s.document_id = d.id
              where d.company_id = current_company() and d.series_id = $1
