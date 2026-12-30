@@ -18,7 +18,7 @@ use open_fatura_motor::saft::SaftError;
 use open_fatura_motor::{Decimal, parse_decimal, to_cents};
 use open_fatura_servidor::{
     CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, ExportRequest,
-    InvoiceAfter, IssueError, IssuedReceipt, Issuer, Keys, Period, Producer, Receipt,
+    InvoiceAfter, IssueError, IssuedReceipt, Issuer, Keys, Owed, Period, Producer, Receipt,
     ReceiptCancellation, ReceiptContent, ReceiptContentLine, ReceiptContentPayment, ReceiptError,
     ReceiptProblem, ReceiptProblemCode as Code, ReceiptRequest, ReceiptWarning, ReceiptWithholding,
     Session, SigningProgram, registered_keys,
@@ -2260,8 +2260,72 @@ async fn the_check_of_a_note_works_out_what_is_owed_only_once() {
     assert_eq!(calls, [1, 1]);
 }
 
+/// `document_balance` as it was before 0090_balances.sql, which worked out each document by itself. Slow, but simpler.
+fn balance_of_each() -> String {
+    let before = include_str!("../migrations/0013_receipts.sql");
+    let (_, from) = before
+        .split_once("create function document_balance(")
+        .unwrap();
+    let (body, _) = from.split_once("end $$;").unwrap();
+    format!("create function balance_of_each({body}end $$;")
+}
+
+/// The VAT of the same invoice, corrected many times. With twice as many notes there is twice as much to read, and not
+/// four times or eight, as when each one read all the others.
+#[tokio::test]
+async fn an_invoice_with_many_notes_is_read_once() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let invoice = it.at_reduced_rate().await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let mut reads = Vec::new();
+    for half in 0..2 {
+        for _ in 0..12 {
+            it.correct_vat(debit, &invoice, &[(1, "NOR", "23")]).await;
+            it.correct_vat(credit, &invoice, &[(1, "RED", "6")]).await;
+        }
+        // So few rows would all be read each time, without looking for any.
+        let index = "alter role open_fatura_app set enable_seqscan = off";
+        admin.execute(index).await.unwrap();
+        admin.execute("vacuum analyze").await.unwrap();
+        admin.execute(TELL_WHAT_IT_READ).await.unwrap();
+        let pool = it.it.server.pool_of(APP, 1).await;
+        let keys = Keys::from([(1, it.it.signing.key())]);
+        let signer = it.it.signing.program();
+        let issuer = Issuer::new(pool.clone(), keys, signer, common::producer());
+        let issuer = issuer.await.unwrap();
+        let (company, ana) = (company.id, &company.ana);
+        for asks in ["document", "documents", "outstanding"] {
+            let before = it.it.rows_read_by(&pool).await;
+            match asks {
+                "document" => {
+                    let shown = issuer.document(company, ana, invoice.id).await;
+                    assert_eq!(shown.unwrap().outstanding.unwrap(), "111.32");
+                }
+                "documents" => {
+                    let page = issuer.list_documents(company, ana, None, None, 20).await;
+                    assert_eq!(page.unwrap().items.len(), 20);
+                }
+                _ => {
+                    let page = issuer
+                        .list_outstanding(company, ana, Owed::Outstanding, None, None, 20)
+                        .await;
+                    assert_eq!(page.unwrap().items.len(), 1);
+                }
+            }
+            reads.push((half, asks, it.it.rows_read_by(&pool).await - before));
+        }
+    }
+    let (few, many) = reads.split_at(3);
+    let is_twice =
+        |((_, _, few), (_, _, many)): (&(_, _, i64), &(_, _, i64))| (1..few * 5 / 2).contains(many);
+    assert!(few.iter().zip(many).all(is_twice), "{reads:?}");
+}
+
 /// Notes of every kind, receipts and cancellations, in any order. [`Receipts::issue_note`] compares each one with what is
-/// read after it.
+/// read after it. What is owed of each document, worked out for all at once, is also the same as one by one.
 #[tokio::test]
 async fn whatever_came_before_a_note_the_invoice_has_what_its_check_said() {
     let mut it = receipts().await;
@@ -2276,6 +2340,23 @@ async fn whatever_came_before_a_note_the_invoice_has_what_its_check_said() {
             .wrapping_add(1_442_695_040_888_963_407);
         usize::try_from(state >> 33).unwrap() % below
     };
+    let mut owner = it.it.server.connect(OWNER).await;
+    owner
+        .execute(AssertSqlSafe(balance_of_each()))
+        .await
+        .unwrap();
+    // Of all the documents, and also without each receipt.
+    let differ = "with asked as (
+            select d.id, r.id as receipt from documents d
+                cross join lateral (
+                    select null::uuid as id
+                    union all
+                    select l.receipt_id from receipt_lines l where l.document_id = d.id
+                ) r
+        )
+        select count(*) from asked a
+        where (select array_agg(b order by b) from document_balance(a.id, a.receipt) b)
+            is distinct from (select array_agg(b order by b) from balance_of_each(a.id, a.receipt) b)";
     let (mut notes, mut returns, mut in_both, mut cancelled) = (0, 0, 0, 0);
     for _ in 0..4 {
         let invoice = it.at_reduced_rate().await;
@@ -2326,6 +2407,7 @@ async fn whatever_came_before_a_note_the_invoice_has_what_its_check_said() {
                 _ => {}
             }
         }
+        assert_eq!(company.get::<i64>(&mut it.it.app, differ).await, 0);
         notes += issued.len() - 1;
         let last = it.it.invoice_as_read(invoice.id).await;
         returns += usize::from(last.to_return != "0.00");
@@ -2795,11 +2877,8 @@ async fn a_company_that_grows_does_not_slow_down() {
         );
         company.run(&mut admin, &copies).await.unwrap();
     }
-            // Otherwise, what it read until here is only counted later.
-            pool.execute("select pg_stat_force_next_flush()")
-                .await
-                .unwrap();
-            before = it.it.rows_read().await;
+            admin.execute(TELL_WHAT_IT_READ).await.unwrap();
+            before = it.it.rows_read_by(&pool).await;
         }
         let first = company.issue(&issuer, draft).await.unwrap();
         let note = company
@@ -2840,9 +2919,7 @@ async fn a_company_that_grows_does_not_slow_down() {
         company.cancel(&issuer, note.id, "Engano").await.unwrap();
         company.cancel(&issuer, first.id, "Engano").await.unwrap();
     }
-    // The server counts what each connection read when it closes.
-    pool.close().await;
-    let rows = it.it.rows_read().await - before;
+    let rows = it.it.rows_read_by(&pool).await - before;
     // Without the plans of before, about as many as the documents. With them, hundreds of millions.
     assert!((1..50_000).contains(&rows), "{rows} rows");
 }

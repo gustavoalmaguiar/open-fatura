@@ -1516,14 +1516,15 @@ impl Setup {
         document
     }
 
-    /// How many rows were read since the server started, without the ones that say who is asking. Those are
-    /// read more than once in each query, but they are always the same few.
-    pub async fn rows_read(&self) -> i64 {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+    /// How many rows were read since the server started, with all that the only connection of this pool read until now.
+    /// Without the ones that say who is asking: those are read more than once in each query, but they are always the same
+    /// few. The other connections may still add a few of their own.
+    pub async fn rows_read_by(&self, readers: &PgPool) -> i64 {
+        readers.execute(TELL_WHAT_IT_READ).await.unwrap();
         self.rows_counted().await
     }
 
-    /// The same, without waiting. Only what each connection already said with [`TELL_WHAT_IT_READ`], or when it ended.
+    /// The same, with what each connection already said with [`TELL_WHAT_IT_READ`], or when it ended.
     pub async fn rows_counted(&self) -> i64 {
         let mut admin = self.server.connect(ADMIN).await;
         let read = "select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::bigint

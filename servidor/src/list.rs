@@ -4,7 +4,7 @@
 
 use crate::access::{Session, begin_for};
 use crate::issue::{IssueError, Issuer};
-use crate::reading::{OWED, is_paid};
+use crate::reading::is_paid;
 use crate::writing::Actor;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -212,7 +212,24 @@ impl Issuer {
             None => "$5::uuid is null",
         };
         let rows: Vec<Json<DocumentSummary>> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "select jsonb_build_object(
+            "with page as materialized (
+                 select d.* from documents d
+                 where d.company_id = current_company() and {of_customer}
+                     and (d.saved_at, d.series_id, d.number) < ($1::text::timestamptz, $2, $3)
+                 order by d.saved_at desc, d.series_id desc, d.number desc limit $4
+             ),
+             -- Several documents of the page can be of the same invoice, and what is owed of all of them comes together.
+             -- Nothing for what was cancelled, as in `OWED`.
+             owed as materialized (
+                 select b.* from (
+                     select distinct settled_with(d.id) as id from page d
+                     where (
+                         select c.document_id from cancellations c
+                         where c.company_id = current_company() and c.document_id = d.id
+                     ) is null
+                 ) f cross join lateral balances_together(f.id) b
+             )
+             select jsonb_build_object(
                  'id', d.id,
                  'series_id', d.series_id,
                  'kind', coalesce(
@@ -254,13 +271,11 @@ impl Issuer {
                          )
                      limit 1
                  ) is not null,
-                 'outstanding', owed.outstanding,
-                 'to_return', owed.to_return
+                 'outstanding', owed.outstanding::text,
+                 'to_return', owed.to_return::text
              )
-             from documents d left join lateral ({OWED}) as owed on true
-             where d.company_id = current_company() and {of_customer}
-                 and (d.saved_at, d.series_id, d.number) < ($1::text::timestamptz, $2, $3)
-             order by d.saved_at desc, d.series_id desc, d.number desc limit $4"
+             from page d left join owed on owed.document_id = d.id
+             order by d.saved_at desc, d.series_id desc, d.number desc"
         )))
         .bind(saved_at)
         .bind(series)
