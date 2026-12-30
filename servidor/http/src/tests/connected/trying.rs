@@ -42,12 +42,17 @@ impl Trying {
     }
 
     async fn run(&self, prefix: &str) -> Result<Tried, String> {
+        self.run_by(&common::producer(), prefix).await
+    }
+
+    /// With a version made by someone else.
+    async fn run_by(&self, producer: &Producer, prefix: &str) -> Result<Tried, String> {
         let outside = &self.machine.server.place.outside;
         let place = KeyPlace {
             database: outside.database.named(prefix),
             keys: outside.keys.clone(),
         };
-        try_each(&place).await
+        try_each(&place, producer).await
     }
 
     async fn get<T>(&self, name: &str, sql: &'static str) -> T
@@ -98,7 +103,8 @@ async fn a_version_is_tried_in_a_copy() {
         // Again changes nothing.
         for _ in 0..2 {
             let said = it.installs(name).await;
-            assert!(said.contains(&format!("{name}: 599999993")), "{said}");
+            let read = format!("{name}: 599999993, com 1 documento e 0 recibos");
+            assert!(said.contains(&read), "{said}");
             for part in [
                 "O QUE ISTO NÃO PROVA",
                 "não emitiu",
@@ -208,7 +214,10 @@ async fn what_this_version_would_stop_is_said_before() {
         select company_id, document_number || ': the content isn''t the one that was issued' from documents";
     it.change(&other, known).await;
     let said = it.installs(COPY).await;
-    assert!(said.contains("599999993, que já estava parada"), "{said}");
+    let (_, stopped) = said.split_once("JÁ ESTAVAM PARADAS").unwrap();
+    let stopped = stopped.split_once("O QUE ISTO NÃO PROVA").unwrap().0;
+    assert!(stopped.contains(&format!("{other}: 599999993")), "{said}");
+    assert!(!stopped.contains(&format!("{COPY}: ")), "{said}");
     // The name of someone in the place of a code isn't sent.
     let written = "alter table series drop constraint series_code_check;
         update series set code = 'A: Padaria Silva' where code = 'A'";
@@ -265,7 +274,7 @@ async fn what_is_around_the_version_does_not_blame_it() {
     it.copy_to(COPY).await;
     let explained = async |why: &str| {
         let reason = it.run(COPY).await.unwrap_err();
-        assert!(reason.contains("NÃO SE CONSEGUIU EXPERIMENTAR"), "{reason}");
+        assert!(reason.contains("AINDA NÃO A INSTALE"), "{reason}");
         assert!(reason.contains(why), "{reason}");
         assert!(!reason.contains("NÃO INSTALE"), "{reason}");
     };
@@ -296,6 +305,73 @@ async fn what_is_around_the_version_does_not_blame_it() {
         reason.contains("com outro nome ou de outra conta: ensaio"),
         "{reason}"
     );
+}
+
+/// `serve` of this same version wouldn't open it. The documents are right, so nothing else says it.
+#[tokio::test]
+async fn a_version_of_someone_else_is_not_right() {
+    let it = Trying::new().await;
+    it.copy_to(COPY).await;
+    let reason = it.run_by(&common::real_producer(), COPY).await.unwrap_err();
+    for part in [
+        "AINDA NÃO A INSTALE",
+        "não abria a empresa",
+        "produtor fictício",
+    ] {
+        assert!(reason.contains(part), "{part}: {reason}");
+    }
+    assert!(!reason.contains("lê todos os documentos"), "{reason}");
+}
+
+/// Everything is as it was issued, because there is nothing.
+#[tokio::test]
+async fn a_copy_without_documents_proves_nothing() {
+    let it = Trying::new().await;
+    it.copy_to(COPY).await;
+    let gone = "truncate documents, receipts, series, audit_log cascade";
+    it.change(COPY, gone).await;
+    let said = it.installs(COPY).await;
+    assert!(
+        said.contains("com 0 documentos e 0 recibos. Não prova nada"),
+        "{said}"
+    );
+}
+
+/// The second copy takes long, and meanwhile someone starts to work in the first one. Whoever believed this command would
+/// delete a company.
+#[tokio::test]
+async fn nobody_is_told_to_delete_a_copy_that_is_in_use() {
+    let it = Trying::new().await;
+    let second = format!("{COPY}_{:032x}", 7);
+    it.copy_to(COPY).await;
+    it.copy_to(&second).await;
+    let postgres = &it.machine.server.place.postgres;
+    let mut holder = postgres.connect_to(&second, ADMIN).await;
+    holder
+        .execute("begin; lock table _sqlx_migrations")
+        .await
+        .unwrap();
+    let change = async {
+        let waiting = "select exists (select from pg_stat_activity
+            where datname like 'ensaio\\_%' and usename = 'open_fatura_owner' and wait_event_type = 'Lock')";
+        while !it.get::<bool>("postgres", waiting).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        it.change(COPY, "select know_this_database()").await;
+        holder.execute("commit").await.unwrap();
+        drop(holder);
+    };
+    let (result, ()) = tokio::join!(it.run(COPY), change);
+    let Ok(Tried::Install(said)) = result else {
+        panic!("{result:?}");
+    };
+    let (_, last) = said.split_once("NÃO APAGUE ESTAS").unwrap();
+    let (kept, deleted) = last.split_once("dropdb").unwrap();
+    assert!(
+        kept.contains(&format!("{COPY}: é a base de dados verdadeira")),
+        "{said}"
+    );
+    assert_eq!(deleted.trim(), second, "{said}");
 }
 
 /// The first copy takes long, and meanwhile someone gives the name of the second one to the real one.

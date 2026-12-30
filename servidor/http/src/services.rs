@@ -387,65 +387,16 @@ impl Check {
 
     async fn keys_and_producer(&self, common: &Common) -> Result<(), String> {
         self.check_company_and_keys().await?;
-        let before = self.checker.producers().await;
-        let before = before.map_err(|error| refused(&error, CHECKS))?;
-        producer::check(&before, &common.producer, &common.keys)
+        made_by(&self.checker, &common.producer, &common.keys).await
     }
 
     async fn check_company_and_keys(&self) -> Result<(), String> {
-        let wrong = self.what_is_wrong().await;
+        let wrong = what_is_wrong(&self.checker, false).await;
         if let Some(reason) = wrong.map_err(|error| refused(&error, CHECKS))? {
             return Err(reason);
         }
         self.say_unproved_keys().await;
         Ok(())
-    }
-
-    /// With a wrong key nothing can be issued, and no document can be shown. Gives the reason, if there is one.
-    async fn wrong_keys(&self) -> Result<Option<String>, Error> {
-        let wrong = self.checker.wrong_keys().await?;
-        if wrong.is_empty() {
-            return Ok(None);
-        }
-        let mut said = vec![
-            "As chaves públicas em OPEN_FATURA_KEYS não estão certas para esta empresa. Ela não abre, mas não ficou \
-             marcada como parada."
-                .to_string(),
-        ];
-        said.extend(wrong.iter().map(|(version, why)| match why {
-            WrongKey::Missing => format!(
-                "Falta a versão {version}, que já assinou documentos. Reponha {version}.txt de uma cópia ou a \
-                 partir da chave privada. Se não tiver nenhuma, corra: open-fatura recover-keys"
-            ),
-            WrongKey::Another => format!(
-                "{version}.txt não é a chave que a base de dados conhece como a versão {version}. Se pôs lá uma \
-                 chave nova, dê-lhe um número novo e reponha a antiga. Se não mexeu nas chaves, não as troque: \
-                 veja em docs/servidor-http.md como as confirmar."
-            ),
-            WrongKey::Unproved => format!(
-                "A versão {version} falta, ou não é a que assinou os documentos. Se for a certa, foram os \
-                 documentos que alguém alterou: veja docs/base-de-dados.md."
-            ),
-        }));
-        said.push("Depois de mexer nas chaves, reinicie o programa: só as lê ao arrancar.".into());
-        Ok(Some(said.join("\n")))
-    }
-
-    /// Why nobody can use this company, if there is a reason. It's the same when it opens and when its documents
-    /// are checked.
-    async fn what_is_wrong(&self) -> Result<Option<String>, Error> {
-        // First, because this version may not understand the rest.
-        if self.checker.is_newer().await? {
-            return Ok(Some(NEWER.into()));
-        }
-        if self.checker.has_lost_its_company().await? {
-            return Ok(Some(LOST_COMPANY.into()));
-        }
-        // After `pg_upgrade` this also writes down where it starts again, or the next copy could look right.
-        if !self.checker.knows_its_database().await? {
-            return Ok(Some(RESTORED.into()));
-        }
-        self.wrong_keys().await
     }
 
     /// Whether everything got to the end, and how many companies were checked. How long that takes depends on how many documents there are, so
@@ -466,11 +417,13 @@ impl Check {
     async fn check_everything(&self) -> Done {
         let (mut is_whole, companies) = self.check_documents().await;
         // The database can know more than when the company opened.
-        let wrong = self.what_is_wrong().await.unwrap_or_else(|error| {
-            log::note_why("the keys weren't compared", &Cause::from(&error));
-            is_whole = false;
-            None
-        });
+        let wrong = what_is_wrong(&self.checker, false)
+            .await
+            .unwrap_or_else(|error| {
+                log::note_why("the keys weren't compared", &Cause::from(&error));
+                is_whole = false;
+                None
+            });
         if wrong.is_none() {
             self.say_unproved_keys().await;
         }
@@ -755,6 +708,85 @@ pub(crate) async fn check_whole(copy: &Database, keys: &Path, company: Uuid) -> 
          pg_restore disse algum erro.",
         problems.join("\n  ")
     ))
+}
+
+/// With a wrong key nothing can be issued, and no document can be shown. Gives the reason, if there is one.
+async fn wrong_keys(checker: &Checker) -> Result<Option<String>, Error> {
+    let wrong = checker.wrong_keys().await?;
+    if wrong.is_empty() {
+        return Ok(None);
+    }
+    let mut said = vec![
+        "As chaves públicas em OPEN_FATURA_KEYS não estão certas para esta empresa. Ela não abre, mas não ficou \
+         marcada como parada."
+            .to_string(),
+    ];
+    said.extend(wrong.iter().map(|(version, why)| match why {
+        WrongKey::Missing => format!(
+            "Falta a versão {version}, que já assinou documentos. Reponha {version}.txt de uma cópia ou a \
+             partir da chave privada. Se não tiver nenhuma, corra: open-fatura recover-keys"
+        ),
+        WrongKey::Another => format!(
+            "{version}.txt não é a chave que a base de dados conhece como a versão {version}. Se pôs lá uma \
+             chave nova, dê-lhe um número novo e reponha a antiga. Se não mexeu nas chaves, não as troque: \
+             veja em docs/servidor-http.md como as confirmar."
+        ),
+        WrongKey::Unproved => format!(
+            "A versão {version} falta, ou não é a que assinou os documentos. Se for a certa, foram os \
+             documentos que alguém alterou: veja docs/base-de-dados.md."
+        ),
+    }));
+    said.push("Depois de mexer nas chaves, reinicie o programa: só as lê ao arrancar.".into());
+    Ok(Some(said.join("\n")))
+}
+
+/// Why nobody can use this company, if there is a reason. It's the same when it opens and when its documents
+/// are checked. `is_a_copy` is for whoever already knows that it is, and asks about everything else.
+async fn what_is_wrong(checker: &Checker, is_a_copy: bool) -> Result<Option<String>, Error> {
+    // First, because this version may not understand the rest.
+    if checker.is_newer().await? {
+        return Ok(Some(NEWER.into()));
+    }
+    if checker.has_lost_its_company().await? {
+        return Ok(Some(LOST_COMPANY.into()));
+    }
+    // After `pg_upgrade` this also writes down where it starts again, or the next copy could look right.
+    if !is_a_copy && !checker.knows_its_database().await? {
+        return Ok(Some(RESTORED.into()));
+    }
+    wrong_keys(checker).await
+}
+
+/// Whether the documents that are there can be of this version, with these keys.
+async fn made_by(checker: &Checker, producer: &Producer, keys: &Keys) -> Result<(), String> {
+    let before = checker.producers().await;
+    let before = before.map_err(|error| refused(&error, CHECKS))?;
+    producer::check(&before, producer, keys)
+}
+
+/// Why `serve` wouldn't open this copy once it was in use. It asks what [`Check::keys_and_producer`] asks.
+pub(crate) async fn would_open(
+    copy: &Database,
+    keys: &Path,
+    producer: &Producer,
+) -> Result<(), String> {
+    let pool = pool_with(
+        options(copy, CHECKS)?,
+        CONNECTIONS_TO_CHECK,
+        WAIT_FOR_CONNECTION,
+    );
+    let failed = |error| refused(&error, CHECKS);
+    let keys = read_keys(keys)?;
+    let checker = Checker::new(pool, keys.clone()).await.map_err(failed)?;
+    let asking = async {
+        match what_is_wrong(&checker, true).await.map_err(failed)? {
+            Some(reason) => Err(reason),
+            None => made_by(&checker, producer, &keys).await,
+        }
+    };
+    let result = asking.await;
+    checker.close().await;
+    result
 }
 
 /// What this version would stop the company for. Nothing is written there.

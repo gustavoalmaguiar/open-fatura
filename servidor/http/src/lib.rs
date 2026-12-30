@@ -96,7 +96,8 @@ pub async fn command(
 pub async fn try_update(place: KeyPlace) -> Result<Ending, String> {
     log::hide_panic_messages();
     log::start().map_err(no_log)?;
-    let doing = trying::try_all(&place);
+    let producer = producer::producer();
+    let doing = trying::try_all(&place, &producer);
     let result = tell_if_stuck(&place.database, STUCK, doing, tell).await;
     log::finish();
     result

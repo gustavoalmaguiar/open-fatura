@@ -169,6 +169,22 @@ pub async fn open_failures(
         .collect())
 }
 
+/// How many documents and receipts a company has.
+pub async fn count_issued(
+    owner: &mut PgConnection,
+    company: Uuid,
+) -> Result<(i64, i64), AccessError> {
+    let issued = read_alone(owner, company, async |tx| {
+        sqlx::query_as(
+            "select (select count(*) from documents where company_id = current_company()),
+                 (select count(*) from receipts where company_id = current_company())",
+        )
+        .fetch_one(tx)
+        .await
+    });
+    Ok(issued.await?)
+}
+
 /// The types that can be issued for now.
 pub const SERIES_KINDS: [&str; 5] = ["FT", "FR", "NC", "ND", RECEIPT];
 

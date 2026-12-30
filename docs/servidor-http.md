@@ -430,7 +430,7 @@ Uma versão com um defeito na verificação podia dar por alterados documentos q
 
 **Antes de começar:**
 
-- **O espaço.** É preciso lugar para outra cópia inteira de cada empresa, no disco do Postgres onde as repuseres. Se ele encher, a instalação a sério também pára. Na dúvida, usa outro servidor.
+- **O espaço.** É preciso lugar para outra cópia inteira de cada empresa, no disco do Postgres onde as repuseres. O `\l+` do `psql` diz quanto ocupa cada base. Se o disco encher, a instalação a sério também pára. Com uma [segunda máquina](#guardar-tudo-noutra-máquina), as cópias vão também para o disco dela. Na dúvida, usa outro servidor.
 - **O tempo.** Conferir demora cerca de 8 segundos por cada 100 mil documentos, depois do tempo de repor.
 - **Os dados.** As cópias têm nomes, moradas e NIF de clientes. Guarda-as como a base verdadeira, e apaga-as no fim.
 
@@ -458,13 +458,16 @@ Uma versão com um defeito na verificação podia dar por alterados documentos q
 
    | Acaba com | Quer dizer | O que fazes |
    |---|---|---|
-   | `0` | A versão lê todos os documentos das cópias | Vê se estão lá todas as empresas do `list-companies`, e segue |
+   | `0` | A versão lê todos os documentos das cópias, e abria as empresas | Vê se estão lá todas as empresas do `list-companies`, com os documentos que esperas, e segue |
    | `5` | **Não a instales** | A versão que tens continua a servir. Avisa quem produz o programa |
-   | `1` | Não se chegou a saber: falta uma cópia, uma chave ou uma palavra-passe, ou um nome está errado | Corrige e corre-o outra vez |
+   | `1` | Ainda não a instales: falta uma cópia, uma chave ou uma palavra-passe, um nome está errado, ou esta compilação não abria a empresa | Corrige e corre-o outra vez |
 
    **Para avisar,** usa a [comunicação privada do GitHub](https://github.com/gustavoalmaguiar/open-fatura/security/advisories/new), e nunca um issue, que é público. Se não tens conta no GitHub, basta não a instalares e esperares pela versão seguinte. Envia só a parte que começa por `PARA ENVIAR`: não tem NIF, nomes nem números de documentos. Lê-a antes. A parte `SÓ PARA SI` tem-nos.
 
-4. Apaga as cópias, com os `dropdb` que ele mostra. Faz outra cópia de segurança, e só depois corre o `migrate` a sério.
+4. Apaga as cópias, com os `dropdb` que ele mostra. Só lá estão as que ainda eram cópias quando ele acabou. **Se alguém puser uma a uso antes disso, não a apagues:** passou a ser a base verdadeira.
+5. **Só se acabou com `0`,** faz outra cópia de segurança e [atualiza a sério](#atualizar).
+
+**Uma empresa que já estava parada prova menos.** Em cada série, a conferência fica na primeira diferença, e não diz o que há depois dela. Vem numa lista à parte.
 
 **Só trabalha em cópias, porque lhes atualiza as tabelas.** Antes de mexer em alguma, confere todas as que têm aquele começo de nome, e volta a conferir cada uma na ligação com que a atualiza. Se uma puder ser a verdadeira, ou se o `serve` estiver ligado a ela, não muda nenhuma. Só dá por cópia a que foi feita com o `pg_restore` ou a partir de outra base. Uma recuperada com os ficheiros do servidor inteiro não conta, porque pode ser a única que resta. Também recusa as de versões de antes de uma base saber dizer se é uma cópia.
 
@@ -550,6 +553,8 @@ Só uma instalação com documentos de antes disso pode ficar em dúvida. Como c
 As bases de dados mudam com o programa, e só num sentido: uma versão antiga não sabe trabalhar com as tabelas de uma mais nova. **Por isso a ordem conta, e o passo 4 não tem volta.** O programa fica parado do passo 2 ao 5. Quase todo esse tempo é o das cópias.
 
 1. **Compila a versão nova noutra pasta**, como no [passo 1 da instalação](#experimentar), sem mexer na que está a trabalhar.
+
+   **Antes de parares a antiga,** [experimenta a nova em cópias](#experimentar-uma-versão). Só segues se acabar com `0`.
 2. **Pára a antiga**, com Ctrl-C ou SIGTERM, e espera que escreva `stopped`. Se alguma coisa a arranca sozinha, como o systemd, desliga também isso, em todas as máquinas onde ela esteja. **O programa que assina fica a correr:** o novo fala com ele pelo mesmo socket. Se o parares, o de testes faz outra chave.
 3. **Faz uma [cópia de cada base de dados](#repor-uma-cópia)**, já com o programa parado, para não faltar nenhum documento. Guarda com elas a pasta de `OPEN_FATURA_KEYS` e o ficheiro de `OPEN_FATURA_COMPANIES`.
 4. **Atualiza as tabelas**, com o programa novo e as mesmas variáveis:

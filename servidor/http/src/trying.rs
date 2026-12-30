@@ -10,9 +10,11 @@ use crate::config::{Database, KeyPlace};
 use crate::databases;
 use crate::services::{
     APP, CHECKS, NotUpdated, OWNER, Patience, SETUP, owner_of_any, problems_in, refused,
-    update_copy_in,
+    update_copy_in, would_open,
 };
-use open_fatura_servidor::{AccessError, list_companies, open_failures, without_names};
+use open_fatura_servidor::{
+    AccessError, Producer, count_issued, list_companies, open_failures, without_names,
+};
 use sqlx::Connection;
 use sqlx::postgres::PgConnection;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,7 +31,7 @@ const ACCESS: &str = "open_fatura_access";
 const TIMES_TO_LOOK: usize = 20;
 const NOTHING_CHANGED: &str =
     "Nada mudou em nenhuma. Este comando atualiza as tabelas, e por isso só trabalha em cópias.";
-const DO_NOT_INSTALL: &str = "NÃO INSTALE ESTA VERSÃO: parava empresas sem razão, ou não consegue atualizar as tabelas. A que \
+const DO_NOT_INSTALL: &str = "NÃO INSTALE ESTA VERSÃO: parava empresas, talvez sem razão, ou não consegue atualizar as tabelas. A que \
                               tem instalada continua a servir.";
 /// The page is private, and an issue isn't.
 const WHERE_TO_SEND: &str =
@@ -125,8 +127,32 @@ enum Wrong {
     Copy(String),
 }
 
+/// What to say of a copy where nothing is new.
+struct Right {
+    said: String,
+    /// The version that is installed already stopped it.
+    was_stopped: bool,
+}
+
+/// Such as `1 documento e 3 recibos`.
+fn how_many((documents, receipts): (i64, i64)) -> String {
+    let count = |many: i64, one: &str| match many {
+        1 => format!("1 {one}"),
+        many => format!("{many} {one}s"),
+    };
+    let both = format!(
+        "{} e {}",
+        count(documents, "documento"),
+        count(receipts, "recibo")
+    );
+    match documents + receipts {
+        0 => format!("{both}. Não prova nada: se a empresa já emitiu, a cópia não está inteira"),
+        _ => both,
+    }
+}
+
 /// Updates one of them, and gives what to say of it.
-async fn try_in(place: &Database, keys: &Path) -> Result<String, Wrong> {
+async fn try_in(place: &Database, keys: &Path, producer: &Producer) -> Result<Right, Wrong> {
     // Someone may have changed the names since the first look, so whoever updates it is whoever looked.
     let mut owner = connect_to_copy(place).await.map_err(Wrong::Copy)?;
     accounts_are_there(&mut owner).await.map_err(Wrong::Copy)?;
@@ -153,7 +179,7 @@ async fn try_in(place: &Database, keys: &Path) -> Result<String, Wrong> {
         let none = "não tem nenhuma empresa. Veja se o pg_restore disse algum erro";
         return Err(Wrong::Copy(none.into()));
     }
-    let mut said = Vec::new();
+    let (mut said, mut was_stopped) = (Vec::new(), false);
     for company in companies {
         let known = open_failures(&mut owner, company.company)
             .await
@@ -178,15 +204,19 @@ async fn try_in(place: &Database, keys: &Path) -> Result<String, Wrong> {
             });
         }
         // This version changes nothing about it.
-        let stopped = if known.is_empty() {
-            ""
-        } else {
-            ", que já estava parada"
-        };
-        said.push(format!("{}{stopped}", company.nif));
+        was_stopped |= !known.is_empty();
+        let issued = count_issued(&mut owner, company.company).await;
+        let issued = how_many(issued.map_err(failed)?);
+        said.push(format!("{}, com {issued}", company.nif));
     }
     let _ = owner.close().await;
-    Ok(said.join(", "))
+    // Last, because a document that was changed can also look like a wrong key.
+    let opens = would_open(place, keys, producer).await;
+    opens.map_err(|why| Wrong::Copy(format!("esta versão não abria a empresa. {why}")))?;
+    Ok(Right {
+        said: said.join(", "),
+        was_stopped,
+    })
 }
 
 /// Each cause once, with how many copies have it.
@@ -213,8 +243,8 @@ pub(crate) enum Tried {
 }
 
 /// The same, already said if it can be installed.
-pub(crate) async fn try_all(place: &KeyPlace) -> Result<Ending, String> {
-    match try_each(place).await? {
+pub(crate) async fn try_all(place: &KeyPlace, producer: &Producer) -> Result<Ending, String> {
+    match try_each(place, producer).await? {
         Tried::DoNotInstall(said) => Ok(Ending::DoNotInstall(said)),
         Tried::Install(said) => {
             let written = writeln!(io::stdout(), "{said}");
@@ -225,7 +255,7 @@ pub(crate) async fn try_all(place: &KeyPlace) -> Result<Ending, String> {
 }
 
 /// Tries this version in every copy with this name. One that fails doesn't keep the next ones from being tried.
-pub(crate) async fn try_each(place: &KeyPlace) -> Result<Tried, String> {
+pub(crate) async fn try_each(place: &KeyPlace, producer: &Producer) -> Result<Tried, String> {
     let places = databases::names_for(&place.database, OWNER, Patience::Little).await?;
     let left_out = databases::left_out(&place.database).await?;
     if places.is_empty() {
@@ -248,11 +278,15 @@ pub(crate) async fn try_each(place: &KeyPlace) -> Result<Tried, String> {
     if !others.is_empty() {
         return Err(format!("{}\n{NOTHING_CHANGED}", others.join("\n")));
     }
-    let (mut right, mut wrong, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut right, mut stopped) = (Vec::new(), Vec::new());
+    let (mut wrong, mut unknown) = (Vec::new(), Vec::new());
     for copy in &places {
         let name = copy.name();
-        match try_in(copy, &place.keys).await {
-            Ok(said) => right.push(format!("  {name}: {said}")),
+        match try_in(copy, &place.keys, producer).await {
+            Ok(it) => match it.was_stopped {
+                true => stopped.push(format!("  {name}: {}", it.said)),
+                false => right.push(format!("  {name}: {}", it.said)),
+            },
             Err(Wrong::Version { mine, send }) => wrong.push((format!("  {name}: {mine}"), send)),
             Err(Wrong::Copy(why)) => unknown.push(format!("  {name}: {why}")),
         }
@@ -264,7 +298,17 @@ pub(crate) async fn try_each(place: &KeyPlace) -> Result<Tried, String> {
             place.database.name()
         )
     }));
-    let names: Vec<_> = places.iter().map(Database::name).collect();
+    // Now, and not when it started: meanwhile someone can have put one of them to use, and nobody can delete that one.
+    let (mut copies, mut others) = (Vec::new(), Vec::new());
+    for copy in &places {
+        match connect_to_copy(copy).await {
+            Ok(owner) => {
+                let _ = owner.close().await;
+                copies.push(copy.name());
+            }
+            Err(why) => others.push(format!("  {}: {why}", copy.name())),
+        }
+    }
     let mut said = Vec::new();
     if !wrong.is_empty() {
         said.push(format!(
@@ -283,7 +327,7 @@ pub(crate) async fn try_each(place: &KeyPlace) -> Result<Tried, String> {
     }
     if !unknown.is_empty() {
         said.push(format!(
-            "NÃO SE CONSEGUIU EXPERIMENTAR nestas. Corrija e corra outra vez:\n{}",
+            "AINDA NÃO A INSTALE: nestas não se conseguiu experimentar, ou ela não as abria. Corrija e corra outra vez:\n{}",
             unknown.join("\n")
         ));
     }
@@ -295,11 +339,27 @@ pub(crate) async fn try_each(place: &KeyPlace) -> Result<Tried, String> {
             right.join("\n")
         ));
     }
+    if !stopped.is_empty() {
+        said.push(format!(
+            "JÁ ESTAVAM PARADAS, com a versão que tem. Esta não encontra nada de novo, mas prova menos: em cada série, a \
+             conferência fica na primeira diferença, e não diz o que há depois dela:\n{}",
+            stopped.join("\n")
+        ));
+    }
     said.push(NOT_PROVED.into());
-    said.push(format!(
-        "As cópias têm dados de clientes. Quando já não precisar delas, apague-as:\n  dropdb {}",
-        names.join("\n  dropdb ")
-    ));
+    if !others.is_empty() {
+        said.push(format!(
+            "NÃO APAGUE ESTAS: já não se sabe se são cópias, e alguém pode estar a usá-las:\n{}",
+            others.join("\n")
+        ));
+    }
+    if !copies.is_empty() {
+        said.push(format!(
+            "As cópias têm dados de clientes. Quando já não precisar delas, apague-as. Estas ainda eram cópias agora mesmo. \
+             Se alguém puser uma a uso antes disso, não a apague:\n  dropdb {}",
+            copies.join("\n  dropdb ")
+        ));
+    }
     let said = said.join("\n\n");
     match (wrong.is_empty(), unknown.is_empty()) {
         (false, _) => Ok(Tried::DoNotInstall(said)),

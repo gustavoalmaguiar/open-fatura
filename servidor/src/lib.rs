@@ -65,7 +65,8 @@ pub use emails::{
 };
 pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
-    check_kind, check_series, create_company_once, create_series, is_likely_company, open_failures,
+    check_kind, check_series, count_issued, create_company_once, create_series, is_likely_company,
+    open_failures,
 };
 pub use integrity::{CheckError, Checked, Checker, Keys, WrongKey, has_signed, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
