@@ -1844,6 +1844,33 @@ test('whoever comes and goes while a note is on its way asks only once', async (
   await someone.leaves()
 })
 
+test('asking again without an answer says when they asked, and not when it gave up', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Sem resposta duas vezes' }])
+  await opens(someone, it)
+  await says(someone, 'Está repetida, ou a venda não existiu')
+  await page.getByRole('button', { name: 'Fatura repetida' }).click()
+  await page.clock.install()
+  await page.route('**/cancel', (route) => route.abort())
+  await page.route(`**/documents/${it.id}`, (route) => route.abort())
+  const nobodyAnswers = async () => {
+    for (const pause of [1_000, 3_000, 8_000]) {
+      await page.waitForTimeout(100)
+      await page.clock.runFor(pause + 100)
+    }
+  }
+  await issues(someone, `Anular ${it.document_number}`)
+  await nobodyAnswers()
+  await someone.title('Não sabemos se ficou anulado')
+  await page.clock.runFor(2_000)
+  await page.clock.setSystemTime(new Date('2026-12-30T10:15:55Z'))
+  await page.getByRole('button', { name: `Anular ${it.document_number}`, exact: true }).click()
+  await nobodyAnswers()
+  await page.getByText('Às 10:15 voltámos a perguntar').waitFor()
+  await someone.leaves()
+})
+
 test('whoever leaves before choosing something else stays where they went, and finds the same when they come back', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
@@ -1860,8 +1887,15 @@ test('whoever leaves before choosing something else stays where they went, and f
   await goesInside(someone, there)
   await someone.title('Não sabemos se ficou anulado')
   await page.waitForTimeout(1_600)
+  // It's of when they asked, also if the answer is slow.
+  await page.clock.setFixedTime(new Date('2026-12-30T10:15:50Z'))
+  await page.route(`**/documents/${it.id}`, async (route) => {
+    await page.clock.setFixedTime(new Date('2026-12-30T10:16:10Z'))
+    await route.continue()
+  })
   await page.getByRole('button', { name: 'Ver agora' }).click()
-  await page.getByText('ainda não estava anulado').waitFor()
+  await page.getByText('Às 10:15 ainda não estava anulado').waitFor()
+  await page.unroute(`**/documents/${it.id}`)
   await page.route('**/correctable', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_500))
     await route.continue()

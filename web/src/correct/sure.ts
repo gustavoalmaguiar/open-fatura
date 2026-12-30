@@ -41,7 +41,7 @@ export function useForSure(id: string) {
   const [unknown, setUnknown] = useState<Unknown | null>(() => (shelf.attemptOf(id)?.state === 'unknown' ? { is: 'unknown', problem: null, outdated: false } : null))
   /** Someone asked again, and nothing changed. */
   const [stillUnknown, setStillUnknown] = useState<string | null>(null)
-  useOnceOpen(() => {
+  useOnceOpen(isOfStopped(unknown), () => {
     if (isOfStopped(unknown)) setUnknown({ is: 'unknown', problem: null, outdated: false })
   })
   /** Of the request that is going now. */
@@ -56,6 +56,8 @@ export function useForSure(id: string) {
   )
   const run = async <Body>({ what, still, issue, find, isProved }: Tries<Body>): Promise<Outcome<Body> | null> => {
     if (phase !== 'ready') return null
+    // Of when it was asked: with a slow answer it could have been done in the meantime.
+    const hour = t.hour(Date.now() / 1000, details.time_zone)
     setPhase('working')
     setStillUnknown(null)
     leaving.current = new AbortController()
@@ -80,7 +82,7 @@ export function useForSure(id: string) {
     setPhase('ready')
     if (!isHere) return null
     setUnknown(outcome.is === 'unknown' ? outcome : null)
-    if (outcome.is === 'unknown' && unknown) setStillUnknown(t.review.stillUnknown(t.hour(Date.now() / 1000, details.time_zone)))
+    if (outcome.is === 'unknown' && unknown) setStillUnknown(t.review.stillUnknown(hour))
     return outcome
   }
   return { phase, unknown, stillUnknown, run }

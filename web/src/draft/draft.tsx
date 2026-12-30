@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Opens the draft of the address, to write it, to review it, or only to read it.
 import { useCallback, useEffect, useState, type ComponentProps } from 'react'
-import { useOpen, usePlaceOf } from '../company/place.tsx'
+import { saysStopped, useAskIfOpen, useOpen, usePlaceOf } from '../company/place.tsx'
 import { Attempted, useAttempt } from '../correct/attempted.tsx'
 import { NoteScreen } from '../correct/note.tsx'
 import { readKnown, type Known } from '../correct/notes.tsx'
@@ -122,7 +122,7 @@ function NoteHere(props: ComponentProps<typeof NoteScreen>) {
 
 function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: OpenDraft }) {
   const { company, details } = usePlaceOf()
-  const { saving, revision, isAsking, isIssued, hasAsker, wasLost: isUnsure, wasLooked, wasAskedBefore, mayBeOut } = useOpen(draft)
+  const { saving, revision, isAsking, isIssued, hasAsker, wasLost: isUnsure, wasLooked, wasAskedBefore, mayBeOut, checked } = useOpen(draft)
   const exists = revision !== null
 
   // Once it's saved, the address stops saying that it's new.
@@ -137,8 +137,9 @@ function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: Op
   }, [step, isNew, isIssued, wasLost, mayBeOut, company, draft.id])
   // What it said while the company was stopped isn't true once it's open again.
   useEffect(() => {
-    if (!details.stopped && draft.state.checked?.check.problems.some((it) => it.code === 'company_stopped')) draft.recordChanged()
+    if (!details.stopped && saysStopped(draft.state.checked?.check)) draft.recordChanged()
   }, [details, draft])
+  useAskIfOpen(saysStopped(checked?.check))
   // Someone else may have changed it while this was in the back, or issued it while it was being reviewed.
   useEffect(() => {
     const look = () => {

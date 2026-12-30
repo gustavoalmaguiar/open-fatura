@@ -63,13 +63,13 @@ async function begins(someone: Someone, it: Document): Promise<void> {
 }
 async function chooses(someone: Someone, to: Customer, label = 'Quem é o cliente certo?'): Promise<void> {
   const { page } = someone
+  // Every journey asks the same server. With the first of two, the journey goes on with the record of another one. The list still
+  // changes while it's searched, so it's the server that says how many there are.
+  const { items } = (await someone.ask<{ items: Customer[] }>('GET', `${app}/customers?q=${encodeURIComponent(to.name)}`)).body
+  assert.deepEqual(items.map((it) => it.name), [to.name], `Someone else is also found with "${to.name}", and only one is of this journey. Give this one a name that no other has.`)
   await page.getByRole('combobox', { name: label }).fill(to.name)
-  const found = page.getByRole('option', { name: new RegExp(`^${to.name}`) })
-  await found.first().waitFor()
-  // Every journey asks the same server. With the first of two, the journey goes on with the record of another one.
-  const many = await found.count()
-  assert.equal(many, 1, `${many} customers begin with "${to.name}", and only one is of this journey. Give this one a name that no other has.`)
-  await found.click()
+  // It's marked once the list is of what was written, and only if there is no other.
+  await page.getByRole('option', { name: new RegExp(`^${to.name}`), selected: true }).click()
 }
 /** The first press on a button that is new in the page can be of the one before, and it doesn't count. */
 const presses = async (someone: Someone, name: string) => {
