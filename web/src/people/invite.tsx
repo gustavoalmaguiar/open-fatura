@@ -86,7 +86,7 @@ export function InviteScreen() {
     if (answer.ok || !answer.problem || answer.problem.code === 'internal_error') setInvited({ name, code })
     if (answer.ok) {
       setWasGiven(true)
-      return void still(() => setGiven({ code: answer.body, name: body.name, role: body.role }))
+      return void still(() => setGiven({ code: answer.body, name: body.name, for: body.role }))
     }
     setRefusal(answer)
     cursor(() => firstWrong(form.current))
@@ -139,6 +139,8 @@ export function InviteScreen() {
           label={text.code}
           value={code}
           onChange={setWritten}
+          // Whoever erases it goes back to the proposed one, but not while they are still writing another.
+          onBlur={() => written?.trim() === '' && setWritten(null)}
           error={errorOf('user_code', code)}
           hint={text.codeHint}
           autoComplete="off"

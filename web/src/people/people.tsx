@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Who is in the company, and the invitations that nobody accepted. Only for administrators, as in the server.
 import { useEffect, useRef, useState } from 'react'
+import { serverNow } from '../call.ts'
 import { usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
-import type { Invitation, Person } from '../contract/types.ts'
+import type { Day, Invitation, Person } from '../contract/types.ts'
 import { dayOf } from '../days.ts'
 import { Button } from '../parts/button.tsx'
 import { useLoaded } from '../parts/loaded.ts'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
+import { Link } from '../parts/link.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { useTurn } from '../parts/turn.ts'
-import { go } from '../route.ts'
+import { addressOf, go } from '../route.ts'
 import { useMine } from '../session/mine.ts'
 import { t } from '../texts/index.ts'
 import { GivenCode, type Given } from './given.tsx'
@@ -30,7 +32,7 @@ export function NotForYou() {
 }
 
 /** The only one who can still give anyone access. One who can't sign in doesn't count, as in the server. */
-const isAlone = (people: Person[]): boolean => people.filter((it) => it.role === 'admin' && it.can_sign_in).length === 1
+export const isAlone = (people: Person[]): boolean => people.filter((it) => it.role === 'admin' && it.can_sign_in).length === 1
 
 type What = 'code' | 'withdraw'
 /** What became of an invitation, when the row that would say it is no longer there. */
@@ -85,7 +87,7 @@ export function PeopleScreen() {
       setHeld(false)
       if (answer.ok) {
         setAsked(null)
-        return void still(() => setGiven({ code: answer.body, name, role }))
+        return void still(() => setGiven({ code: answer.body, name, for: role }))
       }
       const code = answer.problem?.code
       is = code === 'user_code_taken' ? 'came_in' : code === 'already_invited' ? 'changed' : answer
@@ -216,23 +218,40 @@ function Failed({ what, refusal, name }: { what: What; refusal: Refusal; name?: 
   return <Refused {...refusal} {...(name && { title: name })} {...(refusal.problem === null && !refusal.outdated && { text: t.people.lost[what] })} />
 }
 
-function List({ people, userCode }: { people: Person[]; userCode: string }) {
+/** Someone new stands out. Nobody says that they don't know who invited them: it can also be whoever runs the installation. */
+export function CameIn({ person: { joined_at: at, invited_by: by } }: { person: Person }) {
+  const { details, userCode } = usePlaceOf()
+  if (at === null) return null
+  const [day, today] = [at, serverNow() ?? Date.now() / 1000].map((it) => dayOf(it, details.time_zone)) as [Day, Day]
+  return <span className="soft">{t.people.cameIn(day, day.slice(0, 4) !== today.slice(0, 4), by === null ? null : by === userCode ? 'me' : { code: by })}</span>
+}
+
+export function List({ people, userCode }: { people: Person[]; userCode: string }) {
+  const { company } = usePlaceOf()
   const text = t.people
   return (
     <ul className="panel rows">
       {people.map((it) => (
         <li key={it.id}>
-          <div className="row">
-            <b>
-              {it.name}
-              {it.user_code === userCode && !it.has_left && <span className="soft"> {text.you}</span>}
-            </b>
-            <span className="side">{it.has_left ? null : t.roles[it.role]}</span>
-            <span className="soft">
-              {it.user_code}
-              {!it.has_left && !it.can_sign_in && ` · ${text.cannotSignIn}`}
-            </span>
-          </div>
+          {it.has_left ? (
+            <div className="row">
+              <b>{it.name}</b>
+              <span className="soft">{it.user_code}</span>
+            </div>
+          ) : (
+            <Link className="row" to={addressOf({ at: 'person', company, id: it.id })}>
+              <b>
+                {it.name}
+                {it.user_code === userCode && <span className="soft"> {text.you}</span>}
+              </b>
+              <span className="side">{t.roles[it.role]}</span>
+              <span className="soft">
+                {it.user_code}
+                {!it.can_sign_in && ` · ${text.cannotSignIn}`}
+              </span>
+              <CameIn person={it} />
+            </Link>
+          )}
         </li>
       ))}
     </ul>
