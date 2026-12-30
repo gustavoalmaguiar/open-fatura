@@ -709,7 +709,8 @@ async fn checking_the_company_finds_missing_documents() {
     }
     let third = it.issue().await.id;
     let last = "with l as (delete from document_lines where document_id in
-        (select id from documents where number = 3)) delete from documents where number = 3";
+        (select id from documents where number = 3)),
+        s as (delete from document_sheets where document_id in (select id from documents where number = 3)) delete from documents where number = 3";
     it.tamper(last).await;
     let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(
@@ -824,7 +825,7 @@ async fn documents_stay_in_their_company_and_series() {
     let mut admin = it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
     admin.execute(without_triggers).await.unwrap();
-    for table in ["series", "documents", "document_lines"] {
+    for table in ["series", "documents", "document_lines", "document_sheets"] {
         let change = format!("update {table} set company_id = '{other}'");
         admin.execute(AssertSqlSafe(change)).await.unwrap();
     }
@@ -1412,11 +1413,14 @@ async fn other_accounts_cannot_issue() {
     admin.execute("create role other login").await.unwrap();
     let mut other = server.connect("other").await;
     let error = other
-        .execute("select issue_document('{}', null)")
+        .execute("select issue_document_with_sheet('{}', null, null)")
         .await
         .unwrap_err();
     let message = error.as_database_error().unwrap().message().to_string();
-    assert_eq!(message, "permission denied for function issue_document");
+    assert_eq!(
+        message,
+        "permission denied for function issue_document_with_sheet"
+    );
 }
 
 /// An old page saves a draft in the moment between deleting it and committing the document.
@@ -1812,7 +1816,7 @@ async fn a_version_is_always_of_the_same_key() {
     };
     let sql = saving(&next, 0, &it.signing).replace(&it.signing.key_text(), "null");
     let sql = sql.replace("'null'", "null");
-    assert!(sql.ends_with(", null)"), "{sql}");
+    assert!(sql.contains(", null, ("), "{sql}");
     let error = other.run(&mut it.app, &sql).await.unwrap_err();
     assert_eq!(message(error), "a document needs its key");
     assert_eq!(it.checker.wrong_keys().await.unwrap(), BTreeMap::new());

@@ -20,23 +20,33 @@ const NOBODY: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Everything that a company issues, what says that it did, and what its customers agreed to. Nothing in them ever goes
 /// away.
-const TABLES: [&str; 15] = [
+const TABLES: [&str; 18] = [
     "audit_log",
     "cancellations",
     "customer_emails",
     "document_lines",
     "document_payments",
+    "document_sheets",
     "document_withholdings",
     "documents",
     "integrity_failures",
     "receipt_cancellations",
     "receipt_lines",
     "receipt_payments",
+    "receipt_sheets",
     "receipt_withholdings",
     "receipts",
     "restorations",
     "series",
+    "series_before_sheets",
 ];
+
+/// Then nothing says that it's from before the sheets.
+fn has_no_place(with: &str) -> bool {
+    [r#""series_id": null"#, r#""number": null"#]
+        .iter()
+        .any(|it| with.contains(it))
+}
 
 /// Someone with full access to the server, in tables without their rules.
 async fn without_rules(it: &Setup) -> PgConnection {
@@ -60,6 +70,16 @@ async fn without_rules(it: &Setup) -> PgConnection {
     );
     admin.execute(AssertSqlSafe(sql)).await.unwrap();
     admin
+}
+
+/// As if every document could be from before they had sheets. The ones without it are something else to find.
+async fn need_no_sheets(it: &Setup, admin: &mut PgConnection) {
+    let company = it.company.id;
+    let sql = format!(
+        "insert into series_before_sheets
+         select '{company}', id, 1000 from (select id from series union select '{NOWHERE}') as series"
+    );
+    admin.execute(AssertSqlSafe(sql)).await.unwrap();
 }
 
 /// Keeps everything as it is now, for [`restore`].
@@ -148,6 +168,7 @@ async fn no_document_is_left_out_of_the_check() {
     let theirs = Company::another(&it.server, 1).await.series[0];
     let empty = it.company.series[1];
     let mut admin = without_rules(&it).await;
+    need_no_sheets(&it, &mut admin).await;
     let four = "the series FT A is at 3, but it has 4 documents";
     let one = "the series FT B is at 0, but it has 1 documents";
     let nowhere = "documents without a series: 1";
@@ -168,9 +189,13 @@ async fn no_document_is_left_out_of_the_check() {
         (&format!(r#""series_id": "{theirs}""#), nowhere),
         (r#""series_id": null"#, nowhere),
     ] {
-        let with = format!(r#""id": "{EXTRA}", {with}"#);
+        let with = format!(r#""id": "{EXTRA}", "sheet_hash": null, {with}"#);
         let add = copy("documents", "number = 1", &with);
-        finds(&it, &mut admin, &add, "", &[expected]).await;
+        let mut all = vec![expected];
+        if has_no_place(&with) {
+            all.push("FT A/1: its sheet isn't the one that was issued");
+        }
+        finds(&it, &mut admin, &add, "", &all).await;
     }
 }
 
@@ -323,6 +348,7 @@ async fn receipts() -> (Setup, Uuid) {
 async fn no_receipt_is_left_out_of_the_check() {
     let (it, _) = receipts().await;
     let mut admin = without_rules(&it).await;
+    need_no_sheets(&it, &mut admin).await;
     let three = "the series RG R is at 2, but it has 3 receipts";
     let nowhere = "receipts that are gone, or without a series: 1";
     let again = "RG R/1: the receipt isn't the one that was issued";
@@ -343,9 +369,13 @@ async fn no_receipt_is_left_out_of_the_check() {
         (&format!(r#""series_id": "{NOWHERE}""#), nowhere),
         (r#""series_id": null"#, nowhere),
     ] {
-        let with = format!(r#""id": "{EXTRA}", {with}"#);
+        let with = format!(r#""id": "{EXTRA}", "sheet_hash": null, {with}"#);
         let add = copy("receipts", "number = 1", &with);
-        finds(&it, &mut admin, &add, "", &[expected]).await;
+        let mut all = vec![expected];
+        if has_no_place(&with) {
+            all.insert(0, "RG R/1: its sheet isn't the one that was issued");
+        }
+        finds(&it, &mut admin, &add, "", &all).await;
     }
     let with = format!(r#""receipt_id": "{EXTRA}""#);
     let add = copy("receipt_payments", "true", &with);
@@ -382,7 +412,8 @@ async fn the_log_knows_about_what_is_gone() {
         .unwrap();
     let gone = |id| {
         format!(
-            "delete from documents where id = '{id}'; delete from document_lines where document_id = '{id}'"
+            "delete from documents where id = '{id}'; delete from document_lines where document_id = '{id}';
+             delete from document_sheets where document_id = '{id}'"
         )
     };
     let was_issued = |id| format!("the document {id} was issued, and is gone. In all: 1");
@@ -705,6 +736,87 @@ async fn nothing_in_the_database_is_of_another_company() {
         problems.contains(&"documents: 3 rows aren't of this company".into()),
         "{problems:?}"
     );
+}
+
+/// Also the ones that nobody prints, and what was left of a document that is gone, which has the customer.
+#[tokio::test]
+async fn finds_a_sheet_that_is_not_the_one_of_its_document() {
+    let (it, _) = receipts().await;
+    let mut admin = without_rules(&it).await;
+    keep(&mut admin).await;
+    let (invoice, receipt) = ("FT A/3", "RG R/2");
+    let gone = format!("the document {EXTRA}");
+    let of_invoice = "document_id = (select id from documents where number = 3)";
+    let of_receipt = "receipt_id = (select id from receipts where number = 2)";
+    for (table, of, name) in [
+        ("document_sheets", of_invoice, invoice),
+        ("receipt_sheets", of_receipt, receipt),
+    ] {
+        let column = of.split(' ').next().unwrap();
+        for (change, name) in [
+            (
+                format!("update {table} set sheet = sheet || ' ' where {of}"),
+                name,
+            ),
+            (format!("update {table} set sheet = null where {of}"), name),
+            (format!("delete from {table} where {of}"), name),
+            (
+                copy(table, "true", &format!(r#""{column}": "{EXTRA}""#)),
+                &*gone,
+            ),
+        ] {
+            let expected = format!("{name}: its sheet isn't the one that was issued");
+            let found = found_after(&it, &mut admin, &change).await;
+            assert_eq!(found, [expected], "{change}");
+            restore(&mut admin).await;
+        }
+    }
+    assert!(it.checker.verify(it.company.id).await.unwrap().is_empty());
+}
+
+/// Whoever can write in the tables can also work out the hashes again, but the signature covers the number, the date and the
+/// total. And a document can't look like one from before the sheets, unless it is.
+#[tokio::test]
+async fn a_sheet_says_what_its_document_says() {
+    let (it, _) = receipts().await;
+    let mut admin = without_rules(&it).await;
+    keep(&mut admin).await;
+    for (one, series, name) in [("document", "FT", "FT A/3"), ("receipt", "RG", "RG R/2")] {
+        let id = format!("(select id from {one}s where document_number = '{name}')");
+        let another = format!("{name}: its sheet isn't the one that was issued");
+        let total = format!(
+            "update {one}_sheets set sheet = replace(sheet, '[\"Total\",\"', '[\"Total\",\"9') where {one}_id = {id};
+             update {one}s set sheet_hash = sheet_hash_of((select sheet from {one}_sheets where {one}_id = {id}))
+                 where id = {id}"
+        );
+        let gone = format!(
+            "delete from {one}_sheets where {one}_id = {id};
+             update {one}s set sheet_hash = null where id = {id}"
+        );
+        // The last number that had none.
+        let before = |last: u8| {
+            format!(
+                "{gone}; insert into series_before_sheets
+                     select company_id, id, {last} from series where kind = '{series}' and code in ('A', 'R')"
+            )
+        };
+        for (change, is_found) in [
+            (total, true),
+            (gone.clone(), true),
+            (before(1), true),
+            (before(3), false),
+        ] {
+            admin
+                .execute(sqlx::raw_sql(AssertSqlSafe(change.clone())))
+                .await
+                .unwrap();
+            it.hash_again(&mut admin, one, name).await;
+            let found = found_after(&it, &mut admin, "select").await;
+            let expected: &[&str] = if is_found { &[&another] } else { &[] };
+            assert_eq!(found, expected, "{change}");
+            restore(&mut admin).await;
+        }
+    }
 }
 
 /// The tables are there before the company, and that is no reason to complain.

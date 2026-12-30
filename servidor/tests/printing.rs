@@ -12,6 +12,7 @@ use open_fatura_servidor::{
     RestoredCopy, Session, SessionLimits, use_restored_copy,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
+use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Executor, Row};
 use std::fs::{self, File};
 use std::io::Write;
@@ -995,6 +996,305 @@ async fn a_failure_does_not_use_up_the_original() {
     assert!(it.try_print(document.id).await.unwrap().1);
 }
 
+/// Someone is waiting for the paper, and only the program knows why there is none. Neither cancelling that document nor
+/// issuing the next one can depend on it.
+#[tokio::test]
+async fn one_that_cannot_be_drawn_can_be_cancelled_and_issued_again() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let real = it.it.server.folder().join("print");
+    let refuses = format!(
+        "sheet=$(/bin/cat)
+        case $sheet in *'\"number\":\"FT A/1\"'*|*'\"number\":\"RG R/1\"'*) echo 'no' >&2; exit 1;; esac
+        printf %s \"$sheet\" | '{}'",
+        real.display()
+    );
+    it.program = PrintingProgram::new(script(&it.it, "refuses", &refuses));
+    let is_refused = |result: Result<(String, bool), IssueError>| {
+        let refused = matches!(
+            &result,
+            Err(IssueError::Printing(PrintingError::Refused(_)))
+        );
+        assert!(refused, "{result:?}");
+    };
+
+    let wrong = it.it.issue().await;
+    is_refused(it.try_print(wrong.id).await);
+    // Nobody is asked about a paper that never existed.
+    let cancelled = company.cancel(&it.it.issuer, wrong.id, "Não se imprime");
+    cancelled.await.unwrap();
+    // It's still the only one that can't be drawn.
+    is_refused(it.try_print(wrong.id).await);
+    let right = it.it.issue().await;
+    assert_eq!(right.document_number, "FT A/2");
+    let (page, is_original) = it.try_print(right.id).await.unwrap();
+    assert!(is_original);
+    assert_has(&page, &["FT A/2"]);
+
+    // The same for a receipt.
+    let lines = [(&right, "10.00")];
+    let wrong = it.receive(&lines, |_| ()).await;
+    is_refused(it.try_print_receipt(wrong.id).await);
+    let request = CancelReceiptRequest {
+        company: company.id,
+        session: &company.chefe,
+        receipt: wrong.id,
+        reason: "Não se imprime",
+        original_printed: false,
+        original_recovered: false,
+        confirmed: &[],
+    };
+    it.it.issuer.cancel_receipt(request).await.unwrap();
+    let right = it.receive(&lines, |_| ()).await;
+    assert_eq!(right.document_number, "RG R/2");
+    assert!(it.try_print_receipt(right.id).await.unwrap().1);
+}
+
+/// Someone with full access puts this sheet in the place of the one of a document, with all the hashes right.
+async fn keep_another(it: &Printer, document: &mut Document, sheet: &str) {
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let set = "set session_replication_role = replica";
+    admin.execute(set).await.unwrap();
+    sqlx::query("update document_sheets set sheet = $1 where document_id = $2")
+        .bind(sheet)
+        .bind(document.id)
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    document.sheet_hash = Some(sha256(sheet));
+    it.it.replace(document).await;
+}
+
+fn sha256(text: &str) -> String {
+    let hash = Sha256::digest(text);
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+async fn kept(it: &mut Printer, document: Uuid) -> String {
+    let sheet = format!("select sheet from document_sheets where document_id = '{document}'");
+    it.it.company.get(&mut it.it.app, &sheet).await
+}
+
+/// Despacho n.º 8632/2014, 2.2.15. The words of the program can change after a document was issued, and its paper can't.
+#[tokio::test]
+async fn the_paper_has_the_words_of_the_day_it_was_issued() {
+    let mut it = printer().await;
+    let mut document = it.it.issue().await;
+    // As if the program of that day had other words, and another way to write an amount.
+    let sheet = kept(&mut it, document.id).await;
+    let older = sheet.replace("Total sem IVA", "Base de outrora").replace(
+        "Documento emitido para fins de Formação",
+        "Formação de outrora",
+    );
+    assert_ne!(sheet, older);
+    keep_another(&it, &mut document, &older).await;
+    let words = ["Base de outrora", "Formação de outrora"];
+    let (original, is_original) = it.try_print(document.id).await.unwrap();
+    assert!(is_original);
+    let (copy, is_original) = it.try_print(document.id).await.unwrap();
+    assert!(!is_original);
+    let company = it.it.company.clone();
+    let mut request = company.cancel_request(document.id, "Engano");
+    (request.original_printed, request.original_recovered) = (true, true);
+    it.it.issuer.cancel(request).await.unwrap();
+    let (cancelled, _) = it.try_print(document.id).await.unwrap();
+    for (page, later) in [
+        (&original, ""),
+        (&copy, "2.ª via, não é o original"),
+        (&cancelled, "DOCUMENTO ANULADO 2.ª via, não é o original"),
+    ] {
+        assert_has(page, &words);
+        // Only what happened since then goes with it, and after what it had.
+        assert_has(
+            page,
+            &[&format!("Formação de outrora {later} Fatura FT A/1")],
+        );
+        assert!(!page.contains("Total sem IVA"), "{page}");
+        let squeeze = |it: &str| it.replace(char::is_whitespace, "");
+        assert_eq!(
+            squeeze(page).replacen(&squeeze(later), "", 1),
+            squeeze(&original)
+        );
+    }
+}
+
+/// Every kind of document has one, and nobody has to print it first.
+#[tokio::test]
+async fn whatever_is_issued_has_its_sheet() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let invoice = it.it.issue().await;
+    for kind in ["NC", "ND"] {
+        let series = company.add_series(&mut it.it.app, kind, "N").await;
+        let lines = [(1, "0.5", "4")];
+        let note = company.note(&mut it.it.app, series, invoice.id, &lines);
+        let note = note.await;
+        it.it.try_issue(note).await.unwrap();
+    }
+    it.receive(&[(&invoice, "10.00")], |_| ()).await;
+    let series = company.add_series(&mut it.it.app, "FR", "R").await;
+    for withheld in ["0", "29.17"] {
+        let draft = company.draft(&mut it.it.app).await;
+        it.run(&format!(
+            "update drafts set series_id = '{series}', date = '2026-12-01';
+             update draft_lines set tax_point_date = null;
+             insert into draft_payments select company_id, id, 1, 'NU', 129.17 - {withheld} from drafts;
+             insert into draft_withholdings
+                 select company_id, id, 1, 'IRS', 'Lei A', {withheld} from drafts where {withheld} > 0"
+        ))
+        .await;
+        it.it.try_issue(draft).await.unwrap();
+    }
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let kept: Vec<(String, String)> = sqlx::query_as(
+        "select d.document_number, s.sheet from documents d join document_sheets s on s.document_id = d.id
+             where d.sheet_hash = encode(sha256(convert_to(s.sheet, 'UTF8')), 'hex')
+         union all
+         select r.document_number, s.sheet from receipts r join receipt_sheets s on s.receipt_id = r.id
+             where r.sheet_hash = encode(sha256(convert_to(s.sheet, 'UTF8')), 'hex')
+         order by 1",
+    )
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    let numbers: Vec<_> = kept.iter().map(|it| &*it.0).collect();
+    assert_eq!(
+        numbers,
+        ["FR R/1", "FR R/2", "FT A/1", "NC N/1", "ND N/1", "RG R/1"]
+    );
+    for (number, sheet) in kept {
+        assert!(sheet.contains("\"format\":1"), "{sheet}");
+        assert!(
+            sheet.contains(&format!("\"number\":\"{number}\"")),
+            "{sheet}"
+        );
+        // What comes later isn't there.
+        for later in ["ANULADO", "2.ª via"] {
+            assert!(!sheet.contains(later), "{sheet}");
+        }
+    }
+    assert!(it.it.checker.verify(company.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_sheet_that_is_not_the_one_of_its_document_stops_the_company() {
+    for change in [
+        "update document_sheets set sheet = replace(sheet, 'Fatura', 'Factura') where document_id = '{first}'",
+        "update document_sheets set sheet = (
+             select sheet from document_sheets where document_id = '{second}'
+         ) where document_id = '{first}'",
+        "delete from document_sheets where document_id = '{first}'",
+    ] {
+        let mut it = printer().await;
+        let (first, second) = (it.it.issue().await.id, it.it.issue().await.id);
+        let change = change
+            .replace("{first}", &first.to_string())
+            .replace("{second}", &second.to_string());
+        it.it.tamper(&change).await;
+        let result = it.try_print(first).await;
+        assert!(
+            matches!(result, Err(IssueError::Stopped)),
+            "{change}: {result:?}"
+        );
+        let why = "select problem from integrity_failures";
+        let why: String = it.it.company.get(&mut it.it.app, why).await;
+        assert_eq!(why, "FT A/1: its sheet isn't the one that was issued");
+        assert!(it.it.is_stopped().await, "{change}");
+        // The others still come out.
+        assert!(it.try_print(second).await.unwrap().1);
+    }
+    // The same for a receipt.
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&[(&invoice, "10.00")], |_| ()).await;
+    it.it
+        .tamper("update receipt_sheets set sheet = replace(sheet, 'Recibo', 'Fatura')")
+        .await;
+    let result = it.try_print_receipt(receipt.id).await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    assert!(it.it.is_stopped().await);
+}
+
+/// The signature covers the number, the date and the total, and not the sheet. So nothing comes out with others, even if
+/// all the hashes are right.
+#[tokio::test]
+async fn a_sheet_with_another_total_is_not_printed() {
+    let mut it = printer().await;
+    let mut document = it.it.issue().await;
+    let sheet = kept(&mut it, document.id).await;
+    let other = sheet.replace("[\"Total\",\"", "[\"Total\",\"9");
+    assert_ne!(sheet, other);
+    keep_another(&it, &mut document, &other).await;
+    let result = it.try_print(document.id).await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    assert!(it.it.is_stopped().await);
+}
+
+/// Only the ones from before the sheets come out with the words of now.
+#[tokio::test]
+async fn a_new_document_without_its_sheet_is_not_printed() {
+    let mut it = printer().await;
+    let (mut first, mut second) = (it.it.issue().await, it.it.issue().await);
+    for document in [&mut first, &mut second] {
+        let id = document.id;
+        let gone = format!("delete from document_sheets where document_id = '{id}'");
+        it.it.tamper(&gone).await;
+        document.sheet_hash = None;
+        it.it.replace(document).await;
+    }
+    it.it.had_no_sheets(&first).await;
+    assert!(it.try_print(first.id).await.unwrap().1);
+    let result = it.try_print(second.id).await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    let why = "select problem from integrity_failures";
+    let why: String = it.it.company.get(&mut it.it.app, why).await;
+    assert_eq!(why, "FT A/2: its sheet isn't the one that was issued");
+}
+
+/// It's all there, and nobody changed it. Only another version of the program can say what it means.
+#[tokio::test]
+async fn a_sheet_of_a_newer_program_does_not_stop_the_company() {
+    let mut it = printer().await;
+    let mut document = it.it.issue().await;
+    let sheet = kept(&mut it, document.id).await;
+    let newer = sheet.replace("\"format\":1", "\"format\":2,\"more\":[]");
+    assert_ne!(sheet, newer);
+    keep_another(&it, &mut document, &newer).await;
+    let result = it.try_print(document.id).await;
+    assert!(
+        matches!(result, Err(IssueError::Printing(PrintingError::NewerSheet))),
+        "{result:?}"
+    );
+    assert!(!it.it.is_stopped().await);
+    let company = it.it.company.id;
+    assert!(it.it.checker.verify(company).await.unwrap().is_empty());
+}
+
+/// All of it or nothing: no document, no number and no sheet.
+#[tokio::test]
+async fn without_room_for_the_sheet_nothing_is_issued() {
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let full = "create function full_disk() returns trigger language plpgsql as
+            'begin raise exception ''no space left on device'' using errcode = ''disk_full''; end';
+        create trigger full_disk before insert on document_sheets for each row execute function full_disk();
+        create trigger full_disk before insert on receipt_sheets for each row execute function full_disk()";
+    admin.execute(sqlx::raw_sql(full)).await.unwrap();
+    let result = it.it.try_issue(draft).await;
+    assert!(matches!(result, Err(IssueError::Database(_))), "{result:?}");
+    let everything = "(select id from documents union all select id from receipts
+        union all select document_id from document_sheets union all select receipt_id from receipt_sheets) x";
+    assert_eq!(it.count(everything).await, 2);
+    assert_eq!(it.count("drafts").await, 1);
+    let again =
+        "drop trigger full_disk on document_sheets; drop trigger full_disk on receipt_sheets";
+    admin.execute(sqlx::raw_sql(again)).await.unwrap();
+    let next = it.it.try_issue(draft).await.unwrap();
+    assert_eq!(next.number, invoice.number + 1);
+}
+
 /// The most lines that were ever printed in time.
 #[tokio::test]
 async fn a_document_that_is_too_long_to_print_is_not_issued() {
@@ -1883,6 +2183,10 @@ async fn nothing_comes_out_of_a_series_that_is_not_for_training() {
     let without_rules = "set session_replication_role = replica;
         alter table series drop constraint series_only_for_training, drop constraint series_without_certificate";
     admin.execute(sqlx::raw_sql(without_rules)).await.unwrap();
+    // Without a sheet to compare, so that only this refuses them.
+    for (one, name) in [("document", "FT A/1"), ("receipt", "RG R/1")] {
+        it.it.is_from_before_sheets(&mut admin, one, name).await;
+    }
     let company = it.it.company.clone();
     let path = it.it.server.folder().join("saft.xml");
     let year = invoice.date[..4].parse().unwrap();
@@ -1955,6 +2259,32 @@ async fn nothing_comes_out_of_a_series_that_is_not_for_training() {
     }
     it.it.try_issue(draft).await.unwrap();
     it.it.issuer.export_saft(export()).await.unwrap();
+}
+
+/// The paper says that it's for training, and so does its code. Here nothing asks the series before looking at them.
+#[tokio::test]
+async fn a_paper_for_training_is_not_of_another_series() {
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    it.receive(&[(&invoice, "10.00")], |_| ()).await;
+    let company = it.it.company.id;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let without_rules = "set session_replication_role = replica;
+        alter table series drop constraint series_only_for_training, drop constraint series_without_certificate";
+    admin.execute(sqlx::raw_sql(without_rules)).await.unwrap();
+    for change in ["training = false", "certificate = 1"] {
+        let change = format!("update series set {change}");
+        admin.execute(AssertSqlSafe(change.clone())).await.unwrap();
+        let found = it.it.checker.verify(company).await.unwrap();
+        for name in ["FT A/1", "RG R/1"] {
+            let expected = format!("{name}: its sheet isn't the one that was issued");
+            assert!(found.contains(&expected), "{change}: {found:?}");
+        }
+        let undo =
+            "update series set training = true, certificate = 0; delete from integrity_failures";
+        admin.execute(sqlx::raw_sql(undo)).await.unwrap();
+        assert!(it.it.checker.verify(company).await.unwrap().is_empty());
+    }
 }
 
 /// Whatever is about a document is in a series like its own. The numbers are only examples.

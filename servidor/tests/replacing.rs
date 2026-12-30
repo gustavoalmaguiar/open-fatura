@@ -1347,6 +1347,48 @@ async fn a_check_while_another_note_goes_out_is_from_before_it() {
     }
 }
 
+/// The note comes first. If there is no room for the sheet of the new invoice, there is no note either.
+#[tokio::test]
+async fn without_the_sheet_of_the_second_one_nothing_is_issued() {
+    let mut it = wrong().await;
+    let content = it.content();
+    let check = it.check(&content).await;
+    let before = it.saved().await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let full = "create function full_disk() returns trigger language plpgsql as
+            'begin raise exception ''no space left on device'' using errcode = ''disk_full''; end';
+        create trigger full_disk before insert on document_sheets for each row
+            when (new.sheet like '%\"title\":\"Fatura\"%') execute function full_disk()";
+    admin.execute(sqlx::raw_sql(full)).await.unwrap();
+    let id = Uuid::now_v7();
+    let issue = || it.try_issue(id, &content, &check.fingerprint, &check.to_confirm);
+    issue().await.unwrap_err();
+    admin
+        .execute("drop trigger full_disk on document_sheets")
+        .await
+        .unwrap();
+    let sheets = "select count(*) from document_sheets";
+    let left: i64 = sqlx::query_scalar(sheets)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+    issue().await.unwrap();
+    let left: i64 = sqlx::query_scalar(sheets)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(left, 3);
+    let (numbers, _) = it.saved().await;
+    assert_eq!(
+        (before.0, numbers),
+        (
+            vec!["FT A/1".into()],
+            ["FT A/1", "FT A/2", "NC N/1"].map(String::from).into()
+        )
+    );
+}
+
 /// It takes the same time in a large company, where thousands of invoices were already replaced.
 #[tokio::test]
 async fn replacing_never_goes_through_every_document() {
@@ -1376,6 +1418,11 @@ async fn replacing_never_goes_through_every_document() {
         copy("one.document_id"),
         copy("one.corrects_document_id")
     );
+    let sheets = format!(
+        "insert into document_sheets
+         select one.company_id, {}, one.sheet from document_sheets one, generate_series(1, 2000) n",
+        copy("one.document_id")
+    );
     let mut admin = it.it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
     admin.execute(without_triggers).await.unwrap();
@@ -1388,7 +1435,7 @@ async fn replacing_never_goes_through_every_document() {
         copy("one.document_id"),
         copy("(one.details ->> 'replacement')")
     );
-    for copies in [documents, lines, log] {
+    for copies in [documents, lines, sheets, log] {
         assert!(it.it.company.run(&mut admin, &copies).await.unwrap() >= 6000);
     }
     admin.execute("vacuum analyze").await.unwrap();
@@ -1602,13 +1649,15 @@ async fn the_database_refuses_what_is_not_the_same_sale() {
         assert_eq!(result.is_ok(), is_right, "{change}: {result:?}");
     }
     // Without lines, there would be nothing to compare.
+    let id = Uuid::now_v7();
     let empty = format!(
         "insert into documents select (jsonb_populate_record(d, jsonb_build_object(
-             'id', '{}', 'number', d.number + 1,
+             'id', '{id}', 'number', d.number + 1,
              'document_number', 'FT A/' || d.number + 1,
              'atcud', split_part(d.atcud, '-', 1) || '-' || d.number + 1
-         ))).* from documents d where d.id = '{}'",
-        Uuid::now_v7(),
+         ))).* from documents d where d.id = '{0}';
+         insert into document_sheets
+             select company_id, '{id}', sheet from document_sheets where document_id = '{0}'",
         new.id
     );
     let refused = it.it.company.run(&mut owner, &empty).await.unwrap_err();

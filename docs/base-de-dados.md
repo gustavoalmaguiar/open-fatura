@@ -17,6 +17,8 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
 | `document_payments`, `document_withholdings` | Só de uma fatura-recibo: como se recebeu, em que dia, e o que o cliente reteve | **Nunca** |
+| `document_sheets`, `receipt_sheets` | O que o papel de cada documento e de cada recibo diz | **Nunca** |
+| `series_before_sheets` | O último número de cada série que se emitiu sem folha | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `receipts`, `receipt_lines`, `receipt_payments`, `receipt_withholdings` | Recibos emitidos: que documentos liquidam, como se recebeu e o que o cliente reteve | **Nunca** |
 | `receipt_cancellations` | O mesmo que `cancellations`, para os recibos | Nunca. Só se acrescenta |
@@ -373,6 +375,7 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
   - que cada série tem tantos documentos como o seu último número, a hora do último, e o código da AT e o regime de IVA que eles levam;
   - que tudo o que `audit_log` diz que foi emitido, e cada série que diz que foi criada, está nas tabelas e só uma vez;
   - que as substituições de `audit_log` são as das faturas;
+  - que a folha de cada um é a que foi emitida, e que nenhuma ficou sem documento;
   - que nenhuma linha ficou sem documento, nenhuma nota sem fatura e nenhum documento sem série;
   - que na base de dados não há nada de outra empresa.
 - **`Checker::verify_all`** faz isso às empresas da base de dados. Um erro numa não impede a verificação das outras, e uma base com documentos e sem a empresa deles deixa de abrir. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Quem a chama é o [programa que responde aos ecrãs](servidor-http.md#sem-ninguém-pedir). Exportar o SAF-T também confere tudo, com a sessão de quem exporta, menos as linhas de outra empresa e [o que depende de `signing_keys`](#uma-chave-trocada-ou-um-documento-alterado), que essa conta não lê.
@@ -708,7 +711,21 @@ Uma lista não confere se os documentos foram alterados. Antes de mostrar ou imp
 
 ## Imprimir um documento
 
-`Issuer::print` devolve o PDF de um documento emitido. Usa só o que ficou gravado, e confere-o antes: um documento alterado não se imprime, e a empresa pára. Se o cliente mudar de morada, a 2.ª via mantém a antiga. Qualquer pessoa da empresa o pode pedir.
+`Issuer::print` devolve o PDF de um documento emitido. Usa só o que ficou gravado, e confere-o antes: um documento alterado não se imprime, e a empresa pára.
+
+**O que o papel diz grava-se ao emitir** (`servidor/src/sheet.rs`): todas as palavras, os valores e o texto do código QR. O original e todas as 2.ªs vias saem daí. Assim, têm sempre o mesmo conteúdo (Despacho, 2.2.15), mesmo que o cliente mude de morada, que o programa mude uma frase ou que o original só se tire um ano depois.
+
+- **Está em tabelas à parte,** `document_sheets` e `receipt_sheets`, em `text` e só de acrescentar. O documento tem o resumo da folha, em `sheet_hash`, que entra no resumo dele. Se não baterem, ou se a folha faltar, não se imprime e a empresa pára.
+- **A folha tem de dizer o que o documento diz.** Ao emitir, ao imprimir e na verificação de todos os dias, o programa compara o número, a data, o NIF de quem vende e o de quem compra, o valor de cada linha, a base e o IVA de cada taxa, os totais, o ATCUD, os 4 caracteres da assinatura, o aviso de formação e o código QR.
+- **Vai na transação que emite.** Uma falha a gravá-la desfaz tudo, e o número volta a servir para o seguinte. Um gatilho confere no fim que o documento a tem, e vale para qualquer conta. A aplicação deixou de poder chamar as funções de emitir que não a recebem, por isso uma versão anterior do programa também não emite nesta base.
+- **Os avisos de uma anulação e de uma 2.ª via não estão lá.** São de depois de emitir, e juntam-se ao fazer o PDF.
+- **O número do certificado, quando houver, também vai na folha.** A frase que o ponto 2.2.2 do Despacho manda pôr no papel grava-se ao emitir, como as outras. O programa que desenha nunca a junta.
+- **As letras decidem-se nessa altura.** Uma letra nova no programa que desenha não muda o que já se emitiu. A lista das que se podem imprimir só pode crescer.
+- **`format` diz como está escrita.** Quem mudar o que uma folha tem faz um número novo, e o programa continua a ler os anteriores. O texto do código QR fica sempre no mesmo sítio, para uma versão antiga o comparar com o documento. Se encontrar um número que ainda não conhece, recusa imprimir: diz a quem pediu que o documento está guardado e que é preciso atualizar o programa, e explica-o nos registos. A empresa continua a emitir, porque nenhum documento mudou.
+- **Os documentos de antes não têm folha.** Saem com as palavras do programa que os imprime. São todos de formação. A migração escreveu em `series_before_sheets` até que número de cada série é assim, e ninguém acrescenta lá mais nada. Do número seguinte em diante, a falta da folha pára a empresa.
+- **Um documento recuperado, e o que o refere, ainda não têm folha.** O papel deles precisa do número do original (Despacho, 2.2.10 e 2.5.7), e o programa ainda não o escreve. Por isso também não se imprimem.
+
+Qualquer pessoa da empresa o pode pedir.
 
 **Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa. O que um diz ao outro está em [assinar-e-imprimir.md](assinar-e-imprimir.md).
 
@@ -828,6 +845,8 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 | **Assinaturas e conteúdo (`Checker::verify`)** | **6,4 s ± 1% por 100 mil documentos** |
 
 Mediu-se outra vez a 28 de dezembro de 2026, já a ler os documentos um a um e com a máquina muito mais ocupada (carga entre 24 e 48): 8,2 s ± 12% por 100 mil documentos, com 10 MB de memória.
+
+**Desde 30 de dezembro de 2026, também se leem [as folhas](#imprimir-um-documento), e isso custa cerca de 40% mais.** Medimos as duas versões à vez, com 20 mil documentos e a máquina ocupada (carga entre 21 e 29): 1,5 s e 1,6 s sem as folhas, 2,4 s e 1,9 s com elas. Com 100 mil, na mesma máquina, foram 10,5 s sem e cerca de 13 s com. A memória é a mesma. Quase todo o tempo a mais é o Postgres a ler as folhas: compará-las no programa leva 0,3 s por 100 mil.
 
 ### Exportar o SAF-T
 

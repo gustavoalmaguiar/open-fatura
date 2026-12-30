@@ -1321,6 +1321,7 @@ async fn a_note_has_what_the_invoice_had() {
         system_entry_date: note.system_entry_date.clone(),
         saved_at: note.saved_at,
         signature: note.signature.clone(),
+        sheet_hash: note.sheet_hash.clone(),
         content_hash: note.content_hash.clone(),
         lines: note.lines.clone(),
         ..it.invoice.clone()
@@ -1549,6 +1550,7 @@ async fn a_note_shows_that_its_invoice_is_gone() {
     assert_eq!(it.verify().await, Vec::<String>::new());
     let back = format!(
         "with l as (delete from document_lines where document_id = '{0}'),
+         s as (delete from document_sheets where document_id = '{0}'),
          d as (delete from documents where id = '{0}')
          update series set last_number = 1, last_saved_at = to_timestamp({1}) where code = 'A'",
         it.invoice.id, first.saved_at
@@ -1568,7 +1570,8 @@ async fn a_note_shows_that_its_invoice_is_gone() {
         }
         let gone = it.invoice.id;
         let back = format!(
-            "with d as (delete from documents where id = '{gone}')
+            "with s as (delete from document_sheets where document_id = '{gone}'),
+             d as (delete from documents where id = '{gone}')
              update series set last_number = 0, last_saved_at = null where code = '{code}'"
         );
         it.it.tamper(&back).await;

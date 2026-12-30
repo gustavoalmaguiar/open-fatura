@@ -6,6 +6,7 @@ use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
 use crate::receipt::{RECEIPT, changed_receipts};
 use crate::rows::Rows;
+use crate::sheet::{self, Facts, OfSeries, SheetProblem};
 use open_fatura_motor::{
     DocumentNumber, Notice, PublicKey, SeriesProblem, SeriesVerifier, SignatureError, SignedFields,
 };
@@ -115,6 +116,9 @@ impl Keys {
         }
     }
 }
+
+/// What is said of a sheet that isn't the one of its document, or that isn't there.
+pub(crate) const OTHER_SHEET: &str = "its sheet isn't the one that was issued";
 
 const MISMATCH: &str = "the signature doesn't match the document";
 
@@ -759,7 +763,7 @@ async fn check_everything(
 
 /// What the log says that there is, and isn't there. It's the only place that knows about the last document of a
 /// series, if the series also forgot it. And what was issued in a series that was closed.
-const LOGGED: [(&str, &str); 5] = [
+const LOGGED: [(&str, &str); 6] = [
     (
         "the log of the documents",
         "select 'the document ' || coalesce(min(a.document_id::text), '?')
@@ -819,6 +823,29 @@ const LOGGED: [(&str, &str); 5] = [
          order by 1 limit 1",
     ),
     (
+        "the sheets",
+        // Also one that was left without its document, which has the customer.
+        "select coalesce(i.document_number, 'the document ' || i.id, '?')
+             || ': its sheet isn''t the one that was issued'
+         from (
+             select d.document_number, coalesce(d.id, s.document_id) as id, d.sheet_hash, s.sheet,
+                 d.sheet_hash is null and not is_from_before_sheets(d.series_id, d.number)
+                     and not is_document_about_a_recovered_one(d.id) as needs_one
+             from (select * from documents where company_id = current_company()) d
+                 full join (select * from document_sheets where company_id = current_company()) s
+                     on s.document_id = d.id
+             union all
+             select r.document_number, coalesce(r.id, s.receipt_id), r.sheet_hash, s.sheet,
+                 r.sheet_hash is null and not is_from_before_sheets(r.series_id, r.number)
+                     and not is_receipt_about_a_recovered_one(r.id)
+             from (select * from receipts where company_id = current_company()) r
+                 full join (select * from receipt_sheets where company_id = current_company()) s
+                     on s.receipt_id = r.id
+         ) i
+         where i.sheet_hash is distinct from sheet_hash_of(i.sheet) or i.needs_one
+         order by 1 limit 1",
+    ),
+    (
         "the closed series",
         "select 'the document ' || i.document_number || ' was issued after its series was closed'
          from series s join (
@@ -841,7 +868,7 @@ async fn check_series(
 ) -> Result<(), sqlx::Error> {
     // Neither the code of the AT nor the scheme for VAT is signed, but every document has them.
     let series = sqlx::query(
-        "select s.id, s.kind, s.code, s.last_number, d.last_document, d.documents, d.of_another,
+        "select s.id, s.kind, s.code, s.training, s.certificate, s.last_number, d.last_document, d.documents, d.of_another,
              s.last_saved_at is not distinct from d.last_saved_at as same_time
          from series s cross join lateral (
              select coalesce(max(number), 0) as last_document, count(*) as documents,
@@ -886,6 +913,14 @@ pub(crate) fn name_of(series: &PgRow) -> String {
     format!("the series {} {}", text("kind"), text("code"))
 }
 
+pub(crate) fn of_series(series: &PgRow) -> Result<OfSeries, sqlx::Error> {
+    let certificate: i16 = series.try_get("certificate")?;
+    Ok(OfSeries {
+        is_training: series.try_get("training")?,
+        certificate: certificate.into(),
+    })
+}
+
 /// The first document of a series that was changed, or that is missing.
 async fn changed_document(
     keys: &Keys,
@@ -904,13 +939,16 @@ async fn changed_document(
             "the series {kind} {code} is at {last_number}, but its last document is {last_document}"
         )));
     }
+    let of = of_series(series)?;
     let mut verifier = SeriesVerifier::new(kind, code, 1);
     let (mut after, mut unknown, mut previous) = (0, BTreeSet::new(), None);
     while after < last_number {
         // By number and not by how many, which would sort the rest of the series each time and leave out what
         // is there twice. For `limit all`, see `Rows`.
-        let page = sqlx::query_scalar(
-            "select document_json(d) from documents d
+        let page = sqlx::query_as(
+            "select document_json(d), s.sheet from documents d
+                 left join document_sheets s
+                     on s.company_id = current_company() and s.document_id = d.id
              where d.company_id = current_company() and d.series_id = $1
                  and d.number > $2 and d.number <= $2 + $3
              order by d.number limit all",
@@ -921,16 +959,23 @@ async fn changed_document(
         .fetch(&mut *tx);
         let mut page = Rows::new(page);
         let mut is_empty = true;
-        while let Some(Json(document)) = page.next().await? {
+        while let Some((Json(document), sheet)) = page.next().await? {
+            let sheet: Option<String> = sheet;
             is_empty = false;
             let checked = match unknown.is_empty() {
                 true => check_next(keys, &mut verifier, &document),
                 // The chain can't go on, but each one still says if the one before was changed.
-                false => check(&document, previous.as_deref(), keys).map(drop),
+                false => check(&document, previous.as_deref(), keys),
             };
             previous = document["signature"].as_str().map(str::to_string);
             match checked {
-                Ok(()) => {}
+                Ok(document) => {
+                    let name = &document.document_number;
+                    let facts = Facts::of_document(&document, of);
+                    if let Some(why) = wrong_sheet(name, sheet, &facts) {
+                        return Ok(Some(why));
+                    }
+                }
                 Err(Problem::UnknownKey(version)) => {
                     if unknown.insert(version) {
                         let name = document["document_number"].as_str().unwrap_or_default();
@@ -967,28 +1012,39 @@ async fn changed_document(
         .then(|| format!("the series {kind} {code} doesn't have the time of its last document")))
 }
 
-fn check_next(keys: &Keys, verifier: &mut SeriesVerifier, document: &Value) -> Result<(), Problem> {
-    let document = &read(document).map_err(Problem::Changed)?;
+/// What is wrong with a sheet that is the one that its document says, but that nobody could have issued with it.
+pub(crate) fn wrong_sheet(name: &str, sheet: Option<String>, facts: &Facts<'_>) -> Option<String> {
+    let read = sheet::read(&sheet?, facts);
+    // The hash is something else to find ("the sheets"), and an older program can't read a newer one.
+    matches!(read, Err(SheetProblem::Changed)).then(|| format!("{name}: {OTHER_SHEET}"))
+}
+
+fn check_next(
+    keys: &Keys,
+    verifier: &mut SeriesVerifier,
+    document: &Value,
+) -> Result<Document, Problem> {
+    let document = read(document).map_err(Problem::Changed)?;
     let Some(key) = keys.get(&document.key_version) else {
-        return Err(keys.mismatch(document, MISMATCH));
+        return Err(keys.mismatch(&document, MISMATCH));
     };
     let signed = document
         .signed()
-        .ok_or_else(|| changed(document, "the total isn't a number"))?;
+        .ok_or_else(|| changed(&document, "the total isn't a number"))?;
     let notices = verifier
         .check(&signed, key)
         .map_err(|problem| match problem {
             SeriesProblem::Signature(SignatureError::Mismatch) => {
-                keys.mismatch(document, &problem.to_string())
+                keys.mismatch(&document, &problem.to_string())
             }
-            problem => changed(document, &problem.to_string()),
+            problem => changed(&document, &problem.to_string()),
         })?;
     keys.right().insert(document.key_version);
     // The other notices are normal, but nothing here starts a chain again.
     if notices.contains(&Notice::ChainRestarted) {
-        return Err(changed(document, "the chain of signatures is broken"));
+        return Err(changed(&document, "the chain of signatures is broken"));
     }
-    Ok(())
+    Ok(document)
 }
 
 /// A transaction that sees the company as it is now, even if others go on issuing.

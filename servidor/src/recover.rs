@@ -14,6 +14,7 @@ use sqlx::Row;
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::types::Json;
 use std::{error, fmt};
+use uuid::Uuid;
 
 /// What the duplicate says. Each field is as whoever has it in their hands wrote it (2.5.6), so that a mistake in the
 /// draft doesn't go in a document that can't change.
@@ -500,4 +501,23 @@ impl Issuer {
         }
         Ok(issued)
     }
+}
+
+/// Whether one of these was recovered. Then whatever has its number has no sheet yet (`is_document_about_a_recovered_one`).
+pub(crate) async fn has_recovered(
+    tx: &mut PgConnection,
+    documents: &[Uuid],
+) -> Result<bool, sqlx::Error> {
+    if documents.is_empty() {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "select exists (
+             select from documents
+             where company_id = current_company() and id = any($1) and recovers_number is not null
+         )",
+    )
+    .bind(documents)
+    .fetch_one(tx)
+    .await
 }

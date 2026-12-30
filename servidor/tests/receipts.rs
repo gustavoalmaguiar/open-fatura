@@ -2074,9 +2074,9 @@ async fn the_database_only_takes_a_receipt_of_now() {
     let key = it.it.signing.key_text();
     let issue = |saved_at: &str, more: &str| {
         format!(
-            "select issue_receipt(receipt_json(r) || jsonb_build_object('id', uuidv7(), 'number', 2,
+            "select issue_receipt_with_sheet(receipt_json(r) || jsonb_build_object('id', uuidv7(), 'number', 2,
                  'document_number', 'RG R/2', 'atcud', 'RGR000000-2', 'saved_at', {saved_at}) || '{more}',
-                 '{key}')
+                 '{key}', (select sheet from receipt_sheets where receipt_id = r.id))
              from receipts r"
         )
     };

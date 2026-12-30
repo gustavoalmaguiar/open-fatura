@@ -133,6 +133,7 @@ pub fn visible(character: char) -> Option<char> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -183,5 +184,36 @@ mod tests {
         let written = "Con\u{fb01}ança\tde\r\n5\u{3000}m²\u{200b}\u{202e}\u{7} 北 fim\u{85}";
         let page = on_paper(written, |it| it != '北');
         assert_eq!(page, "Confiança de 5 m² □ fim ");
+    }
+
+    /// A document that was issued with a letter has to be printed again with the same one (Despacho n.º 8632/2014,
+    /// 2.2.15). So these can only get more, and nobody takes one out of the file.
+    #[test]
+    fn no_letter_is_ever_taken_out() {
+        let first = include_str!("first-letters.txt").split_whitespace();
+        let mut count = 0;
+        for run in first {
+            let (from, to) = run.split_once('-').unwrap_or((run, run));
+            let [from, to] = [from, to].map(|it| u32::from_str_radix(it, 16).unwrap());
+            for character in (from..=to).filter_map(char::from_u32) {
+                assert!(can_print(character), "{:#06x}", u32::from(character));
+                count += 1;
+            }
+        }
+        assert_eq!(count, 6292);
+    }
+
+    /// Whoever draws does it again to what the server already did.
+    #[test]
+    fn doing_it_twice_changes_nothing() {
+        for character in '\0'..=char::MAX {
+            let once = on_paper(&format!("a{character}b\r\n"), can_print);
+            assert_eq!(
+                on_paper(&once, can_print),
+                once,
+                "{:#06x}",
+                u32::from(character)
+            );
+        }
     }
 }

@@ -10,12 +10,13 @@ use open_fatura_motor::{Decimal, IssuedDocument, PublicKey, SeriesVerifier, pars
 use open_fatura_servidor::{
     CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document,
     DocumentWarning as Warning, InvoiceAfter, IssueError, IssueRequest, IssuedReceipt, Issuer,
-    Keys, Producer, ReceiptError, ReceiptRequest, Session, SigningProgram, create_company,
+    Keys, Producer, Receipt, ReceiptError, ReceiptRequest, Session, SigningProgram, create_company,
 };
 use open_fatura_servidor_protocol::signing::{SignRequest, listen};
 use open_fatura_testes::{Signer, key_to_keep, serve};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
+use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -1443,8 +1444,71 @@ impl Setup {
         assert_eq!(self.company.run(&mut admin, sql).await.unwrap(), 1, "{sql}");
     }
 
+    /// Puts the right hash in a document or in a receipt that was changed, as someone who knows this code would. `one` is
+    /// `document` or `receipt`.
+    pub async fn hash_again(&self, admin: &mut PgConnection, one: &str, name: &str) {
+        let company = format!("set open_fatura.company_id = '{}'", self.company.id);
+        admin.execute(AssertSqlSafe(company)).await.unwrap();
+        let read = match one {
+            "document" => {
+                "select issued_json(id) -> 'document' from documents where document_number = $1"
+            }
+            _ => {
+                "select issued_receipt_json(id) -> 'receipt' from receipts where document_number = $1"
+            }
+        };
+        let read = sqlx::query_scalar(read).bind(name).fetch_one(&mut *admin);
+        let Json(content): Json<serde_json::Value> = read.await.unwrap();
+        let hash = match one {
+            "document" => document_hash(&serde_json::from_value(content).unwrap()),
+            _ => receipt_hash(&serde_json::from_value(content).unwrap()),
+        };
+        let write = format!(
+            "update {one}s set content_hash = '\\x{hash}' where document_number = '{name}';
+             update audit_log set details = details || '{{\"content_hash\": \"{hash}\"}}'
+                 where document_id = (select id from {one}s where document_number = '{name}')
+                     and details ? 'content_hash'"
+        );
+        let write = sqlx::raw_sql(AssertSqlSafe(write));
+        admin.execute(write).await.unwrap();
+    }
+
+    /// As if a document or a receipt was issued before there were sheets.
+    pub async fn is_from_before_sheets(&self, admin: &mut PgConnection, one: &str, name: &str) {
+        let id = format!("(select id from {one}s where document_number = '{name}')");
+        let gone = format!(
+            "delete from {one}_sheets where {one}_id = {id};
+             update {one}s set sheet_hash = null where id = {id};
+             insert into series_before_sheets
+                 select company_id, series_id, number from {one}s where id = {id}
+                 on conflict (company_id, series_id) do update set last_number = excluded.last_number"
+        );
+        let gone = sqlx::raw_sql(AssertSqlSafe(gone));
+        admin.execute(gone).await.unwrap();
+        self.hash_again(admin, one, name).await;
+    }
+
+    /// As if the series only had them after this document.
+    pub async fn had_no_sheets(&self, document: &Document) {
+        self.tamper(&format!(
+            "insert into series_before_sheets values ('{}', '{}', {})
+             on conflict (company_id, series_id) do update set last_number = excluded.last_number",
+            document.company_id, document.series_id, document.number
+        ))
+        .await;
+    }
+
     /// Changes a document and works out its new hash, as someone who knows this code would.
     pub async fn replace(&self, document: &mut Document) {
+        // As one from before this existed, which has no sheet either. A new one can't be like that.
+        if document.exact_amounts.is_none() && document.sheet_hash.take().is_some() {
+            let gone = format!(
+                "delete from document_sheets where document_id = '{}'",
+                document.id
+            );
+            self.tamper(&gone).await;
+            self.had_no_sheets(document).await;
+        }
         document.content_hash = String::new();
         let hash = Sha256::digest(serde_json::to_vec(document).unwrap());
         document.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -1455,6 +1519,7 @@ impl Setup {
             gross,
             taxes,
             exact_amounts,
+            sheet_hash,
             signature,
             key_version,
             content_hash,
@@ -1463,7 +1528,6 @@ impl Setup {
         let taxes = serde_json::to_string(taxes).unwrap();
         let exact = match exact_amounts {
             Some(exact) => exact.to_string(),
-            // As one from before this existed. A new one can't be like that.
             None => {
                 let mut admin = self.server.connect(ADMIN).await;
                 let drop = "alter table documents drop constraint if exists documents_are_exact";
@@ -1471,9 +1535,13 @@ impl Setup {
                 "null".into()
             }
         };
+        let sheet = match sheet_hash {
+            Some(hash) => format!("'{hash}'"),
+            None => "null".into(),
+        };
         self.tamper(&format!(
             "update documents set net = {net}, vat = {vat}, gross = {gross}, taxes = '{taxes}',
-                 exact_amounts = {exact},
+                 exact_amounts = {exact}, sheet_hash = {sheet},
                  signature = '{signature}',
                  key_version = {key_version},
                  content_hash = '\\x{content_hash}'
@@ -1522,6 +1590,11 @@ impl Setup {
         let last: sqlx::types::Json<Document> = self.company.get(&mut self.app, last).await;
         let mut document = last.0;
         let previous_signature = Some(document.signature.clone());
+        // They have no sheet either.
+        let mut admin = self.server.connect(ADMIN).await;
+        let before = "alter table documents disable trigger has_its_sheet";
+        admin.execute(before).await.unwrap();
+        document.sheet_hash = None;
         let begin = AssertSqlSafe(self.company.begin());
         self.app.execute(begin).await.unwrap();
         let now = "select to_char(now() at time zone 'Europe/Lisbon', 'YYYY-MM-DD\"T\"HH24:MI:SS'),
@@ -1581,13 +1654,16 @@ impl Setup {
         document.content_hash = String::new();
         let hash = Sha256::digest(serde_json::to_vec(&document).unwrap());
         document.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-        sqlx::query("select issue_document($1, $2::bytea)")
+        self.had_no_sheets(&document).await;
+        sqlx::query("select issue_document_with_sheet($1, $2::bytea, null)")
             .bind(sqlx::types::Json(&document))
             .bind(self.signing.key_text())
             .execute(&mut self.app)
             .await
             .unwrap();
         self.app.execute("commit").await.unwrap();
+        let after = "alter table documents enable trigger has_its_sheet";
+        admin.execute(after).await.unwrap();
         let right = format!(
             "update customers set name = replace(name, '{letters}', '') where id = '{}';
              update products set unit = replace(unit, '{letters}', '') where id = '{}'",
@@ -1622,13 +1698,16 @@ impl Setup {
     }
 }
 
-/// Saves a document without the application, some seconds away from now.
+/// Saves a document without the application, some seconds away from now, with the sheet that it had.
 pub fn saving(document: &Document, seconds: i64, signing: &Signing) -> String {
     let json = serde_json::to_string(document).unwrap();
     let key = signing.key_text();
     format!(
-        "select issue_document(jsonb_set('{json}', '{{saved_at}}',
-             to_jsonb(floor(extract(epoch from now()))::bigint + {seconds})), '{key}')"
+        "select issue_document_with_sheet(jsonb_set('{json}', '{{saved_at}}',
+             to_jsonb(floor(extract(epoch from now()))::bigint + {seconds})), '{key}', (
+                 select sheet from document_sheets where sheet_hash_of(sheet) = '{}' limit 1
+             ))",
+        document.sheet_hash.as_deref().unwrap_or_default()
     )
 }
 
@@ -1654,6 +1733,16 @@ pub fn document_hash(document: &Document) -> String {
     let content = Document {
         content_hash: String::new(),
         ..document.clone()
+    };
+    let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The same for a receipt.
+fn receipt_hash(receipt: &Receipt) -> String {
+    let content = Receipt {
+        content_hash: String::new(),
+        ..receipt.clone()
     };
     let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
