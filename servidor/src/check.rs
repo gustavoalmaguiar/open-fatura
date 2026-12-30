@@ -302,7 +302,7 @@ impl Issuer {
             .await?;
         // It has the shape of a signature, to see if the QR code has room for the rest.
         document.signature = format!("{}=", "A".repeat(171));
-        check_qr(&document, &totals)
+        check_qr(&document, &totals, series.mode)
     }
 }
 

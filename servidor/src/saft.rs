@@ -8,6 +8,7 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
 use crate::integrity::{Reach, check_snapshot, snapshot};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
+use crate::mode::Mode;
 use crate::receipt::{Receipt, ReceiptCancellation, ReceiptPayment, payments_in_saft};
 use crate::rows::Rows;
 use open_fatura_motor::saft::{self, ReceiptsSummary};
@@ -138,8 +139,11 @@ impl Issuer {
         {
             return Err(IssueError::NothingToExport);
         }
+        let mode = Mode::of_company(&mut tx).await?;
         let partial = Partial::create(path, scope.id)?;
-        let (documents, receipts) = self.write_saft(&mut tx, &scope, &partial.file).await?;
+        let (documents, receipts) = self
+            .write_saft(&mut tx, mode, &scope, &partial.file)
+            .await?;
         drop(tx);
 
         // Before the file has its name, so that there is never one that isn't in the log.
@@ -184,10 +188,11 @@ impl Issuer {
     async fn write_saft(
         &self,
         tx: &mut PgConnection,
+        mode: Mode,
         scope: &Scope,
         file: &File,
     ) -> Result<(u64, u64), IssueError> {
-        let producer = &self.producer;
+        let producer = mode.issuer(&self.producer);
         // The slash separates the two names (1.16).
         let product_id = format!("open-fatura/{}", producer.name.replace('/', "-"));
         let header = Header {
@@ -205,10 +210,10 @@ impl Issuer {
             end_date: &scope.end_date,
             date_created: &scope.today,
             producer_nif: &producer.nif,
-            certificate: CERTIFICATE,
+            certificate: mode.certificate(),
             product_id: &product_id,
             product_version: env!("CARGO_PKG_VERSION"),
-            comment: comment(CERTIFICATE),
+            comment: comment(mode.certificate()),
         };
         let mut saft = SaftWriter::new(BufWriter::new(file), &header)?;
         write_customers(tx, scope, &mut saft).await?;
@@ -237,9 +242,6 @@ impl Issuer {
         Ok((documents, receipts))
     }
 }
-
-/// The program has none yet (docs/duvidas-at.md, 6.6).
-const CERTIFICATE: u16 = 0;
 
 /// The file can get to someone who never saw the screen, such as an accountant or the AT. It's what the screen says
 /// too (docs/contrato.md).

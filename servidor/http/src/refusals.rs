@@ -26,6 +26,10 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::DraftDeleted => Code::DraftDeleted.into(),
         IssueError::SeriesClosed => Code::SeriesClosed.into(),
         IssueError::NoProducer => Code::NoProducer.into(),
+        IssueError::SeriesBeforeCertificate => Code::SeriesBeforeCertificate.into(),
+        IssueError::OnlyTraining => {
+            Failure::internal("this version only has series for training, without a certificate")
+        }
         // Only issuing gives these two. Asking again changes nothing: it's in the installation.
         IssueError::KeyReused => Failure::from(Code::KeyReused)
             .because("the key of the signing program has the version of another key"),
@@ -411,6 +415,20 @@ mod tests {
             let said = format!("{:?}", refused(error, Uuid::nil()));
             assert_eq!(said.contains("the original has"), is_about_lists, "{said}");
             assert!(!said.contains(why), "{said}");
+        }
+    }
+
+    /// Whoever is issuing can do something about the first one. The other is a series that this version doesn't know.
+    #[test]
+    fn a_series_from_before_the_certificate_says_what_to_do() {
+        for (error, expected) in [
+            (
+                IssueError::SeriesBeforeCertificate,
+                Code::SeriesBeforeCertificate,
+            ),
+            (IssueError::OnlyTraining, Code::InternalError),
+        ] {
+            assert_eq!(refused(error, Uuid::nil()).problem.code, expected);
         }
     }
 
