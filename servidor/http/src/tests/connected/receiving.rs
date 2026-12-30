@@ -385,6 +385,27 @@ async fn the_same_money_again_needs_confirmation() {
 }
 
 /// It says what the law says, and whoever knows that it's right goes on.
+/// Both can be right, so nobody has to confirm it. After issuing, a mistake takes cancelling the receipt.
+#[tokio::test]
+async fn tax_withheld_and_waived_is_told_and_not_asked() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let invoice = it.it.issue().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut body = it.body(&[(invoice.id, "10")], "10");
+    body["waives_withholding"] = json!(true);
+    body["withholdings"] = json!([{
+        "document_id": invoice.id, "kind": "IRS", "description": "Artigo 101.º do CIRS", "amount": "2",
+    }]);
+    let id = Uuid::now_v7();
+    let got = ana.ask_about(Request::CheckReceipt, id, body.clone()).await;
+    let check = got.answers(Request::CheckReceipt);
+    let expected = [("withheld_and_waived", "/waives_withholding")];
+    assert_eq!(told(&check["warnings"]), expected);
+    assert_eq!(check["to_confirm"], json!([]));
+    issue(&mut ana, id, body).await.did(Request::IssueReceipt);
+}
+
 #[tokio::test]
 async fn cash_in_a_large_sale_can_be_confirmed() {
     let server = Connected::usual().await;

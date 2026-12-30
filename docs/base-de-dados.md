@@ -171,7 +171,7 @@ A segunda e a terceira são escolha nossa, e veem só os últimos 200 documentos
 
 **No SAF-T** vão `Payment` e `WithholdingTax`, e o total não muda. Uma anulada sai igual, só com o estado `A` ([pergunta 2798](fontes-da-lei.md)). No código QR, o que se reteve vai no campo `P`.
 
-**Retenção e dispensa na mesma fatura-recibo** só combinam se uma parte tiver outra regra ([Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 1). O reembolso de despesas dispensa-se sozinho (alínea b)), e as comissões pela intermediação de contratos nunca se dispensam (alínea a)). O programa avisa (`withheld_and_waived`), não impede, e o papel põe "Na parte restante:" antes da frase da lei. Um recibo ainda não faz nenhuma das duas coisas.
+**Retenção e dispensa na mesma fatura-recibo** só combinam se uma parte tiver outra regra ([Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 1). O reembolso de despesas dispensa-se sozinho (alínea b)), e as comissões pela intermediação de contratos nunca se dispensam (alínea a)). O programa avisa (`withheld_and_waived`), não impede, e o papel põe "Na parte restante:" antes da frase da lei. Um recibo faz as duas coisas da mesma maneira. Só os recibos de antes de haver [folha](#imprimir-um-documento) continuam sem essas três palavras, também na 2.ª via, porque o original pode já ter saído sem elas.
 
 **No papel** lê-se "Pago" e o dia, e "Nada a pagar". Com retenção não se escreve a segunda parte, porque o cliente ainda tem de entregar ao Estado o que reteve. Nunca diz "Este documento não serve de fatura", que é só dos recibos.
 
