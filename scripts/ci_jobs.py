@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Divides the tests between the jobs of .github/workflows/motor.yml and screens.yml, without losing any.
+"""Divides the tests between the jobs of .github/workflows/motor.yml, screens.yml and other-browsers.yml, without losing any.
 
 Usage: scripts/ci_jobs.py test JOB [ARGUMENT ...]   runs the tests of that job. The arguments go to
                                                     the test programs, such as --list
@@ -10,6 +10,9 @@ Usage: scripts/ci_jobs.py test JOB [ARGUMENT ...]   runs the tests of that job. 
                                                     what changed. In the way that GitHub reads it
        scripts/ci_jobs.py journey FILE              runs one of them, with what is already built
        scripts/ci_jobs.py screens                   fails unless all of those passed. For the job `Screens`
+       scripts/ci_jobs.py browser TURN              which browser that number of a night is for
+       scripts/ci_jobs.py night TURN                runs every file in it, one after the other. Fails at the
+                                                    end if one of them did
 
 Every package of the workspace has to be in one job, or all of them fail. For GitHub, a job that is
 skipped counts as a success:
@@ -51,6 +54,10 @@ OPTIONS = {"lib": "--lib", "bin": "--bins", "example": "--examples"}
 SHARED = ["claims", "place"]
 # The one that starts where nobody has been yet.
 EMPTY = ["first-invoice"]
+# The ones that people have and that a pull request doesn't run in. One a night: each takes a machine for about an hour.
+NIGHTS = ["firefox", "webkit"]
+# In seconds, for a file that hangs not to take the time of the next ones. The longest takes some fifteen minutes.
+LONGEST = "2400"
 # Only text, or another workflow. Whatever isn't here can break a screen, so a new folder is never forgotten.
 CANNOT_BREAK = re.compile(r"docs/|[^/]+\.md$|LICENSE$|\.claude/|\.github/(?!workflows/screens\.yml$)")
 
@@ -132,11 +139,39 @@ def journeys_to_run(event):
     return journeys()
 
 
-def journey(name):
+def journey(name, browser=None):
     """The command for one file of journeys, with a server of its own."""
-    empty = ["--empty"] if name in EMPTY else []
+    options = ["--empty"] if name in EMPTY else []
+    # It doesn't keep the session without it.
+    options += ["--https"] if browser == "webkit" else []
     test = ["node", "--test", "--test-concurrency=1", "--test-reporter=spec", f"web/browser/{name}.ts"]
-    return ["scripts/try-screens.py", "--built", *empty, "--", *test]
+    return ["scripts/try-screens.py", "--built", *options, "--", *test]
+
+
+def browser_of(turn):
+    """By the number of the run, so that a night that GitHub skips loses none."""
+    return NIGHTS[int(turn) % len(NIGHTS)]
+
+
+def night(turn):
+    """All of them, also after one fails: nobody is there to run the others."""
+    browser = browser_of(turn)
+    failed = os.environ.get("OPEN_FATURA_FAILED")
+    lines = [f"In {browser}, as Playwright brings it:", ""]
+    code = 0
+    for name in journeys():
+        print(f"+ {name}, in {browser}", flush=True)
+        environment = {**os.environ, "OPEN_FATURA_BROWSER": browser}
+        if failed:
+            environment["OPEN_FATURA_FAILED"] = str(Path(failed) / name)
+        result = subprocess.run(["timeout", LONGEST, *journey(name, browser)], cwd=ROOT, env=environment).returncode
+        code = code or int(result != 0)
+        lines.append(f"- {name}: {'passed' if result == 0 else 'took too long' if result == 124 else 'FAILED'}")
+    print("\n".join(lines), flush=True)
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page:
+            page.write("\n".join(lines) + "\n")
+    return code
 
 
 def screens_not_passed(needs):
@@ -197,6 +232,11 @@ def main(arguments):
         return 0
     elif len(arguments) == 2 and arguments[0] == "journey" and arguments[1] in journeys():
         return subprocess.run(journey(arguments[1]), cwd=ROOT).returncode
+    elif len(arguments) == 2 and arguments[0] in ("browser", "night") and arguments[1].isdigit():
+        if arguments[0] == "night":
+            return night(arguments[1])
+        print(browser_of(arguments[1]))
+        return 0
     elif len(arguments) > 1 and arguments[0] == "test" and arguments[1] in [*PACKAGES, *APART]:
         workspace = read_workspace()
         problems = misplaced(workspace)

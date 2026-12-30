@@ -33,6 +33,7 @@ EVENTS = {
     "codeql.yml": ["pull_request", "push", "schedule"],
     "install-guide.yml": ["pull_request", "push"],
     "motor.yml": ["pull_request", "push", "workflow_call"],
+    "other-browsers.yml": ["schedule", "workflow_dispatch"],
     "repository.yml": ["pull_request", "push"],
     "sabotage-branch.yml": ["workflow_dispatch"],
     "sabotages.yml": ["schedule", "workflow_dispatch"],
@@ -43,6 +44,7 @@ MAIN = "    branches: [main]"
 # The names of their jobs, which can't be the ones of a job of a pull request.
 WITHOUT_A_PULL_REQUEST = {
     "by-hand.yml": ["By hand", "By hand, the screens"],
+    "other-browsers.yml": ["The journeys in another browser"],
     "sabotage-branch.yml": [
         "Choose them",
         "Break them (${{ matrix.job.number }})",
@@ -362,6 +364,42 @@ class Screens(unittest.TestCase):
                 ["scripts/try-screens.py", "--built", "--empty", "--", *node, "web/browser/first-invoice.ts"],
             ],
         )
+
+    def test_a_night_runs_every_file_in_one_browser_and_the_next_one_in_the_other(self):
+        self.assertEqual([ci_jobs.browser_of(turn) for turn in ("1", "2", "3")], ["webkit", "firefox", "webkit"])
+        for turn, browser, https in [("4", "firefox", []), ("5", "webkit", ["--https"])]:
+            with TemporaryDirectory() as folder, mock.patch.object(ci_jobs.subprocess, "run") as run:
+                page = Path(folder) / "page"
+                # The second one fails and the third one hangs. The others still run, and the night fails.
+                run.side_effect = [mock.Mock(returncode=code) for code in [0, 1, 124, *[0] * (len(ci_jobs.journeys()) - 3)]]
+                asked = {"GITHUB_STEP_SUMMARY": str(page), "OPEN_FATURA_FAILED": "/failed"}
+                with mock.patch.dict(os.environ, asked), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(ci_jobs.main(["night", turn]), 1)
+                names = ci_jobs.journeys()
+                self.assertEqual([call.args[0][-1] for call in run.call_args_list], [f"web/browser/{name}.ts" for name in names])
+                for call, name in zip(run.call_args_list, names):
+                    empty = ["--empty"] if name in ci_jobs.EMPTY else []
+                    self.assertEqual(call.args[0][:2], ["timeout", ci_jobs.LONGEST])
+                    self.assertEqual(call.args[0][2 : call.args[0].index("--")], ["scripts/try-screens.py", "--built", *empty, *https])
+                    self.assertEqual(call.kwargs["env"]["OPEN_FATURA_BROWSER"], browser)
+                    self.assertEqual(call.kwargs["env"]["OPEN_FATURA_FAILED"], f"/failed/{name}")
+                said = page.read_text()
+                for line in [browser, f"- {names[0]}: passed", f"- {names[1]}: FAILED", f"- {names[2]}: took too long"]:
+                    self.assertIn(line, said)
+        with mock.patch.object(ci_jobs.subprocess, "run", return_value=mock.Mock(returncode=0)):
+            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": os.devnull}), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ci_jobs.main(["night", "6"]), 0)
+        # Without a number nobody knows whose night it is.
+        self.assertEqual(ci_jobs.main(["night", ""]), ci_jobs.__doc__)
+
+    def test_the_night_takes_the_browser_that_it_runs_in_and_has_time_for_all(self):
+        text = WORKFLOWS["other-browsers.yml"]
+        self.assertNotIn("continue-on-error", text)
+        self.assertIn('install --with-deps "$(scripts/ci_jobs.py browser "$TURN")"', text)
+        self.assertIn('run: scripts/ci_jobs.py night "$TURN"', text)
+        job, step = [int(it) for it in re.findall(r"timeout-minutes: (\d+)", text)]
+        # A job without time left ends as cancelled, and not as a failure.
+        self.assertGreater(job, step)
 
     def test_nothing_hides_a_failure(self):
         text = WORKFLOWS["screens.yml"]
