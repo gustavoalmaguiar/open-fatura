@@ -1,0 +1,41 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000002/emails",
+  "revision": null,
+  "query": null,
+  "body": {
+    "id": "01980000-0000-7000-f000-000000000003",
+    "fingerprint": "9f2c000000000000000000000000000000000000000000000000000000000000",
+    "address_confirmed": false
+  },
+  "status": 200,
+  "answer": {
+    "fingerprint": "51ab000000000000000000000000000000000000000000000000000000000000",
+    "next": {
+      "to": "geral@empresa.example",
+      "is_test": true,
+      "revision": 2,
+      "is_new_address": false,
+      "is_original": false,
+      "from_name": "Empresa de Exemplo, Lda.",
+      "from": "faturas@alojamento.example",
+      "reply_to": "geral@empresa.example",
+      "subject": "Recibo RG FORMACAO/2, de Empresa de Exemplo, Lda.",
+      "text": "Bom dia,\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n"
+    },
+    "problems": [],
+    "sent": [
+      {
+        "id": "01980000-0000-7000-f000-000000000003",
+        "to": "geral@empresa.example",
+        "revision": 2,
+        "user_code": "ana",
+        "at": 1798452960,
+        "is_original": true,
+        "outcome": "unknown",
+        "refused": null,
+        "mistake": null
+      }
+    ],
+    "may_have_been_sent": false
+  }
+}

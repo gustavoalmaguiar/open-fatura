@@ -1,0 +1,28 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/emails/01980000-0000-7000-f000-000000000002/erase",
+  "revision": null,
+  "query": null,
+  "body": {
+    "before_the_day": true
+  },
+  "status": 200,
+  "answer": {
+    "id": "01980000-0000-7000-f000-000000000002",
+    "to": null,
+    "revision": 2,
+    "user_code": "ana",
+    "at": 1798453020,
+    "is_original": true,
+    "outcome": "accepted",
+    "refused": null,
+    "mistake": {
+      "user_code": "chefe",
+      "at": 1798456560,
+      "erase_from": "2029-12-28",
+      "erased": {
+        "user_code": "chefe",
+        "at": 1798460160
+      }
+    }
+  }
+}

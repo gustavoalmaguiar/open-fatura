@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "email_changed",
+  "detail": "Alguma coisa mudou desde que abriu esta mensagem: o documento, o endereço, o texto ou o que já seguiu. Nada foi enviado agora. Veja outra vez antes de enviar.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

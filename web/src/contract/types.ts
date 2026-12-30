@@ -159,6 +159,7 @@ export type Code = "invalid_request"
   | "year_takes_too_long"
   | "already_replaced"
   | "replacement_changed"
+  | "email_changed"
   | "draft_deleted"
   | "draft_issued"
   | "changed_meanwhile"
@@ -642,6 +643,33 @@ export type DocumentCustomer = {
 };
 
 /**
+ * What the screen shows before sending a document or a receipt, and what was already sent of it.
+ */
+export type DocumentEmails = {
+  /**
+   * Of `next` and of `sent`, as they are here. It goes back in `SendByEmail`.
+   */
+  fingerprint: string,
+  /**
+   * What would go now. `null` if it can't, and then `problems` says why.
+   */
+  next: NextEmail | null,
+  /**
+   * Everything that keeps it from going. Each one is another thing to do.
+   */
+  problems: Array<FieldProblem>,
+  /**
+   * The first one comes first.
+   */
+  sent: Array<SentEmail>,
+  /**
+   * A copy of the database was put back after this document was issued, so someone may have sent it and it isn't in
+   * `sent`. The screen says so, also when `sent` is empty.
+   */
+  may_have_been_sent: boolean,
+};
+
+/**
  * `InvoiceType` in SAF-T.
  */
 export type DocumentKind = "FT"
@@ -1030,6 +1058,36 @@ export type EmailAnswer = "not_asked"
   | "writing"
   | "contract";
 
+export type EmailMistake = {
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
+  /**
+   * From this day on, the address has to be erased. It's only kept to know who got it (docs/base-de-dados.md).
+   */
+  erase_from: Day,
+  erased: ErasedAddress | null,
+};
+
+export type EmailOutcome = "sending"
+  | "accepted"
+  | "refused"
+  | "unknown";
+
+/**
+ * Why something didn't go, and who can do something about it.
+ */
+export type EmailRefusal = {
+  because: RefusedBecause,
+  /**
+   * In Portuguese, for whoever manages the program. It has the codes of the mail server and never its words, which
+   * nobody can trust.
+   */
+  detail: string,
+};
+
 /**
  * The equity of the last balance that was approved, against half of the capital.
  */
@@ -1044,6 +1102,24 @@ export type EraseCustomerEmail = {
    */
   revision: number,
   because: ErasedBecause,
+};
+
+/**
+ * Erases the address of something that went to the wrong person.
+ */
+export type EraseSentAddress = {
+  /**
+   * The person knows that it's before `erase_from`, and that nobody will know who got it.
+   */
+  before_the_day: boolean,
+};
+
+export type ErasedAddress = {
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
 };
 
 /**
@@ -1221,7 +1297,22 @@ export type FieldCode = "required"
   | "capital_changed"
   | "repeated_registration"
   | "unknown_registration"
-  | "too_many_registrations";
+  | "too_many_registrations"
+  | "no_mail_server"
+  | "company_without_email"
+  | "company_email_from_a_copy"
+  | "no_customer_record"
+  | "customer_without_email"
+  | "customer_not_asked"
+  | "customer_refused"
+  | "email_from_a_copy"
+  | "cancelled_is_not_sent"
+  | "recovered_is_not_sent"
+  | "still_sending"
+  | "being_sent"
+  | "address_not_confirmed"
+  | "not_a_mistake"
+  | "too_soon_to_erase";
 
 /**
  * One thing to correct, or to look at.
@@ -1587,6 +1678,46 @@ export type NewRevision = {
  * with a [`Secret`], it never shows in a log.
  */
 export type NewSecret = string;
+
+/**
+ * The screen shows the address in full, beside the name of the customer. Nobody writes it here: it comes from the record.
+ */
+export type NextEmail = {
+  to: string,
+  /**
+   * It's a training document, so `to` is the email of the company and never the one of the customer. The button says that
+   * it sends a test, and where to. Everything else is asked for as if it were going to the customer. The server decides
+   * it, and no request can say otherwise.
+   */
+  is_test: boolean,
+  /**
+   * Of the email of the customer, as in `CustomerEmail`.
+   */
+  revision: number,
+  /**
+   * Nothing was ever sent to this customer at this address, so whoever sends it has to say that it's right.
+   */
+  is_new_address: boolean,
+  /**
+   * Whether the PDF would be the original. If not, it says that it's a second copy.
+   */
+  is_original: boolean,
+  /**
+   * What the customer sees as the sender: the name of the company, with the address of whoever runs the program. It isn't
+   * the one of the company, or the mail server of the customer could take it for someone pretending to be it.
+   */
+  from_name: string,
+  from: string,
+  /**
+   * Where the answers go: the email of the company.
+   */
+  reply_to: string,
+  subject: string,
+  /**
+   * As the customer reads it. The PDF goes with it.
+   */
+  text: string,
+};
 
 /**
  * How a line changes.
@@ -2307,6 +2438,11 @@ export type RedeemedCode = {
   login: string,
 };
 
+export type RefusedBecause = "address"
+  | "later"
+  | "message"
+  | "installation";
+
 /**
  * A number that the law wants to see next to who does some trade.
  */
@@ -2722,6 +2858,56 @@ export type Search = {
  * have one: the only thing that an answer gives like this is a [`NewSecret`].
  */
 export type Secret = string;
+
+export type SendByEmail = {
+  /**
+   * The screen chooses it when the person asks to send, and keeps it until it knows what happened. Asking again with the
+   * same one never sends another: it only says what happened to that one, whatever changed since then. To try again
+   * after `refused` or `unknown`, it chooses another.
+   */
+  id: string,
+  /**
+   * `DocumentEmails::fingerprint`, of what the person saw.
+   */
+  fingerprint: string,
+  /**
+   * The person said that the address is right. Only needed with `is_new_address`.
+   */
+  address_confirmed: boolean,
+};
+
+/**
+ * Something that someone sent, or tried to. The PDF and the text aren't kept.
+ */
+export type SentEmail = {
+  /**
+   * The one that the screen chose.
+   */
+  id: string,
+  /**
+   * `null` if it was `erased`.
+   */
+  to: string | null,
+  /**
+   * Of the email of the customer that counted then, with what they had answered.
+   */
+  revision: number,
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
+  is_original: boolean,
+  outcome: EmailOutcome,
+  /**
+   * Only with `refused`.
+   */
+  refused: EmailRefusal | null,
+  /**
+   * Someone said that it went to the wrong person.
+   */
+  mistake: EmailMistake | null,
+};
 
 export type Series = {
   id: string,

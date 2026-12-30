@@ -1,0 +1,55 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000001/emails",
+  "revision": null,
+  "query": null,
+  "body": {
+    "id": "01980000-0000-7000-f000-000000000002",
+    "fingerprint": "9f2c000000000000000000000000000000000000000000000000000000000000",
+    "address_confirmed": true
+  },
+  "status": 200,
+  "answer": {
+    "fingerprint": "51ab000000000000000000000000000000000000000000000000000000000000",
+    "next": {
+      "to": "geral@empresa.example",
+      "is_test": true,
+      "revision": 2,
+      "is_new_address": false,
+      "is_original": false,
+      "from_name": "Empresa de Exemplo, Lda.",
+      "from": "faturas@alojamento.example",
+      "reply_to": "geral@empresa.example",
+      "subject": "Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
+      "text": "Bom dia,\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n"
+    },
+    "problems": [],
+    "sent": [
+      {
+        "id": "01980000-0000-7000-f000-000000000001",
+        "to": "geral@empresa.example",
+        "revision": 2,
+        "user_code": "ana",
+        "at": 1798452960,
+        "is_original": true,
+        "outcome": "refused",
+        "refused": {
+          "because": "address",
+          "detail": "O servidor de email não aceitou o endereço do cliente (código 550 5.1.1)."
+        },
+        "mistake": null
+      },
+      {
+        "id": "01980000-0000-7000-f000-000000000002",
+        "to": "geral@empresa.example",
+        "revision": 2,
+        "user_code": "ana",
+        "at": 1798453020,
+        "is_original": true,
+        "outcome": "accepted",
+        "refused": null,
+        "mistake": null
+      }
+    ],
+    "may_have_been_sent": false
+  }
+}

@@ -31,6 +31,7 @@ export const whoActs: Record<Code, Who> = {
   draft_changed: 'person',
   receipt_changed: 'person',
   replacement_changed: 'person',
+  email_changed: 'person',
   needs_confirmation: 'person',
   series_closed: 'person',
   series_before_certificate: 'installation',
