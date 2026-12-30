@@ -161,6 +161,10 @@ textarea.input {
   gap: 0 24px;
 }
 
+.radios.down > div {
+  display: grid;
+}
+
 /* More than one thing can be wrong with the same answer */
 .radios .note .error {
   display: block;
@@ -333,7 +337,7 @@ textarea.input {
 .notice li + li {
   margin-top: 8px;
 }
-.notice .button {
+.notice .button:not(.danger) {
   color: var(--text);
 }
 .notice .soft {

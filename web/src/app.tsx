@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { CompanyGate } from './company/place.tsx'
+import { DataScreen } from './company/data.tsx'
+import { KindScreen } from './company/data-kind.tsx'
+import { NameScreen } from './company/data-name.tsx'
+import { RegistrationScreen } from './company/data-registration.tsx'
 import { Home } from './company/home.tsx'
 import { CorrectScreen } from './correct/correct.tsx'
 import { DocumentScreen } from './document/document.tsx'
@@ -61,6 +65,10 @@ function Inside() {
       return <PeopleScreen />
     case 'invite':
       return <InviteScreen />
+    case 'company_data':
+      if (route.part === 'name') return <NameScreen />
+      if (route.part === 'kind') return <KindScreen />
+      return route.part === 'registration' ? <RegistrationScreen key={route.line} line={route.line} /> : <DataScreen />
     case 'replace':
       return <ReplaceScreen key={route.invoice} {...route} />
     case 'person':

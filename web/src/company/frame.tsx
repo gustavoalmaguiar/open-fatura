@@ -30,6 +30,7 @@ export function Frame({ children }: { children: ReactNode }) {
             label={t.account.label(login)}
             onOpen={lookAgain}
             actions={[
+              { label: t.data.title, run: () => go({ at: 'company_data', company, part: null }) },
               ...(role === 'admin' ? [{ label: t.people.title, run: () => go({ at: 'people', company }) }] : []),
               { label: t.account.change, run: () => go({ at: 'companies' }) },
               { label: t.account.source, href: SOURCE },

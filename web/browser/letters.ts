@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
-import type { Document, DraftCheck } from '../src/contract/types.ts'
+import type { Company, Document, DraftCheck } from '../src/contract/types.ts'
 import { close, first, hiddenByBars, home, lineOf, login, noLetters, others, password, Someone } from './place.ts'
 
 after(close)
@@ -52,7 +52,16 @@ for (const [letters, size] of [[24, 'desk'], [32, 'desk'], [24, 'phone']] as con
     const { body } = await someone.ask<DraftCheck>('POST', `${someone.company}/drafts/${id}/check`)
     const issued = await someone.ask<Document>('POST', `${someone.company}/drafts/${id}/issue`, { fingerprint: body.fingerprint, confirmed: body.to_confirm })
     assert.equal(issued.status, 200, JSON.stringify(issued.body))
+    // With all that a company can have to say.
+    const it = (await someone.ask<Company>('GET', someone.company)).body
+    const particulars = {
+      ...it.particulars, registry: 'Lisboa', capital: '1250000.00', paid_in: '1000000.00', equity: { half_or_less: '-12345.67' }, in_liquidation: true,
+      registrations: [{ activity: { local_lodging: 'Casa do Exemplo' }, number: '12345/AL' }, { activity: { producer: 'electrical_equipment' }, number: 'PT01000000' }],
+    }
+    const said = await someone.ask('PUT', `${someone.company}/particulars`, { particulars, confirms_equity: false }, { 'If-Match': `"${it.revision}"` })
+    assert.equal(said.status, 200, JSON.stringify(said.body))
     for (const [path, name] of [
+      ['dados', '180-dados'], ['dados/nome-e-morada', '181-dados-nome'], ['dados/tipo', '182-dados-tipo'], ['dados/licenca?linha=2', '183-dados-licenca'],
       [`documentos/${id}`, '133-documento'], [`documentos/${id}/corrigir?porque=preco`, '134-corrigir'], [`recibos/${randomUUID()}/registar?de=${id}`, '135-registar'],
       ['falta-recibo', '136-falta-recibo'], ['saft', '137-saft'], ['pessoas', '138-pessoas'], ['pessoas/convidar', '139-convidar'],
     ] as const) {
