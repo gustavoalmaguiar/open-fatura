@@ -10,6 +10,7 @@ import { CancelReceiptScreen } from './receive/cancel-receipt.tsx'
 import { SaftScreen } from './export/saft.tsx'
 import { InviteScreen } from './people/invite.tsx'
 import { PeopleScreen } from './people/people.tsx'
+import { PersonScreen } from './people/person.tsx'
 import { OutstandingScreen } from './receive/outstanding.tsx'
 import { ReceiptScreen } from './receive/receipt.tsx'
 import { ReceiveScreen } from './receive/receive.tsx'
@@ -59,6 +60,8 @@ function Inside() {
       return <PeopleScreen />
     case 'invite':
       return <InviteScreen />
+    case 'person':
+      return <PersonScreen key={route.id} id={route.id} />
     default:
       return null
   }

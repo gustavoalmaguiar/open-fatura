@@ -12,29 +12,30 @@ import { Title } from '../parts/title.tsx'
 import { addressOf } from '../route.ts'
 import { t } from '../texts/index.ts'
 
-export type Given = { code: NewCode; name: string; role: Role }
+export type Given = { code: NewCode; name: string; for: Role | 'recovery' }
 
 /** `inviter`: the name of whoever is inviting, as the person who gets this knows them. */
 export function GivenCode({ given, inviter, onDone }: { given: Given; inviter: string; onDone: () => void }) {
   const { company, details } = usePlaceOf()
-  const { code, name, role } = given
+  const { code, name, for: use } = given
+  const isRecovery = use === 'recovery'
   useAskBeforeLeaving(() => true)
   const text = t.given
   const address = location.origin + addressOf({ at: 'code', company })
   const until = t.moment(dayOf(code.ends_at, details.time_zone), t.hour(code.ends_at, details.time_zone))
-  const letter = text.letter({
+  const letter = (isRecovery ? text.recovery : text.letter)({
     inviter,
     company: details.name,
     address,
     everyCompany: location.origin + addressOf({ at: 'sign_in' }),
     code: code.code,
     until,
-    isReader: role === 'reader',
+    isReader: use === 'reader',
     isTraining: details.training,
   })
   return (
     <main className="page narrow">
-      <Title>{text.title(name)}</Title>
+      <Title>{isRecovery ? text.recoveryTitle(name) : text.title(name)}</Title>
       <Notice title={text.onlyNow}>
         <p>{text.onlyFor}</p>
       </Notice>
@@ -63,7 +64,7 @@ export function GivenCode({ given, inviter, onDone }: { given: Given; inviter: s
           {text.done}
         </Button>
       </p>
-      <p className="soft">{text.wrongPerson}</p>
+      <p className="soft">{isRecovery ? text.recoveryWrongPerson : text.wrongPerson}</p>
     </main>
   )
 }

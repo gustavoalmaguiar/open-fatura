@@ -177,10 +177,17 @@ h2.second {
 }
 .invite {
   display: grid;
+  /* A long name doesn't make it wider than the phone. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
+  overflow-wrap: anywhere;
+}
+.invite .button {
+  max-width: 100%;
 }
 section.invite {
   gap: 8px;
+  margin-top: 16px;
 }
 .given {
   display: grid;
