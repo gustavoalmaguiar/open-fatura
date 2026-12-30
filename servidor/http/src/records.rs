@@ -4,13 +4,14 @@
 use crate::answer::{Answer, Failure};
 use crate::asked::{Asked, Revision};
 use crate::documents::named;
+use crate::proposals::source;
 use crate::refusals::{fields, refused, refused_record};
 use axum::http::StatusCode;
 use open_fatura_servidor::{
     CustomerContent, Found, Issuer, ProductContent, SavedCustomer, SavedProduct, UsualTerms,
 };
 use open_fatura_servidor_contract as contract;
-use open_fatura_servidor_contract::{Code, Decimal, Search};
+use open_fatura_servidor_contract::{Code, Day, Decimal, KnownVat, Search};
 
 /// How many come in a page, if nobody says it.
 pub(crate) const USUAL_PAGE: u8 = 50;
@@ -117,12 +118,24 @@ fn saved_customer(mut saved: SavedCustomer) -> contract::SavedCustomer {
 }
 
 pub(crate) async fn list_products(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
-    let Search { q, after, limit } = asked.query()?;
+    let contract::ListProducts {
+        q,
+        vat_category,
+        after,
+        limit,
+    } = asked.query()?;
+    let vat = vat_category
+        .map(|it| match it {
+            KnownVat::Unknown => Ok(None),
+            known => name_of(&known).map(Some),
+        })
+        .transpose()?;
+    let vat = vat.as_ref().map(Option::as_deref);
     let (company, session) = (asked.company()?, asked.session()?);
     let limit = limit.unwrap_or(USUAL_PAGE).into();
     let (search, after) = (q.as_deref(), after.as_deref());
     let page = issuer
-        .list_products(company, session, search, after, limit)
+        .list_products(company, session, search, vat, after, limit)
         .await;
     let Found {
         items,
@@ -135,6 +148,21 @@ pub(crate) async fn list_products(issuer: &Issuer, asked: &Asked) -> Result<Answ
         next,
         approximate,
     })
+}
+
+pub(crate) async fn count_products(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::CountProducts { q } = asked.query()?;
+    let company = asked.company()?;
+    let counts = issuer.count_products(company, asked.session()?, q.as_deref());
+    let mut items = Vec::new();
+    for (vat, products) in counts.await.map_err(|error| refused(error, company))? {
+        items.push(contract::ProductCount {
+            vat_category: vat.map_or(Ok(KnownVat::Unknown), |it| named(&it))?,
+            products,
+        });
+    }
+    items.sort_by_key(|it| KnownVat::ALL.iter().position(|vat| *vat == it.vat_category));
+    Answer::json(&contract::ProductCounts { items })
 }
 
 pub(crate) async fn get_product(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
@@ -205,6 +233,19 @@ fn listed_product(saved: SavedProduct) -> Result<contract::ListedProduct, Failur
         description,
         unit,
         usual: usual_terms(usual.unwrap_or_default())?,
+        price: saved.price.map(|it| contract::CurrentPrice {
+            unit_price: Decimal(it.unit_price),
+            source: source(it.source),
+            sold_on: it.sold_on.map(Day),
+        }),
+        vat: match saved.vat {
+            Some(it) => Some(contract::CurrentVat {
+                vat_category: named(&it.vat_category)?,
+                source: source(it.source),
+                sold_on: it.sold_on.map(Day),
+            }),
+            None => None,
+        },
     })
 }
 
@@ -218,6 +259,8 @@ fn saved_product(saved: SavedProduct) -> Result<contract::SavedProduct, Failure>
         description,
         unit,
         usual,
+        price,
+        vat,
     } = listed_product(saved)?;
     Ok(contract::SavedProduct {
         product: contract::Product {
@@ -230,6 +273,8 @@ fn saved_product(saved: SavedProduct) -> Result<contract::SavedProduct, Failure>
         revision,
         has_documents,
         usual,
+        price,
+        vat,
         dropped_price,
     })
 }

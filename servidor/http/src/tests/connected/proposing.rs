@@ -109,12 +109,55 @@ async fn whoever_only_reads_sees_the_usual_terms_and_no_proposal() {
     let terms = usual("61.37", "NOR", None);
     let got = ana.save_as(request, id, Some(1), &product(&terms)).await;
     assert_eq!(got.status, 200);
+    let without =
+        json!({"code": "Z", "kind": "P", "description": "Zinco", "unit": "kg", "usual": null});
+    let got = ana.save_as(request, Uuid::now_v7(), None, &without).await;
+    assert_eq!(got.status, 201);
     let app = &mut server.place.postgres.connect(APP).await;
     let session = server.company.invite(app, "conta", "reader").await;
     let mut reader = Browser::with(&server, &session);
     assert_eq!(reader.gets(Request::GetProduct, id).await["usual"], terms);
     let list = reader.gets(Request::ListProducts, Uuid::nil()).await;
     assert_eq!(list["items"][0]["usual"], terms);
+    let price = json!({"unit_price": "61.37", "source": "record", "sold_on": null});
+    let vat = json!({"vat_category": "NOR", "source": "record", "sold_on": null});
+    assert_eq!(
+        (&list["items"][0]["price"], &list["items"][0]["vat"]),
+        (&price, &vat)
+    );
+    let nothing = (&Value::Null, &Value::Null);
+    assert_eq!(
+        (&list["items"][1]["price"], &list["items"][1]["vat"]),
+        nothing
+    );
+    // They look for the ones of a VAT, to see if it's still the right one.
+    let one = |vat: &str| json!({"vat_category": vat, "products": 1});
+    for (search, expected) in [
+        ("", json!([one("NOR"), one("none")])),
+        ("q=zinco", json!([one("none")])),
+    ] {
+        let asking = reader
+            .asking(Request::CountProducts, Uuid::nil(), &Value::Null)
+            .query(search);
+        let counts = server.send(&asking).await.answers(Request::CountProducts);
+        assert_eq!(counts["items"], expected, "{search}");
+    }
+    let has_one = |vat: &str| ["NOR", "none"].contains(&vat);
+    for vat in ["NOR", "INT", "RED", "ISE", "NS", "none"] {
+        let asking = reader
+            .asking(Request::ListProducts, Uuid::nil(), &Value::Null)
+            .query(&format!("vat_category={vat}"));
+        let list = server.send(&asking).await.answers(Request::ListProducts);
+        let found = list["items"].as_array().unwrap().len();
+        assert_eq!(found, usize::from(has_one(vat)), "{vat}");
+    }
+    for wrong in ["nor", "23", ""] {
+        let asking = reader
+            .asking(Request::ListProducts, Uuid::nil(), &Value::Null)
+            .query(&format!("vat_category={wrong}"));
+        let got = server.send(&asking).await;
+        got.refuses(Request::ListProducts, Code::InvalidRequest);
+    }
     let got = reader.proposes(id, "").await;
     got.refuses(Request::ProposeLine, Code::NotAllowed);
 }

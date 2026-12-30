@@ -84,6 +84,12 @@ fn asking(company: &Company) -> ProposalRequest<'_> {
 }
 
 async fn propose(it: &Setup) -> LineProposal {
+    it.product_agrees_with_last_sale(it.company.customer).await;
+    propose_only(it).await
+}
+
+/// Without asking what the product has now, which looks at older sales too.
+async fn propose_only(it: &Setup) -> LineProposal {
     it.issuer.propose_line(asking(&it.company)).await.unwrap()
 }
 
@@ -902,7 +908,7 @@ async fn who_only_reads_sees_the_record_and_asks_for_no_proposal() {
     for session in [&it.company.ana, &it.company.chefe] {
         let list = it
             .issuer
-            .list_products(company, session, None, None, 10)
+            .list_products(company, session, None, None, None, 10)
             .await;
         let usual = &list.unwrap().items[0].content.usual;
         assert_eq!(usual, &Some(terms("50", "NOR", "")));
@@ -993,17 +999,17 @@ async fn only_the_newest_documents_are_looked_at() {
     sell(&mut it, "unit_price = 40").await;
     copy_documents(&it, 1001, 1002).await;
     make_long(&it).await;
-    assert_eq!(price(&propose(&it).await), None);
+    assert_eq!(price(&propose_only(&it).await), None);
 
     let mut it = setup().await;
     sell(&mut it, "unit_price = 40").await;
     copy_documents(&it, 1001, 1001).await;
     make_long(&it).await;
-    assert_eq!(price(&propose(&it).await), Some(("40", LastSale)));
+    assert_eq!(price(&propose_only(&it).await), Some(("40", LastSale)));
     copy_documents(&it, 2001, 2198).await;
-    assert_eq!(price(&propose(&it).await), Some(("40", LastSale)));
+    assert_eq!(price(&propose_only(&it).await), Some(("40", LastSale)));
     copy_documents(&it, 3001, 3001).await;
-    assert_eq!(price(&propose(&it).await), None);
+    assert_eq!(price(&propose_only(&it).await), None);
 
     copy_documents(&it, 10_000, 30_000).await;
     let pool = it.server.pool_of(APP, 1).await;
@@ -1011,7 +1017,7 @@ async fn only_the_newest_documents_are_looked_at() {
     let issuer = Issuer::new(pool.clone(), keys, it.signing.program(), producer());
     it.issuer = Arc::new(issuer.await.unwrap());
     let before = it.rows_read_by(&pool).await;
-    propose(&it).await;
+    propose_only(&it).await;
     let read = it.rows_read_by(&pool).await - before;
     assert!((1..2_000).contains(&read), "{read}");
 }

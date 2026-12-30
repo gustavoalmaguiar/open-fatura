@@ -73,6 +73,14 @@ impl UsualTerms {
     }
 }
 
+/// The reasons for not having VAT that say something about who buys, and not about the product.
+pub(crate) fn customer_reasons() -> Vec<&'static str> {
+    ExemptionReason::all()
+        .filter(|it| it.depends_on_customer())
+        .map(ExemptionReason::code)
+        .collect()
+}
+
 /// As short as it can be, so that `50` and `50.00` are the same.
 fn in_text(amount: Decimal) -> String {
     amount.normalize().to_string()
@@ -94,10 +102,10 @@ pub struct ProposalRequest<'a> {
     pub tax_point_date: Option<&'a str>,
 }
 
-/// Where a proposal comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where a proposal comes from, or what a product has now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ProposalSource {
-    /// The last sale to the customer.
+    /// The last sale: to the customer in a proposal, and to anyone in a product.
     LastSale,
     /// The record of the product.
     Record,
@@ -362,15 +370,11 @@ impl Issuer {
             }
         }
         let (mut tx, _) = begin_to_write(&self.pool, request.company, request.session).await?;
-        let customer_reasons: Vec<_> = ExemptionReason::all()
-            .filter(|it| it.depends_on_customer())
-            .map(ExemptionReason::code)
-            .collect();
         // Safe, because all of it is written here.
         let known: Option<Json<Known>> = sqlx::query_scalar(AssertSqlSafe(read()))
             .bind(request.product)
             .bind(request.customer)
-            .bind(customer_reasons)
+            .bind(customer_reasons())
             .fetch_optional(&mut *tx)
             .await?;
         let Json(known) = known.ok_or(IssueError::NotFound)?;

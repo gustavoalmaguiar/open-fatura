@@ -1258,7 +1258,7 @@ async fn products_with_the_same_description_are_all_listed() {
     for _ in 0..=ids.len() {
         let page = it
             .issuer
-            .list_products(company, ana, None, after.as_deref(), 1)
+            .list_products(company, ana, None, None, after.as_deref(), 1)
             .await;
         let page = page.unwrap();
         found.extend(page.items.iter().map(|it| it.id));
@@ -1289,7 +1289,7 @@ async fn a_list_of_records_goes_on_from_where_it_was() {
     let list = async |after: Option<&str>| {
         let page = it
             .issuer
-            .list_products(company, ana, Some("artigo"), after, 2);
+            .list_products(company, ana, Some("artigo"), None, after, 2);
         page.await.unwrap()
     };
     let found = |page: &Found<SavedProduct>| page.items.iter().map(|it| it.id).collect::<Vec<_>>();
@@ -1315,7 +1315,7 @@ async fn a_list_of_records_goes_on_from_where_it_was() {
     for wrong in ["", "x", &nobody, &it.company.product.to_string()[..35]] {
         let page = it
             .issuer
-            .list_products(company, ana, None, Some(wrong), 2)
+            .list_products(company, ana, None, None, Some(wrong), 2)
             .await;
         assert!(matches!(page, Err(IssueError::InvalidCursor)), "{wrong}");
         let page = it
@@ -1341,6 +1341,8 @@ async fn a_company_only_reads_its_own_records() {
         .await;
     let ids: Vec<_> = page.unwrap().items.iter().map(|it| it.id).collect();
     assert_eq!(ids, [other.customer]);
+    let counts = it.issuer.count_products(other.id, ana, None).await;
+    assert_eq!(counts.unwrap(), [(None, 1)]);
     let theirs = it.issuer.customer(other.id, ana, other.customer).await;
     let theirs = theirs.unwrap();
     assert_eq!((theirs.content, theirs.warnings), (customer("C1"), vec![]));

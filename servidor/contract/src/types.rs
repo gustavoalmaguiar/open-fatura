@@ -298,7 +298,7 @@ pub struct Company {
     /// Documents aren't real invoices. The screens always have to say so.
     pub training: bool,
     /// The year whose VAT rates nobody looked at yet in the records of the products, such as 2027. `null` once someone
-    /// did, if no record from before this year has a reduced, intermediate or normal rate, while the company is stopped,
+    /// did, if no product from before this year has a reduced, intermediate or normal rate, while the company is stopped,
     /// and always for whoever only issues. Never say which products changed: the
     /// program doesn't know (docs/contrato.md).
     pub rates_to_review: Option<i32>,
@@ -571,6 +571,30 @@ pub struct Search {
     pub limit: Option<u8>,
 }
 
+/// What goes in the address to list products.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ListProducts {
+    /// As in `Search`. The names that look like it only come if no product has the words, whatever its VAT.
+    pub q: Option<String>,
+    /// Only the ones that have this VAT now, as in `ListedProduct`.
+    pub vat_category: Option<KnownVat>,
+    /// The `next` of the page before, which has the same `q` and `vat_category`.
+    pub after: Option<String>,
+    /// From 1 to 200. Without it, 50.
+    pub limit: Option<u8>,
+}
+
+/// What goes in the address to count products.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct CountProducts {
+    /// The one of the list, so that the numbers are the ones of what is there. `null` for all of the company.
+    pub q: Option<String>,
+}
+
 /// What goes in the address to list documents.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -837,7 +861,77 @@ pub struct ListedProduct {
     pub kind: ProductKind,
     pub description: String,
     pub unit: String,
+    /// What the record says, which can be nothing.
     pub usual: UsualTerms,
+    pub price: Option<CurrentPrice>,
+    pub vat: Option<CurrentVat>,
+}
+
+/// What a product costs now. It's what the record says or, if it says nothing, the price of the last sale to any
+/// customer. `null` if neither does. What a line proposes is another thing, because it's for one customer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CurrentPrice {
+    /// Without VAT, and before the discount.
+    pub unit_price: Decimal,
+    pub source: ProposalSource,
+    /// The date of the invoice. `null` if it's from the record.
+    pub sold_on: Option<Day>,
+}
+
+/// The same for the VAT. The two can be from different sales. A sale without VAT because of who bought it, or with the
+/// rate of another country, says nothing about the product, so it can be `null` in one that was sold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CurrentVat {
+    pub vat_category: VatCategory,
+    pub source: ProposalSource,
+    /// As in a price. If a note corrected the VAT, it's still the date of the invoice.
+    pub sold_on: Option<Day>,
+}
+
+/// As in `VatCategory`, and `none` for the products whose `vat` is `null`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum KnownVat {
+    #[serde(rename = "NOR")]
+    Normal,
+    #[serde(rename = "INT")]
+    Intermediate,
+    #[serde(rename = "RED")]
+    Reduced,
+    #[serde(rename = "ISE")]
+    Exempt,
+    #[serde(rename = "NS")]
+    NotSubject,
+    #[serde(rename = "none")]
+    Unknown,
+}
+
+impl KnownVat {
+    pub const ALL: [Self; 6] = [
+        Self::Normal,
+        Self::Intermediate,
+        Self::Reduced,
+        Self::Exempt,
+        Self::NotSubject,
+        Self::Unknown,
+    ];
+}
+
+/// How many products of a search have each VAT now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ProductCounts {
+    /// Always in the order of `KnownVat`, without the ones that no product has.
+    pub items: Vec<ProductCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ProductCount {
+    pub vat_category: KnownVat,
+    pub products: i64,
 }
 
 /// The record of a product.
@@ -850,6 +944,9 @@ pub struct SavedProduct {
     /// The code and the description never change again (Despacho n.º 8632/2014, 3.3.5).
     pub has_documents: bool,
     pub usual: UsualTerms,
+    /// As in `ListedProduct`, after saving.
+    pub price: Option<CurrentPrice>,
+    pub vat: Option<CurrentVat>,
     /// The usual price that went away because it was for another unit. `null` once there is another. The screen says
     /// it right after saving.
     pub dropped_price: Option<Decimal>,
@@ -873,7 +970,7 @@ pub struct ProposeLine {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ProposalSource {
-    /// The last sale to the customer.
+    /// The last sale: to the customer in a proposal, and to any of them in a product.
     LastSale,
     /// The record of the product.
     Record,

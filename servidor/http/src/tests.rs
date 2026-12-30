@@ -626,6 +626,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::ListSeries
             | Request::ListCustomers
             | Request::ListProducts
+            | Request::CountProducts
             | Request::ListDrafts
             | Request::ListDocuments
             | Request::CheckReceipt

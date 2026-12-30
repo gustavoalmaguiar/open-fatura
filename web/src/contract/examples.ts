@@ -656,10 +656,42 @@ export const examples = {
           "description": "Hora de consultoria",
           "id": "01980000-0000-7000-c000-000000000001",
           "kind": "S",
+          "price": {
+            "sold_on": null,
+            "source": "record",
+            "unit_price": "50"
+          },
           "unit": "h",
           "usual": {
             "exemption_code": null,
             "unit_price": "50",
+            "vat_category": "NOR"
+          },
+          "vat": {
+            "sold_on": null,
+            "source": "record",
+            "vat_category": "NOR"
+          }
+        },
+        {
+          "code": "HORA-N",
+          "description": "Hora de consultoria à noite",
+          "id": "01980000-0000-7000-c000-000000000002",
+          "kind": "S",
+          "price": {
+            "sold_on": "2026-11-20",
+            "source": "last_sale",
+            "unit_price": "80"
+          },
+          "unit": "h",
+          "usual": {
+            "exemption_code": null,
+            "unit_price": null,
+            "vat_category": null
+          },
+          "vat": {
+            "sold_on": "2026-12-02",
+            "source": "last_sale",
             "vat_category": "NOR"
           }
         }
@@ -671,15 +703,42 @@ export const examples = {
     "query": {
       "after": null,
       "limit": 50,
+      "q": "hora",
+      "vat_category": "NOR"
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.ListProducts, null, T.Found<T.ListedProduct>>,
+  countProducts: {
+    "answer": {
+      "items": [
+        {
+          "products": 2,
+          "vat_category": "NOR"
+        },
+        {
+          "products": 1,
+          "vat_category": "none"
+        }
+      ]
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/products-by-vat",
+    "query": {
       "q": "hora"
     },
     "revision": null,
     "status": 200
-  } satisfies Example<T.Search, null, T.Found<T.ListedProduct>>,
+  } satisfies Example<T.CountProducts, null, T.ProductCounts>,
   getProduct: {
     "answer": {
       "dropped_price": null,
       "has_documents": true,
+      "price": {
+        "sold_on": null,
+        "source": "record",
+        "unit_price": "50"
+      },
       "product": {
         "code": "HORA",
         "description": "Hora de consultoria",
@@ -691,6 +750,11 @@ export const examples = {
       "usual": {
         "exemption_code": null,
         "unit_price": "50",
+        "vat_category": "NOR"
+      },
+      "vat": {
+        "sold_on": null,
+        "source": "record",
         "vat_category": "NOR"
       }
     },
@@ -779,6 +843,11 @@ export const examples = {
     "answer": {
       "dropped_price": null,
       "has_documents": true,
+      "price": {
+        "sold_on": null,
+        "source": "record",
+        "unit_price": "55"
+      },
       "product": {
         "code": "HORA",
         "description": "Hora de consultoria",
@@ -790,6 +859,11 @@ export const examples = {
       "usual": {
         "exemption_code": null,
         "unit_price": "55",
+        "vat_category": "NOR"
+      },
+      "vat": {
+        "sold_on": null,
+        "source": "record",
         "vat_category": "NOR"
       }
     },

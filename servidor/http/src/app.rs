@@ -415,6 +415,7 @@ async fn answer(
             Request::ListCustomerEmails => emails::list_customer_emails(issuer, &asked).await,
             Request::EraseCustomerEmail => emails::erase_customer_email(issuer, &asked).await,
             Request::ListProducts => records::list_products(issuer, &asked).await,
+            Request::CountProducts => records::count_products(issuer, &asked).await,
             Request::GetProduct => records::get_product(issuer, &asked).await,
             Request::SaveProduct => records::save_product(issuer, &asked).await,
             Request::ProposeLine => proposals::propose_line(issuer, &asked).await,

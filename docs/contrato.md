@@ -122,6 +122,36 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 
 **Limite conhecido:** com um erro numa palavra, alguns números certos também não se encontram. Acontece quando o nome tem vários e, por acaso, os pedaços de dois somam 9 algarismos, como num telefone: em `Hospedaria 101 912 345 678`, lê-se 101912345. O mesmo se passa com `2026 - 12345` e `2026/123`, e ao escrever na pesquisa um código antes de um NIF com espaços. Sem erros nas palavras, encontram-se todos, desde que cada número esteja escrito como na ficha. Guardar também cada pedaço sozinho resolvia isto, mas um telefone a que faltasse um pedaço passava a encontrar alguém. Experimente só o nome, ou só o número.
 
+### O preço e a taxa que um artigo tem agora
+
+Quem vende não é obrigado a preencher a ficha. Por isso, `listProducts`, `getProduct` e `saveProduct` dizem de cada artigo, além do que está na ficha (`usual`), o que vale agora: `price` e `vat`.
+
+| `source` | De onde vem | `sold_on` |
+|---|---|---|
+| `record` | Da ficha, que ganha sempre | `null` |
+| `last_sale` | Da última venda, a qualquer cliente, se a ficha não o disser | O dia da fatura |
+
+Vêm a `null` se ninguém souber. O preço é sem IVA e antes do desconto. Os dois podem vir de vendas diferentes: uma oferta diz a taxa, e não o preço.
+
+- **Não é o que uma linha propõe.** `proposeLine` é para um cliente, e nunca usa o que outro pagou. Isto é sobre o artigo, para quem o procura ou o corrige.
+- **Uma venda sem IVA por causa de quem comprou**, como a autoliquidação ou uma exportação, não diz a taxa do artigo. A taxa de outro país também não. Um artigo que só se vendeu assim fica com `vat` a `null`, e o ecrã não pode dizer que nunca se vendeu.
+- **Se a unidade mudou desde a venda**, `price` vem a `null`, porque uma hora não é um dia.
+
+### Ver os artigos de cada taxa
+
+`listProducts` com `vat_category` mostra só os artigos cuja `vat` é essa: `NOR`, `INT`, `RED`, `ISE` ou `NS`. Com `none`, mostra os que a têm a `null`. Junta-se à pesquisa, e a página seguinte pede-se com os mesmos `q` e `vat_category`.
+
+**A ordem é a da descrição, com qualquer filtro.** Gravar outra taxa não muda um artigo de sítio na lista de todos. Na de uma taxa, deixa de lá estar, e a página seguinte continua de onde ia.
+
+**Os parecidos só aparecem se o que se escreveu não existir em taxa nenhuma.** Quem procura "carvalho" na taxa reduzida, e só o tem na normal, recebe uma lista vazia. O ecrã não pode dizer "Não há «carvalho»": diz que não há nenhum nesta taxa, e oferece procurar em todas.
+
+`countProducts` diz quantos artigos há em cada taxa. Leva o mesmo `q` da lista, e os números são os dela, também quando só há parecidos. Uma taxa sem nenhum artigo não vem.
+
+- **É um pedido à parte**, porque lê as vendas de todos os artigos que encontrar. A lista também serve a linha de uma fatura, que a pede enquanto se escreve e não precisa da conta. O ecrã pede-a ao abrir, quando a pesquisa mudar, e depois de gravar uma ficha.
+- **Não diz quantos faltam ver.** O programa não guarda que fichas alguém já viu.
+
+Vê isto quem já vê a lista de artigos, incluindo quem só consulta.
+
 ### O email de um cliente
 
 `getCustomerEmail` diz onde o cliente recebe documentos, e o que respondeu. Não vem na ficha nem nas listas.
@@ -620,14 +650,14 @@ As duas ligações foram abertas a 28 de dezembro de 2026.
 
 ### Rever as taxas de IVA, uma vez por ano
 
-Em janeiro, o Orçamento do Estado pode passar produtos de uma taxa para outra. A ficha de cada artigo guarda a categoria que tinha, e continua a propô-la. **O programa conhece as taxas que existem, e não sabe que taxa tem cada produto.** Por isso, uma vez por ano, pede a alguém que veja.
+Em janeiro, o Orçamento do Estado pode passar produtos de uma taxa para outra. A ficha de cada artigo guarda a categoria que tinha, e continua a propô-la. Se a ficha não a disser, propõe-se a da última venda, que também pode ser a antiga. **O programa conhece as taxas que existem, e não sabe que taxa tem cada produto.** Por isso, uma vez por ano, pede a alguém que veja.
 
 `getCompany` traz o ano por rever em `rates_to_review`, como `2027`. Vem a `null` quando não há nada a mostrar:
 
 | Quem pergunta, e quando | `rates_to_review` |
 |---|---|
 | Quem só emite (`member`) | Sempre `null`: não corrige fichas, e não é a ele que se pede |
-| Uma empresa em que nenhuma ficha de antes deste ano tem a taxa reduzida, a intermédia ou a normal | `null`: quem só vende sem IVA não tem nada para rever |
+| Uma empresa sem nenhum artigo de antes deste ano com a taxa reduzida, a intermédia ou a normal, na ficha ou, se ela não a disser, numa venda | `null`: quem só vende sem IVA não tem nada para rever |
 | Uma empresa parada | `null`, até voltar a trabalhar |
 | Um administrador, ou quem só consulta, a partir de 1 de janeiro | O ano, até alguém o rever. A hora é a da empresa: nos Açores começa uma hora depois |
 | Quem só volta em março, ou anos depois | O ano em que está, e nunca os que passaram |
@@ -637,7 +667,7 @@ Em janeiro, o Orçamento do Estado pode passar produtos de uma taxa para outra. 
 - **Mostra-o no início, e nunca ao emitir.** Não impede nada, e fica lá até alguém responder.
 - **Diz**, a um administrador: *"Em janeiro, alguns produtos podem ter mudado de taxa de IVA, e este programa não sabe quais. Confirme com o seu contabilista, e corrija as fichas dos artigos que mudaram."*
 - **Nunca mostra uma lista de produtos suspeitos**, nem diz que algum mudou.
-- **A um administrador** dá um caminho para os artigos, e um botão para dizer que já os viu. Envia `reviewRates` com **o ano que a página mostrava**, e lê a empresa outra vez. Uma página aberta desde dezembro responde pelo ano anterior, e o novo continua por rever.
+- **A um administrador** dá um caminho para os artigos, que se podem [ver por taxa](#ver-os-artigos-de-cada-taxa), e um botão para dizer que já os viu. Envia `reviewRates` com **o ano que a página mostrava**, e lê a empresa outra vez. Uma página aberta desde dezembro responde pelo ano anterior, e o novo continua por rever.
 - **A quem só consulta** não dá o botão, e diz: *"Em janeiro, alguns produtos podem ter mudado de taxa de IVA, e este programa não sabe quais. Veja as fichas dos artigos, e diga a um administrador da empresa quais tem de corrigir."* Deixa de o ver quando ele responder. `reviewRates` só aceita administradores: se o contabilista o pudesse dar por visto, quem corrige as fichas nunca sabia.
 
 Repetir `reviewRates` não faz mal, também depois de uma resposta perdida. Um ano que ainda não começou dá `invalid_fields`, em `/year`.

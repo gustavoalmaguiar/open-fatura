@@ -46,7 +46,7 @@ export function ProductForm({ start, onSaved, onCancel }: Props) {
   /** From another page, or from someone else, since they looked for it. The one that they gave up on here is this same one. */
   const findTheSame = async (content: SaveProduct): Promise<Product | null> => {
     if (content.description === '' || shelf.products.mayExist(content)) return null
-    const answer = await ask((entry) => requests.listProducts(entry, company, { q: content.description, after: null, limit: 20 }))
+    const answer = await ask((entry) => requests.listProducts(entry, company, { q: content.description, vat_category: null, after: null, limit: 20 }))
     return (answer.ok && answer.body.items.find((it) => plain(it.description) === plain(content.description))) || null
   }
   const submit = async (event?: FormEvent, isSure = false) => {

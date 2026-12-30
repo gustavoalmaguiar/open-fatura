@@ -419,7 +419,7 @@ export const eraseCustomerEmail = (entry: string, company: string, id: string, b
 /**
  * By description.
  */
-export const listProducts = (entry: string, company: string, query: T.Search, signal?: AbortSignal) =>
+export const listProducts = (entry: string, company: string, query: T.ListProducts, signal?: AbortSignal) =>
   call<T.Found<T.ListedProduct>>()({
     method: 'GET',
     address: path`/app/companies/${company}/products`,
@@ -429,12 +429,26 @@ export const listProducts = (entry: string, company: string, query: T.Search, si
     entry, query, signal,
   })
 
+/**
+ * It isn't part of the list, because it reads the sales of all of them, and a new line asks for the list with each
+ * letter. If the list only has what looks like the search, these are the numbers of what looks like it.
+ */
+export const countProducts = (entry: string, company: string, query: T.CountProducts, signal?: AbortSignal) =>
+  call<T.ProductCounts>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/products-by-vat`,
+    statuses: [200],
+    fields: ['items'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
+    entry, query, signal,
+  })
+
 export const getProduct = (entry: string, company: string, id: string, signal?: AbortSignal) =>
   call<T.SavedProduct>()({
     method: 'GET',
     address: path`/app/companies/${company}/products/${id}`,
     statuses: [200],
-    fields: ['product', 'revision', 'has_documents', 'usual', 'dropped_price'],
+    fields: ['product', 'revision', 'has_documents', 'usual', 'price', 'vat', 'dropped_price'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
     entry, signal,
   })
@@ -460,7 +474,7 @@ export const saveProduct = (entry: string, company: string, id: string, revision
     method: 'PUT',
     address: path`/app/companies/${company}/products/${id}`,
     statuses: [200, 201],
-    fields: ['product', 'revision', 'has_documents', 'usual', 'dropped_price'],
+    fields: ['product', 'revision', 'has_documents', 'usual', 'price', 'vat', 'dropped_price'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
     entry, revision, body, signal,
   })

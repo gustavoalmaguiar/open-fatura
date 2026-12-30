@@ -132,7 +132,7 @@ async fn ask(
         (
             "list products",
             issuer
-                .list_products(id, session, None, None, 10)
+                .list_products(id, session, None, None, None, 10)
                 .await
                 .map(drop),
         ),

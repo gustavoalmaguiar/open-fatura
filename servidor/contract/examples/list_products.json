@@ -3,6 +3,7 @@
   "revision": null,
   "query": {
     "q": "hora",
+    "vat_category": "NOR",
     "after": null,
     "limit": 50
   },
@@ -20,6 +21,38 @@
           "unit_price": "50",
           "vat_category": "NOR",
           "exemption_code": null
+        },
+        "price": {
+          "unit_price": "50",
+          "source": "record",
+          "sold_on": null
+        },
+        "vat": {
+          "vat_category": "NOR",
+          "source": "record",
+          "sold_on": null
+        }
+      },
+      {
+        "id": "01980000-0000-7000-c000-000000000002",
+        "code": "HORA-N",
+        "kind": "S",
+        "description": "Hora de consultoria à noite",
+        "unit": "h",
+        "usual": {
+          "unit_price": null,
+          "vat_category": null,
+          "exemption_code": null
+        },
+        "price": {
+          "unit_price": "80",
+          "source": "last_sale",
+          "sold_on": "2026-11-20"
+        },
+        "vat": {
+          "vat_category": "NOR",
+          "source": "last_sale",
+          "sold_on": "2026-12-02"
         }
       }
     ],
