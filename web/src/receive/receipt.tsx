@@ -136,7 +136,11 @@ function Shown({ receipt, arrival, onReload }: Props) {
             </div>
           </dl>
           {!isSameAmount(totals.withheld, '0') && <p className="soft">{t.withholding.cameIn(totals.received)}</p>}
-          {receipt.waives_withholding && <p className="soft">{t.withholding.waived}</p>}
+          {receipt.waives_withholding && (
+            <p className="soft">
+              {withholdings.some((it) => it.kind !== 'IS') && t.received.paper.rest} {t.withholding.waived}
+            </p>
+          )}
         </div>
         <p className="pair day">
           <span>{t.review.date}</span>

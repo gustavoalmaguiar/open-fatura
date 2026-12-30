@@ -162,7 +162,12 @@ test('a person keeps a waiver for a part, and the customer keeps tax of the othe
   await page.getByRole('option', { name: /Outros serviços, como cabeleireiro/ }).click()
   // It's of a person, so nobody asks if it's sure.
   assert.equal(await page.getByRole('heading', { name: 'Esta lei é para pessoas' }).count(), 0)
+  // The two can go together, and it can also be a slip. Only the server says so, and nobody has to confirm it.
+  await summary(someone).getByText('92,00\u00a0€').waitFor()
+  const both = page.getByRole('main').getByText('Tem retenção e também a dispensa. Só combinam se uma parte for reembolso de despesas ou comissões.')
+  assert.equal(await both.count(), 0)
   await page.getByLabel('Outra parte não teve retenção, porque tenho dispensa').check()
+  await both.waitFor()
   await page.getByText('não tem de explicar a diferença').waitFor()
   // The same words as in the box.
   await page.getByText('Não serve para comissões por mediar contratos.').waitFor()
@@ -170,10 +175,15 @@ test('a person keeps a waiver for a part, and the customer keeps tax of the othe
   await summary(someone).getByText('1230,00\u00a0€').or(summary(someone).getByText('1\u00a0230,00\u00a0€')).waitFor()
   await page.evaluate(() => scrollTo(0, 0))
   await someone.looksRight('70-dispensa-e-retencao')
+  // The warning is next to the button.
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+  await someone.looksRight('70-aviso-das-duas')
   await issue(someone)
   await someone.title(/^Recibo de teste RG .* emitido$/)
-  await page.getByText('Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.').waitFor()
+  // Without the first words, it would say that nothing was withheld right below what was.
+  await page.getByText('Na parte restante: Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.').waitFor()
   await page.getByText('Artigo 101.º, n.º 1, alínea c), do Código do IRS').waitFor()
+  await someone.looksRight('70-dispensa-e-retencao-no-recibo')
   await someone.leaves()
 })
 
