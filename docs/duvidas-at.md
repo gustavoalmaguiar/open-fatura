@@ -9,7 +9,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 3 | Arredondamento e ordem dos documentos | Respondido a 28 de dezembro de 2026. A 3.7 está por enviar |
 | 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. Da 4.7 à 4.12, por enviar |
 | 5 | Credenciais, acessos, modelos de impressão e recibos | Respondido a 28 de dezembro de 2026, em parte. Da 5.7 em diante, por enviar |
-| 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13, a 6.15 e a 6.16, por enviar |
+| 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e da 6.15 à 6.18, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
 
 **O que as respostas mudam, e ainda não está feito:** séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
@@ -324,6 +324,14 @@ Por agora, não contamos com isso. O ecrã avisa antes de descarregar, e o nome 
 
 **6.16. Que nome leva no SAF-T um cliente que só deu o NIF, numa fatura que não é simplificada?** `CompanyName` é obrigatório (Portaria n.º 302/2016, anexo I, 2.2.4). A pergunta frequente 2755 trata de uma ficha só com o NIF e manda preencher estes campos "com uma expressão que indicie a sua inexistência, por ex. 'Omisso'". Mas fala de fichas "para o qual foram emitidas exclusivamente faturas simplificadas". Numa fatura, o nome também só é obrigatório se o cliente for sujeito passivo (Código do IVA, artigo 36.º, n.º 5, alínea a)).
 Por agora, usamos "Omisso" também nas faturas, porque o campo e a falta são os mesmos. A morada vai com "Desconhecido", como nas outras fichas em que ninguém a escreveu. No papel fica só o NIF. Está em `servidor/src/records.rs`.
+
+**6.17. Sem a norma anual do Orçamento, uma fatura em PDF, sem assinatura e enviada por email, pode arquivar-se só em ficheiro?** Hoje, os PDF servem: todos os anos, o Orçamento manda tratá-los como faturas eletrónicas. O de 2026 fá-lo até ao último dia do ano (Lei n.º 73-A/2025, artigo 95.º, n.º 3), e o de 2027 junta-lhe mais um (Decreto da Assembleia n.º 124/XVII, artigo 122.º, n.º 3), mas a 30 de dezembro de 2026 ainda não o encontrámos no Diário da República. O arquivo só em formato eletrónico é o das faturas emitidas e recebidas por essa via ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 28.º, n.º 1). Sem a norma, a lei indica para elas uma assinatura ou um selo qualificado, ou a troca automática de dados entre os programas das duas empresas, com um acordo próprio (EDI, artigo 12.º, n.º 2). A lista não é fechada, mas a uma empresa que propôs só controlos internos a AT disse que não ([informação vinculativa 17741](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/informacoes_vinculativas/despesa/civa/Documents/INFORMACAO_17741.pdf), pontos 31 e 32).
+Quem compra não perde a dedução: a AT aceita para isso o PDF de um programa de faturação, e a razão que dá está no Código do IVA, e não no Orçamento ([ofício n.º 25043](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_Circulado_25043_2024.pdf), de 2024). É a nossa leitura.
+Por agora, os PDF saem sem assinatura. O formato, PDF/A-2a, deixa que se junte uma mais tarde.
+
+**6.18. Quando o programa envia uma fatura em PDF por email, basta-lhe guardar que o servidor de email aceitou a mensagem?** Entre o que o [Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf) exige a um programa de faturação eletrónica está que ninguém possa negar que enviou nem que recebeu (artigo 13.º, alínea b)). Pelo correio eletrónico normal, só se fica a saber que um servidor tomou conta da mensagem ([RFC 5321](https://www.rfc-editor.org/rfc/rfc5321.html), 6.1), e não que ela chegou ao cliente.
+Numa nota de crédito, isso não basta, e aqui não há dúvida. Para recuperar o IVA, é preciso ter prova de que o cliente soube dela, ou de que o imposto lhe foi devolvido (Código do IVA, artigo 78.º, n.º 5). A uma empresa que perguntou, a AT pediu mais do que a lei escreve: que o cliente também aceite cada nota, uma a uma, e que a prova fique arquivada. Admite um sistema eletrónico que registe a receção ou a abertura ([informação vinculativa 29882](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/informacoes_vinculativas/despesa/civa/Documents/PIV_29882.pdf), de abril de 2026, pontos 34 a 36).
+Por agora, o programa não envia documentos.
 
 ## Pedido 7: notas de crédito e de débito
 
