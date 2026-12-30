@@ -261,6 +261,14 @@ pub struct Company {
     pub email_is_from_a_copy: bool,
     /// Such as `Europe/Lisbon`. Documents have the local time of the company.
     pub time_zone: String,
+    /// `ChangeParticulars` changes them.
+    pub particulars: Particulars,
+    /// The answer about the equity is of another balance, so ask an administrator for it again. Until then, the one from
+    /// before counts.
+    pub equity_due: bool,
+    /// `particulars` as they will be on paper, once the documents are of the company. The ones for training never have
+    /// them: their header is of who makes the program.
+    pub lines: CompanyLines,
     pub cash_vat: bool,
     /// Of whoever is asking.
     pub role: Role,
@@ -300,6 +308,166 @@ pub struct ChangeCompanyEmail {
     /// Only one. `null` to take it away.
     #[serde(deserialize_with = "nullable")]
     pub email: Option<String>,
+}
+
+/// The screen shows them as they are, and never writes its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CompanyLines {
+    /// Under the NIF, on every page. `null` if there is nothing to say.
+    pub company: Option<String>,
+    /// At the end, each one in all the width of the paper.
+    pub registrations: Vec<String>,
+}
+
+/// What some companies and some trades have to say in what they write (docs/contrato.md). What isn't for this kind of company
+/// is `null`, and so is what nobody answered yet. No document has it yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Particulars {
+    /// `null` only until the first answer.
+    #[serde(deserialize_with = "nullable")]
+    pub kind: Option<CompanyKind>,
+    /// The office where it's registered, such as `Porto`. The number there is the NIF. Someone who works in their own name
+    /// can also have one.
+    #[serde(deserialize_with = "nullable")]
+    pub registry: Option<String>,
+    /// In euros. Only of `limited_by_quotas`, `limited_by_shares`, `partnership_by_shares` and, if they want, `cooperative`.
+    #[serde(deserialize_with = "nullable")]
+    pub capital: Option<Decimal>,
+    /// How much of the capital the partners already paid. `null` if it's all of it.
+    #[serde(deserialize_with = "nullable")]
+    pub paid_in: Option<Decimal>,
+    /// Only of the first three. `null` while nobody knows.
+    #[serde(deserialize_with = "nullable")]
+    pub equity: Option<Equity>,
+    /// Never of `sole_trader` or `other_entity`.
+    pub in_liquidation: bool,
+    /// Only of a branch.
+    #[serde(deserialize_with = "nullable")]
+    pub origin: Option<Origin>,
+    /// `null` while nobody answers. An empty list says that there are none, and 50 is the most.
+    #[serde(deserialize_with = "nullable")]
+    pub registrations: Option<Vec<Registration>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CompanyKind {
+    /// Someone who works in their own name.
+    SoleTrader,
+    /// `Lda.`, also with only one partner.
+    LimitedByQuotas,
+    /// `S.A.`
+    LimitedByShares,
+    GeneralPartnership,
+    LimitedPartnership,
+    PartnershipByShares,
+    /// Estabelecimento individual de responsabilidade limitada.
+    IndividualEstablishment,
+    Cooperative,
+    /// Of a company from another country.
+    ForeignBranch,
+    /// Such as an association.
+    OtherEntity,
+}
+
+/// The equity of the last balance that was approved, against half of the capital.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Equity {
+    AboveHalf,
+    /// How much it is, in euros. It can be below zero.
+    HalfOrLess(Decimal),
+}
+
+/// The company of a branch, in its country. The address of the branch is the one in [`Company`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Origin {
+    /// As it's written there, such as `S.L.`
+    pub kind: String,
+    /// The address of the head office, in one line, up to 200 characters.
+    pub seat: String,
+    pub registry: String,
+    pub number: String,
+}
+
+/// A number that the law wants to see next to who does some trade.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Registration {
+    pub activity: Activity,
+    pub number: String,
+}
+
+/// The laws are in docs/contrato.md.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Activity {
+    /// There is a number for each kind of waste.
+    Producer(ProducerOf),
+    PrivateSecurity,
+    Construction,
+    RealEstate,
+    TravelAgency,
+    /// With the name of the lodging, up to 100 characters.
+    LocalLodging(String),
+    FreightForwarder,
+    TouristActivities,
+    /// With the name of the registration, up to 40 characters.
+    Other(String),
+    /// One that this version of the program doesn't know, because a newer one saved it. The screen shows only the number,
+    /// and sends it back as it came: without it, or with a new one, nothing is saved.
+    Unknown(UnknownActivity),
+}
+
+/// As it is in the database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct UnknownActivity {
+    pub name: String,
+    #[serde(deserialize_with = "nullable")]
+    pub of: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ProducerOf {
+    Packaging,
+    ElectricalEquipment,
+    Batteries,
+    Tyres,
+    Oils,
+    Vehicles,
+    FishingGear,
+    Tobacco,
+    PlasticCups,
+    WetWipes,
+    Balloons,
+    /// Mattresses too.
+    Furniture,
+    /// What people use to treat themselves at home.
+    SelfCare,
+}
+
+/// By itself, so that a screen that doesn't show it never erases it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ChangeParticulars {
+    pub particulars: Particulars,
+    /// Someone was asked for the equity again, and it's still this. Otherwise, the same answer as before stays as old as it
+    /// was, and is refused with another capital (`capital_changed`).
+    pub confirms_equity: bool,
 }
 
 /// Only the ones that are open.

@@ -832,6 +832,16 @@ fn bodies() -> Vec<(Request, Value)> {
     let mut body = example(Request::CheckReceipt)["body"].clone();
     body["payments"] = json!([{ "mechanism": "TB", "amount": null, "date": "2026-12-28" }]);
     all.push((Request::CheckReceipt, body));
+    let mut body = example(Request::ChangeParticulars)["body"].clone();
+    body["particulars"] = json!({
+        "kind": "foreign_branch", "registry": "Lisboa", "capital": null, "paid_in": null, "equity": "above_half",
+        "in_liquidation": false, "origin": { "kind": "S.L.", "seat": "Calle Uno, 1, Madrid", "registry": "Madrid", "number": "M-1" },
+        "registrations": [
+            { "activity": { "other": "Registo de Exemplo" }, "number": "1" },
+            { "activity": { "local_lodging": "Casa de Exemplo" }, "number": "1/AL" }
+        ]
+    });
+    all.push((Request::ChangeParticulars, body));
     all
 }
 
@@ -873,7 +883,7 @@ fn unknown_fields_are_refused_in_every_body() {
         },
         |place, problem| {
             // After the only name that a choice can have, it isn't what it expected in JSON.
-            let is_choice = ["/correction", "/change", "/note"]
+            let is_choice = ["/correction", "/change", "/note", "/equity", "/activity"]
                 .iter()
                 .any(|it| place.ends_with(it));
             let pointer = &problem.errors[0].pointer;

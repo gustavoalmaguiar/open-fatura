@@ -177,9 +177,40 @@ export const examples = {
         "user_code": "chefe"
       },
       "email_is_from_a_copy": false,
+      "equity_due": false,
       "id": "01980000-0000-7000-8000-000000000001",
+      "lines": {
+        "company": "Sociedade por quotas · Conservatória do Registo Comercial: Porto · Matrícula e NIPC: 599999993 · Capital social 7 500,00 €, realizado 6 000,00 € · Capital próprio 1 200,00 €",
+        "registrations": [
+          "Número de registo de produtor: embalagens PT01000000",
+          "Alvará ou certificado de construção n.º 12345"
+        ]
+      },
       "name": "Empresa de Exemplo, Lda.",
       "nif": "599999993",
+      "particulars": {
+        "capital": "7500.00",
+        "equity": {
+          "half_or_less": "1200.00"
+        },
+        "in_liquidation": false,
+        "kind": "limited_by_quotas",
+        "origin": null,
+        "paid_in": "6000.00",
+        "registrations": [
+          {
+            "activity": {
+              "producer": "packaging"
+            },
+            "number": "PT01000000"
+          },
+          {
+            "activity": "construction",
+            "number": "12345"
+          }
+        ],
+        "registry": "Porto"
+      },
       "postal_code": "4000-001",
       "revision": 2,
       "role": "admin",
@@ -221,6 +252,41 @@ export const examples = {
     "revision": 2,
     "status": 200
   } satisfies Example<null, T.ChangeCompanyEmail, T.NewRevision>,
+  changeParticulars: {
+    "answer": {
+      "revision": 3
+    },
+    "body": {
+      "confirms_equity": false,
+      "particulars": {
+        "capital": "5000.00",
+        "equity": {
+          "half_or_less": "1200.00"
+        },
+        "in_liquidation": false,
+        "kind": "limited_by_quotas",
+        "origin": null,
+        "paid_in": "2500.00",
+        "registrations": [
+          {
+            "activity": {
+              "producer": "packaging"
+            },
+            "number": "PT01000000"
+          },
+          {
+            "activity": "construction",
+            "number": "12345"
+          }
+        ],
+        "registry": "Porto"
+      }
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/particulars",
+    "query": null,
+    "revision": 2,
+    "status": 200
+  } satisfies Example<null, T.ChangeParticulars, T.NewRevision>,
   listPeople: {
     "answer": {
       "invitations": [

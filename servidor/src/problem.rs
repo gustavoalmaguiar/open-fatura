@@ -223,6 +223,18 @@ pub enum ProblemCode {
     /// Only a warning, but someone has to confirm it: a part was in cash, in a sale of 3000 euros or more (Lei Geral
     /// Tributária, article 63-E).
     LargeSaleInCash,
+    // In the particulars of a company.
+    /// This kind of company doesn't have it.
+    NotOfThisKind,
+    MoreThanCapital,
+    /// Someone answered that it's half of the capital or less.
+    MoreThanHalfCapital,
+    /// The answer is about half of another capital.
+    CapitalChanged,
+    RepeatedRegistration,
+    TooManyRegistrations,
+    /// A newer version of the program saved one, and this one would take it out without knowing what it is.
+    UnknownRegistration,
     /// The note doesn't fit in its invoice.
     Correction(CorrectionError),
 }
@@ -314,6 +326,13 @@ impl ProblemCode {
             Self::MayPayInvoice => "may_pay_invoice",
             Self::RepeatedPayment => "repeated_payment",
             Self::LargeSaleInCash => "large_sale_in_cash",
+            Self::NotOfThisKind => "not_of_this_kind",
+            Self::MoreThanCapital => "more_than_capital",
+            Self::MoreThanHalfCapital => "more_than_half_capital",
+            Self::CapitalChanged => "capital_changed",
+            Self::RepeatedRegistration => "repeated_registration",
+            Self::TooManyRegistrations => "too_many_registrations",
+            Self::UnknownRegistration => "unknown_registration",
             Self::Correction(why) => why.code(),
         }
     }
@@ -416,6 +435,15 @@ impl fmt::Display for ProblemCode {
                 "the same money of this customer is already in another document"
             }
             Self::LargeSaleInCash => "the sale is of 3000 euros or more, and a part was in cash",
+            Self::NotOfThisKind => "this kind of company doesn't have it",
+            Self::MoreThanCapital => "it's more than the capital",
+            Self::MoreThanHalfCapital => "it's more than half of the capital",
+            Self::CapitalChanged => "the capital changed, and this has to be answered again",
+            Self::RepeatedRegistration => "it's in the list twice",
+            Self::TooManyRegistrations => "the list is too long",
+            Self::UnknownRegistration => {
+                "there is one that this version doesn't know, and that wasn't sent"
+            }
             Self::Correction(why) => return why.fmt(f),
         })
     }
