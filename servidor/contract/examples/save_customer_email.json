@@ -4,14 +4,14 @@
   "query": null,
   "body": {
     "email": "faturas@cliente.example",
-    "accepted_by": "writing"
+    "answer": "writing"
   },
   "status": 200,
   "answer": {
     "revision": 2,
     "email": "faturas@cliente.example",
-    "acceptance": {
-      "by": "writing",
+    "answer": {
+      "said": "writing",
       "user_code": "ana",
       "at": 1798452900
     },

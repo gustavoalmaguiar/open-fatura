@@ -6,19 +6,19 @@ mod common;
 
 use common::{ADMIN, APP, Company, Setup, setup};
 use open_fatura_servidor::{
-    AcceptedBy, CannotSend, CustomerEmail, EmailContent, ExportRequest, IssueError, Period,
-    RecordError, Session,
+    CannotSend, CustomerEmail, EmailAnswer, EmailContent, ErasedBecause, ExportRequest, IssueError,
+    Period, RecordError, Session,
 };
-use sqlx::Executor;
 use std::sync::Arc;
 use uuid::Uuid;
 
 const ADDRESS: &str = "faturas@cliente.example";
 
-fn content(email: Option<&str>, accepted_by: Option<AcceptedBy>) -> EmailContent {
+/// Without an address there is no answer either.
+fn content(email: Option<&str>, answer: EmailAnswer) -> EmailContent {
     EmailContent {
         email: email.map(Into::into),
-        accepted_by,
+        answer: email.map(|_| answer),
     }
 }
 
@@ -49,7 +49,7 @@ async fn read(it: &Setup) -> CustomerEmail {
 }
 
 /// What each change says, the last one first.
-async fn history(it: &Setup) -> Vec<(i64, String, Option<String>, Option<AcceptedBy>)> {
+async fn history(it: &Setup) -> Vec<(i64, String, Option<String>, Option<EmailAnswer>)> {
     let (company, session) = (it.company.id, &it.company.ana);
     let (mut after, mut found) = (None::<String>, Vec::new());
     loop {
@@ -60,8 +60,8 @@ async fn history(it: &Setup) -> Vec<(i64, String, Option<String>, Option<Accepte
             .unwrap();
         let changes = page.items.into_iter();
         found.extend(changes.map(|it| {
-            let EmailContent { email, accepted_by } = it.content;
-            (it.revision, it.user_code, email, accepted_by)
+            let EmailContent { email, answer } = it.content;
+            (it.revision, it.user_code, email, answer)
         }));
         after = page.next;
         assert!(found.len() < 50, "the pages never end");
@@ -84,13 +84,13 @@ async fn every_change_stays_with_who_made_it() {
     let before: i64 = it.company.get(&mut it.app, revision).await;
 
     let changes = [
-        content(Some(ADDRESS), None),
-        content(Some(ADDRESS), Some(AcceptedBy::Word)),
-        content(Some("outro@cliente.example"), None),
-        content(Some("outro@cliente.example"), Some(AcceptedBy::Contract)),
-        content(Some("outro@cliente.example"), None),
-        content(None, None),
-        content(Some(ADDRESS), Some(AcceptedBy::Writing)),
+        content(Some(ADDRESS), EmailAnswer::NotAsked),
+        content(Some(ADDRESS), EmailAnswer::Word),
+        content(Some("outro@cliente.example"), EmailAnswer::NotAsked),
+        content(Some("outro@cliente.example"), EmailAnswer::Contract),
+        content(Some("outro@cliente.example"), EmailAnswer::Refused),
+        content(None, EmailAnswer::NotAsked),
+        content(Some(ADDRESS), EmailAnswer::Writing),
     ];
     let mut expected = Vec::new();
     let mut last = None;
@@ -103,8 +103,8 @@ async fn every_change_stays_with_who_made_it() {
         assert_eq!(saved.revision, last.unwrap_or(0) + 1);
         assert_eq!((&saved.content, &*saved.user_code), (change, code));
         last = Some(saved.revision);
-        let EmailContent { email, accepted_by } = change.clone();
-        expected.insert(0, (saved.revision, code.to_string(), email, accepted_by));
+        let EmailContent { email, answer } = change.clone();
+        expected.insert(0, (saved.revision, code.to_string(), email, answer));
     }
     assert_eq!(history(&it).await, expected);
     // Whoever has the record open can still save it.
@@ -115,11 +115,11 @@ async fn every_change_stays_with_who_made_it() {
 #[tokio::test]
 async fn nobody_saves_over_what_they_did_not_see() {
     let it = setup().await;
-    let first = content(Some(ADDRESS), Some(AcceptedBy::Word));
+    let first = content(Some(ADDRESS), EmailAnswer::Word);
     let saved = save(&it, None, &first).await.unwrap();
     assert_eq!(save(&it, None, &first).await.unwrap(), saved);
     assert_eq!(save(&it, Some(1), &first).await.unwrap(), saved);
-    let second = content(Some(ADDRESS), None);
+    let second = content(Some(ADDRESS), EmailAnswer::Refused);
     for unseen in [None, Some(0), Some(2)] {
         let result = save(&it, unseen, &second).await;
         let Err(RecordError::Changed(now)) = result else {
@@ -140,11 +140,15 @@ async fn nobody_saves_over_what_they_did_not_see() {
 #[tokio::test]
 async fn the_same_address_is_another_revision() {
     let it = setup().await;
-    let agreed = content(Some(ADDRESS), Some(AcceptedBy::Word));
+    let agreed = content(Some(ADDRESS), EmailAnswer::Word);
     let mut last = None;
-    for (at, change) in [&agreed, &content(Some(ADDRESS), None), &agreed]
-        .into_iter()
-        .enumerate()
+    for (at, change) in [
+        &agreed,
+        &content(Some(ADDRESS), EmailAnswer::Refused),
+        &agreed,
+    ]
+    .into_iter()
+    .enumerate()
     {
         let saved = save(&it, last, change).await.unwrap();
         let revision = i64::try_from(at).unwrap() + 1;
@@ -165,15 +169,25 @@ async fn says_why_nothing_can_be_sent() {
     for (last, change, expected) in [
         (
             None,
-            content(Some(ADDRESS), None),
-            Err(CannotSend::NotAccepted),
+            content(Some(ADDRESS), EmailAnswer::NotAsked),
+            Err(CannotSend::NotAsked),
         ),
         (
             Some(1),
-            content(Some(ADDRESS), Some(AcceptedBy::Writing)),
+            content(Some(ADDRESS), EmailAnswer::Writing),
             Ok((ADDRESS, 2)),
         ),
-        (Some(2), content(None, None), Err(CannotSend::NoEmail)),
+        // They took it back.
+        (
+            Some(2),
+            content(Some(ADDRESS), EmailAnswer::Refused),
+            Err(CannotSend::Refused),
+        ),
+        (
+            Some(3),
+            content(None, EmailAnswer::NotAsked),
+            Err(CannotSend::NoEmail),
+        ),
     ] {
         let saved = save(&it, last, &change).await.unwrap();
         assert_eq!(saved.to_send(), expected);
@@ -187,7 +201,7 @@ async fn two_people_at_the_same_time() {
     for round in 0..5 {
         let last = (round > 0).then_some(round);
         let new = [0, 1].map(|who| format!("nome{round}{who}@cliente.example"));
-        let [one, other] = new.map(|it| content(Some(&it), None));
+        let [one, other] = new.map(|it| content(Some(&it), EmailAnswer::NotAsked));
         let (one, other) = tokio::join!(save(&it, last, &one), save(&it, last, &other));
         let done = usize::from(one.is_ok()) + usize::from(other.is_ok());
         assert_eq!(done, 1, "{one:?} {other:?}");
@@ -212,7 +226,7 @@ async fn takes_only_one_address_in_each_customer() {
         "joão@exemplo.pt",
         "a\0@exemplo.pt",
     ] {
-        let result = save(&it, None, &content(Some(wrong), None)).await;
+        let result = save(&it, None, &content(Some(wrong), EmailAnswer::NotAsked)).await;
         let Err(RecordError::Invalid(problems)) = result else {
             panic!("{wrong:?} {result:?}");
         };
@@ -229,28 +243,39 @@ async fn takes_only_one_address_in_each_customer() {
             .replace('\n', "' || chr(10) || '")
             .replace('\r', "' || chr(13) || '");
         let add = format!(
-            "insert into customer_emails (company_id, customer_id, revision, email)
-                 values (current_company(), '{id}', 1, '{wrong}')"
+            "insert into customer_emails (company_id, customer_id, revision, answer, email)
+                 values (current_company(), '{id}', 1, 'word', '{wrong}')"
         );
         let refused = it.company.run(&mut it.app, &add).await.unwrap_err();
         assert!(
-            refused.to_string().contains("check constraint"),
+            refused.to_string().contains("customer_emails_email_check"),
             "{refused}"
         );
     }
-    let result = save(&it, None, &content(None, Some(AcceptedBy::Word))).await;
-    let Err(RecordError::Invalid(problems)) = result else {
-        panic!("{result:?}");
-    };
-    assert_eq!(problems[0].code.code(), "required");
+    // Whoever writes an address says what the customer answered, or that nobody asked.
+    for (email, answer, field) in [
+        (None, Some(EmailAnswer::Word), "email"),
+        (Some(ADDRESS.to_string()), None, "answer"),
+    ] {
+        let result = save(&it, None, &EmailContent { email, answer }).await;
+        let Err(RecordError::Invalid(problems)) = result else {
+            panic!("{result:?}");
+        };
+        let told = (problems[0].code.code(), problems[0].field);
+        assert_eq!((problems.len(), told), (1, ("required", Some(field))));
+    }
     assert_eq!(history(&it).await, []);
 }
 
-/// The application can add a change, and nothing else. Who and when come from the database.
+/// The application can add a change and erase an address, and nothing else. Who and when come from the database.
 #[tokio::test]
 async fn what_was_agreed_never_changes() {
     let mut it = setup().await;
-    save(&it, None, &content(Some(ADDRESS), Some(AcceptedBy::Word)))
+    let first = content(Some("errado@cliente.example"), EmailAnswer::NotAsked);
+    save(&it, None, &first).await.unwrap();
+    let agreed = content(Some(ADDRESS), EmailAnswer::Word);
+    save(&it, Some(1), &agreed).await.unwrap();
+    save(&it, Some(2), &content(None, EmailAnswer::NotAsked))
         .await
         .unwrap();
     let id = it.company.customer;
@@ -260,32 +285,175 @@ async fn what_was_agreed_never_changes() {
                  values (current_company(), '{id}', {values})"
         )
     };
+    let change = |what: &str| format!("update customer_emails set {what} where revision = 1");
+    let erase = "email = null, erased_because = 'never_accepted'";
     for denied in [
-        "update customer_emails set accepted_by = null".to_string(),
         "delete from customer_emails".to_string(),
         "truncate customer_emails".to_string(),
-        add(", user_code", "2, 'rui'"),
-        add(", at", "2, now()"),
-        add(", restoration", "2, 9"),
+        add(", user_code", "4, 'rui'"),
+        add(", at", "4, now()"),
+        add(", restoration", "4, 9"),
+        add(", erased_because", "4, 'never_accepted'"),
         // It skips one, or goes in the place of another.
-        add("", "3"),
+        add("", "5"),
         add("", "1"),
-        add(", accepted_by", "2, 'word'"),
-        add(", accepted_by, email", "2, 'guess', 'a@exemplo.pt'"),
+        add(", answer", "4, 'word'"),
+        add(", email", "4, 'a@exemplo.pt'"),
+        add(", answer, email", "4, 'guess', 'a@exemplo.pt'"),
+        change("answer = 'word'"),
+        change("email = 'a@exemplo.pt'"),
+        change("email = null"),
+        change("erased_because = 'never_accepted'"),
+        change("email = null, erased_because = 'i want to'"),
+        change(&format!("{erase}, answer = 'word'")),
+        change(&format!("{erase}, erased_by = 'rui'")),
+        change(&format!("{erase}, erased_at = now()")),
+        change(&format!("{erase}, at = now()")),
+        // The customer accepted it.
+        format!("update customer_emails set {erase} where revision = 2"),
+        // There is nothing in this one, and it's the last.
+        format!("update customer_emails set {erase} where revision = 3"),
     ] {
         let result = it.company.run(&mut it.app, &denied).await;
         assert!(result.is_err(), "{denied}");
     }
-    // Not even whoever owns the tables.
+    // Not even whoever owns the tables, with a session of the company.
     let mut admin = it.server.connect(ADMIN).await;
     for denied in [
-        "update customer_emails set email = null, accepted_by = null",
-        "delete from customer_emails",
-        "truncate customer_emails",
+        change(&format!("{erase}, answer = 'word'")),
+        change(&format!("{erase}, user_code = 'rui'")),
+        format!("update customer_emails set {erase} where revision = 2"),
+        "delete from customer_emails".to_string(),
+        "truncate customer_emails".to_string(),
     ] {
-        assert!(admin.execute(denied).await.is_err(), "{denied}");
+        let result = it.company.run(&mut admin, &denied).await;
+        assert!(result.is_err(), "{denied}");
     }
-    assert_eq!(history(&it).await.len(), 1);
+    // Who and when aren't the ones that someone writes.
+    let forged = format!("{erase}, erased_by = 'rui', erased_at = '2020-01-01'");
+    it.company.run(&mut admin, &change(&forged)).await.unwrap();
+    let erased = "select count(*) from customer_emails
+        where revision = 1 and email is null and answer = 'not_asked' and user_code = 'ana'
+            and erased_by = 'ana' and erased_at > now() - interval '1 hour'";
+    assert_eq!(it.company.get::<i64>(&mut it.app, erased).await, 1);
+    assert_eq!(history(&it).await.len(), 3);
+}
+
+/// An address that proves nothing can't stay forever (RGPD, article 5(1)(e)), and what the customer accepted has to
+/// (Decreto-Lei n.º 28/2019, article 14).
+#[tokio::test]
+async fn an_address_that_proves_nothing_can_be_erased() {
+    let mut it = setup().await;
+    let rui = it.company.invite(&mut it.app, "rui", "member").await;
+    let reader = it.company.invite(&mut it.app, "conta", "reader").await;
+    let erase = async |session: &Session, revision, because| {
+        let (company, customer) = (it.company.id, it.company.customer);
+        it.issuer
+            .erase_customer_email(company, session, customer, revision, because)
+            .await
+    };
+    let refused = |result: Result<(), RecordError<CustomerEmail>>| match result {
+        Err(RecordError::Invalid(problems)) => problems[0].code.code(),
+        result => panic!("{result:?}"),
+    };
+    let (mistake, other) = ("engano@cliente.example", "vizinho@cliente.example");
+    let mut last = None;
+    for (email, answer) in [
+        (mistake, EmailAnswer::NotAsked),
+        // The same one, written in another way.
+        ("Engano@Cliente.example", EmailAnswer::Refused),
+        (other, EmailAnswer::Word),
+        (ADDRESS, EmailAnswer::Writing),
+        (mistake, EmailAnswer::NotAsked),
+    ] {
+        let saved = save(&it, last, &content(Some(email), answer)).await;
+        last = saved.unwrap().last.map(|it| it.revision);
+    }
+    use ErasedBecause::{NeverAccepted, WrongPerson};
+    // In use, also in the changes from before.
+    for revision in [1, 2, 5] {
+        for because in [NeverAccepted, WrongPerson] {
+            let result = erase(&it.company.ana, revision, because).await;
+            assert_eq!(refused(result), "email_in_use", "{revision}");
+        }
+    }
+    let now = content(Some("novo@cliente.example"), EmailAnswer::NotAsked);
+    save(&it, last, &now).await.unwrap();
+    for revision in [3, 4] {
+        let result = erase(&it.company.ana, revision, NeverAccepted).await;
+        assert_eq!(refused(result), "email_was_accepted");
+    }
+    let result = erase(&reader, 1, NeverAccepted).await;
+    let is_refused = matches!(result, Err(RecordError::Other(IssueError::NotAllowed)));
+    assert!(is_refused, "{result:?}");
+    for unknown in [0, 7] {
+        let result = erase(&rui, unknown, NeverAccepted).await;
+        let is_missing = matches!(result, Err(RecordError::Other(IssueError::NotFound)));
+        assert!(is_missing, "{result:?}");
+    }
+    let before = history(&it).await;
+    // All of them at once, and twice changes nothing.
+    for session in [&rui, &it.company.ana] {
+        erase(session, 2, NeverAccepted).await.unwrap();
+    }
+    erase(&rui, 3, WrongPerson).await.unwrap();
+
+    let (company, customer) = (it.company.id, it.company.customer);
+    let page = it
+        .issuer
+        .customer_email_changes(company, &reader, customer, None, 50);
+    let page = page.await.unwrap();
+    let told: Vec<_> = page
+        .items
+        .iter()
+        .map(|it| {
+            let erased = it.erased.as_ref();
+            let erased = erased.map(|it| (it.because, &*it.user_code));
+            (it.revision, it.content.email.as_deref(), erased)
+        })
+        .collect();
+    let mistake_is_gone = Some((NeverAccepted, "rui"));
+    let expected = [
+        (6, Some("novo@cliente.example"), None),
+        (5, None, mistake_is_gone),
+        (4, Some(ADDRESS), None),
+        (3, None, Some((WrongPerson, "rui"))),
+        (2, None, mistake_is_gone),
+        (1, None, mistake_is_gone),
+    ];
+    assert_eq!(told, expected);
+    // What the customer said, and who wrote it down, stays.
+    for (before, now) in before.iter().zip(history(&it).await) {
+        assert_eq!((before.0, &before.1, before.3), (now.0, &now.1, now.3));
+    }
+    assert_eq!(read(&it).await.last.unwrap().content, now);
+    let left = format!(
+        "select count(*) from customer_emails e
+         where lower(to_jsonb(e)::text) similar to '%({mistake}|{other})%'"
+    );
+    assert_eq!(it.company.get::<i64>(&mut it.app, &left).await, 0);
+}
+
+/// Nobody erases what is of another company.
+#[tokio::test]
+async fn nobody_erases_in_another_company() {
+    let it = setup().await;
+    for (last, email) in [(None, "a@cliente.example"), (Some(1), ADDRESS)] {
+        let content = content(Some(email), EmailAnswer::NotAsked);
+        save(&it, last, &content).await.unwrap();
+    }
+    let other = Company::another(&it.server, 1).await;
+    let erased = it.issuer.erase_customer_email(
+        other.id,
+        &other.ana,
+        it.company.customer,
+        1,
+        ErasedBecause::NeverAccepted,
+    );
+    let erased = erased.await;
+    let is_missing = matches!(erased, Err(RecordError::Other(IssueError::NotFound)));
+    assert!(is_missing, "{erased:?}");
+    assert!(history(&it).await.iter().all(|it| it.2.is_some()));
 }
 
 /// The whole file of the year.
@@ -308,7 +476,7 @@ async fn saft(it: &Setup, year: &str) -> String {
 async fn it_never_goes_to_a_document() {
     let mut it = setup().await;
     let draft = it.company.draft(&mut it.app).await;
-    save(&it, None, &content(Some(ADDRESS), Some(AcceptedBy::Word)))
+    save(&it, None, &content(Some(ADDRESS), EmailAnswer::Word))
         .await
         .unwrap();
     let company = it.company.clone();
@@ -337,7 +505,7 @@ async fn it_never_goes_to_a_document() {
 #[tokio::test]
 async fn a_search_does_not_look_in_it() {
     let it = setup().await;
-    save(&it, None, &content(Some(ADDRESS), None))
+    save(&it, None, &content(Some(ADDRESS), EmailAnswer::NotAsked))
         .await
         .unwrap();
     let (company, ana) = (it.company.id, &it.company.ana);
@@ -356,12 +524,12 @@ async fn a_search_does_not_look_in_it() {
 #[tokio::test]
 async fn each_company_only_has_its_own() {
     let mut it = setup().await;
-    save(&it, None, &content(Some(ADDRESS), None))
+    save(&it, None, &content(Some(ADDRESS), EmailAnswer::NotAsked))
         .await
         .unwrap();
     let other = Company::another(&it.server, 1).await;
     let issuer = Arc::clone(&it.issuer);
-    let new = content(Some("a@exemplo.pt"), None);
+    let new = content(Some("a@exemplo.pt"), EmailAnswer::NotAsked);
     for customer in [it.company.customer, Uuid::now_v7()] {
         let (company, ana) = (other.id, &other.ana);
         let asked = issuer.customer_email(company, ana, customer).await;
@@ -388,7 +556,7 @@ async fn each_company_only_has_its_own() {
 async fn whoever_only_reads_sees_it_and_changes_nothing() {
     let mut it = setup().await;
     let reader = it.company.invite(&mut it.app, "conta", "reader").await;
-    let agreed = content(Some(ADDRESS), Some(AcceptedBy::Contract));
+    let agreed = content(Some(ADDRESS), EmailAnswer::Contract);
     save(&it, None, &agreed).await.unwrap();
     let (company, customer) = (it.company.id, it.company.customer);
     let seen = it.issuer.customer_email(company, &reader, customer).await;
@@ -397,7 +565,7 @@ async fn whoever_only_reads_sees_it_and_changes_nothing() {
         .issuer
         .customer_email_changes(company, &reader, customer, None, 5);
     assert_eq!(changes.await.unwrap().items.len(), 1);
-    let result = save_as(&it, &reader, Some(1), &content(None, None)).await;
+    let result = save_as(&it, &reader, Some(1), &content(None, EmailAnswer::NotAsked)).await;
     let is_refused = matches!(result, Err(RecordError::Other(IssueError::NotAllowed)));
     assert!(is_refused, "{result:?}");
     let add = format!(

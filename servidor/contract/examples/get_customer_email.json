@@ -7,8 +7,8 @@
   "answer": {
     "revision": 2,
     "email": "faturas@cliente.example",
-    "acceptance": {
-      "by": "writing",
+    "answer": {
+      "said": "writing",
       "user_code": "ana",
       "at": 1798452900
     },

@@ -26,8 +26,8 @@ const COMPANY: &str = "
         ('{C}1', '{C}3', 'FT', 'A', 'AAAA1111'), ('{C}1', '{C}4', 'NC', 'A', 'AAAA2222');
     insert into customers (company_id, id, code, nif, name, address, city, postal_code, country)
         values ('{C}1', '{C}5', 'C1', '599999993', 'Cliente', 'Rua', 'Porto', '4000-001', 'PT');
-    insert into customer_emails (company_id, customer_id, revision, email)
-        values ('{C}1', '{C}5', 1, 'a@exemplo.pt');
+    insert into customer_emails (company_id, customer_id, revision, email, answer)
+        values ('{C}1', '{C}5', 1, 'a@exemplo.pt', 'not_asked');
     insert into products (company_id, id, code, kind, description, unit)
         values ('{C}1', '{C}6', 'P1', 'S', 'Consultoria', 'h');
     insert into given_codes (company_id, record, last) values ('{C}1', 'customer', 1);

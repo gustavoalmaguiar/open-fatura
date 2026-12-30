@@ -48,7 +48,9 @@ pub use draft::{
     CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, Replaced,
     VatCorrection,
 };
-pub use emails::{AcceptedBy, CannotSend, CustomerEmail, EmailChange, EmailContent};
+pub use emails::{
+    CannotSend, CustomerEmail, EmailAnswer, EmailChange, EmailContent, ErasedBecause, Erasure,
+};
 pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
     check_series, create_company_once, create_series, is_likely_company, open_failures,

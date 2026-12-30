@@ -12,16 +12,22 @@
       {
         "revision": 2,
         "email": "faturas@cliente.example",
-        "accepted_by": "writing",
+        "answer": "writing",
         "user_code": "ana",
-        "at": 1798452900
+        "at": 1798452900,
+        "erased": null
       },
       {
         "revision": 1,
-        "email": "geral@cliente.example",
-        "accepted_by": null,
+        "email": null,
+        "answer": "not_asked",
         "user_code": "ana",
-        "at": 1798366500
+        "at": 1798366500,
+        "erased": {
+          "because": "never_accepted",
+          "user_code": "ana",
+          "at": 1798453000
+        }
       }
     ],
     "next": null

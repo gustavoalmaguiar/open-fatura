@@ -6,7 +6,9 @@ use crate::asked::{Asked, Revision};
 use crate::records::USUAL_PAGE;
 use crate::refusals::{refused, refused_record};
 use axum::http::StatusCode;
-use open_fatura_servidor::{AcceptedBy, CustomerEmail, EmailChange, EmailContent, Issuer, Page};
+use open_fatura_servidor::{
+    CustomerEmail, EmailAnswer, EmailChange, EmailContent, ErasedBecause, Erasure, Issuer, Page,
+};
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::Code;
 
@@ -19,13 +21,15 @@ pub(crate) async fn get_customer_email(issuer: &Issuer, asked: &Asked) -> Result
 
 /// As in `save_customer`.
 pub(crate) async fn save_customer_email(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
-    let contract::SaveCustomerEmail { email, accepted_by } = asked.body()?;
+    let contract::SaveCustomerEmail { email, answer } = asked.body()?;
     let content = EmailContent {
         email,
-        accepted_by: accepted_by.map(|it| match it {
-            contract::AcceptedBy::Word => AcceptedBy::Word,
-            contract::AcceptedBy::Writing => AcceptedBy::Writing,
-            contract::AcceptedBy::Contract => AcceptedBy::Contract,
+        answer: answer.map(|it| match it {
+            contract::EmailAnswer::NotAsked => EmailAnswer::NotAsked,
+            contract::EmailAnswer::Refused => EmailAnswer::Refused,
+            contract::EmailAnswer::Word => EmailAnswer::Word,
+            contract::EmailAnswer::Writing => EmailAnswer::Writing,
+            contract::EmailAnswer::Contract => EmailAnswer::Contract,
         }),
     };
     let (company, session, id) = (asked.company()?, asked.session()?, asked.id()?);
@@ -38,6 +42,23 @@ pub(crate) async fn save_customer_email(issuer: &Issuer, asked: &Asked) -> Resul
         .await
         .map_err(|error| refused_record(error, company))?;
     Answer::json_with(status, &customer_email(saved))
+}
+
+pub(crate) async fn erase_customer_email(
+    issuer: &Issuer,
+    asked: &Asked,
+) -> Result<Answer, Failure> {
+    let contract::EraseCustomerEmail { revision, because } = asked.body()?;
+    let because = match because {
+        contract::ErasedBecause::NeverAccepted => ErasedBecause::NeverAccepted,
+        contract::ErasedBecause::WrongPerson => ErasedBecause::WrongPerson,
+    };
+    let (company, session, id) = (asked.company()?, asked.session()?, asked.id()?);
+    let erased = issuer.erase_customer_email(company, session, id, revision, because);
+    erased
+        .await
+        .map_err(|error| refused_record(error, company))?;
+    Ok(Answer::nothing())
 }
 
 pub(crate) async fn list_customer_emails(
@@ -56,14 +77,16 @@ pub(crate) async fn list_customer_emails(
             revision,
             user_code,
             at,
-            content: EmailContent { email, accepted_by },
+            content: EmailContent { email, answer },
+            erased,
         } = it;
         contract::CustomerEmailChange {
             revision,
             email,
-            accepted_by: accepted_by.map(way),
+            answer: answer.map(said),
             user_code,
             at,
+            erased: erased.map(erasure),
         }
     });
     Answer::json(&contract::Page {
@@ -77,14 +100,14 @@ fn customer_email(saved: CustomerEmail) -> contract::CustomerEmail {
         last,
         is_from_a_copy,
     } = saved;
-    let accepted_by = last.as_ref().and_then(|it| it.content.accepted_by);
+    let answer = last.as_ref().and_then(|it| it.content.answer);
     contract::CustomerEmail {
         revision: last.as_ref().map(|it| it.revision),
-        acceptance: last
+        answer: last
             .as_ref()
-            .zip(accepted_by)
-            .map(|(it, by)| contract::EmailAcceptance {
-                by: way(by),
+            .zip(answer)
+            .map(|(it, answer)| contract::CustomerAnswer {
+                said: said(answer),
                 user_code: it.user_code.clone(),
                 at: it.at,
             }),
@@ -93,10 +116,23 @@ fn customer_email(saved: CustomerEmail) -> contract::CustomerEmail {
     }
 }
 
-fn way(it: AcceptedBy) -> contract::AcceptedBy {
+fn said(it: EmailAnswer) -> contract::EmailAnswer {
     match it {
-        AcceptedBy::Word => contract::AcceptedBy::Word,
-        AcceptedBy::Writing => contract::AcceptedBy::Writing,
-        AcceptedBy::Contract => contract::AcceptedBy::Contract,
+        EmailAnswer::NotAsked => contract::EmailAnswer::NotAsked,
+        EmailAnswer::Refused => contract::EmailAnswer::Refused,
+        EmailAnswer::Word => contract::EmailAnswer::Word,
+        EmailAnswer::Writing => contract::EmailAnswer::Writing,
+        EmailAnswer::Contract => contract::EmailAnswer::Contract,
+    }
+}
+
+fn erasure(it: Erasure) -> contract::ErasedEmail {
+    contract::ErasedEmail {
+        because: match it.because {
+            ErasedBecause::NeverAccepted => contract::ErasedBecause::NeverAccepted,
+            ErasedBecause::WrongPerson => contract::ErasedBecause::WrongPerson,
+        },
+        user_code: it.user_code,
+        at: it.at,
     }
 }

@@ -577,6 +577,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::GetCustomerEmail
             | Request::SaveCustomerEmail
             | Request::ListCustomerEmails
+            | Request::EraseCustomerEmail
             | Request::GetProduct
             | Request::SaveProduct
             | Request::ProposeLine

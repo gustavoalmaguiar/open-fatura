@@ -163,6 +163,8 @@ impl<T> From<sqlx::Error> for RecordError<T> {
             }
             Some("customer_keeps_nif") => (ProblemCode::HasDocuments, "nif"),
             Some("customer_keeps_name") => (ProblemCode::HasDocuments, "name"),
+            Some("email_in_use") => (ProblemCode::EmailInUse, "revision"),
+            Some("email_was_accepted") => (ProblemCode::EmailWasAccepted, "because"),
             Some("customers_have_name") => (ProblemCode::Required, "name"),
             Some("product_keeps_description") => (ProblemCode::HasDocuments, "description"),
             _ => return Self::Other(error.into()),

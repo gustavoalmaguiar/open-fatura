@@ -7,7 +7,7 @@ mod common;
 use common::made_up::made_up;
 use common::{ADMIN, APP, OWNER, Setup, dump, hash_of, put_back, setup};
 use open_fatura_servidor::{
-    AcceptedBy, Access, AccessError, CannotSend, DocumentWarning, EmailContent, IssueError,
+    Access, AccessError, CannotSend, DocumentWarning, EmailAnswer, EmailContent, IssueError,
     RecordError, Restored, RestoredCopy, Session, SessionLimits, is_same_database, migrate_copy,
     restorations, series_in_use, use_restored_copy,
 };
@@ -341,7 +341,7 @@ async fn an_email_from_a_copy_has_to_be_confirmed() {
     let mut app = it.server.connect(APP).await;
     let agreed = EmailContent {
         email: Some("faturas@cliente.example".into()),
-        accepted_by: Some(AcceptedBy::Word),
+        answer: Some(EmailAnswer::Word),
     };
     let (id, customer) = (it.company.id, it.company.customer);
     let save = async |session: &Session, revision| {

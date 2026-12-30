@@ -124,13 +124,29 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 
 ### O email de um cliente
 
-`getCustomerEmail` diz onde o cliente recebe documentos, e se aceitou. Não vem na ficha nem nas listas.
+`getCustomerEmail` diz onde o cliente recebe documentos, e o que respondeu. Não vem na ficha nem nas listas.
 
-- **O ecrã nunca escolhe `accepted_by` sozinho.** Pergunta: "O cliente aceitou receber as faturas por email?", com "Disse que sim", "Escreveu-o" e "Está no contrato". Quando alguém muda o endereço, a resposta volta a ficar por escolher.
+**Com um endereço, o ecrã pergunta sempre:** "O cliente aceitou receber as faturas por email?"
+
+| Resposta | `answer` |
+|---|---|
+| Disse que sim | `word` |
+| Escreveu-o | `writing` |
+| Está no contrato | `contract` |
+| Não quer | `refused` |
+| Ainda não perguntei | `not_asked` |
+
+- **"Ainda não perguntei" não é um não.** É o que fica escolhido enquanto ninguém disser outra coisa, e o ecrã volta a perguntar antes de enviar alguma coisa. Nunca escolhe sozinho uma das três primeiras. Quando alguém muda o endereço, volta a esta.
 - **`revision` é a do email, e não a da ficha.** Enquanto for `null`, o primeiro pedido leva `If-None-Match: *`.
 - **Gravar o mesmo não regista nada.** Carregar no botão sem mudar nada não é outro acordo, e não fica em nome de quem carregou.
-- **Com `is_from_a_copy`, não se envia nada.** O ecrã pergunta: "Reposta a cópia de segurança, este email ainda está certo, e o cliente ainda o aceita?" Se sim, grava o mesmo. É o único caso em que isso fica registado.
-- **`listCustomerEmails` mostra tudo o que já se gravou**, com quem e quando. Também para quem só lê, porque é um contabilista quem o mostra à AT.
+- **Com `is_from_a_copy`, não se envia nada.** O ecrã diz: "Este email vem de uma cópia de segurança. Ainda está certo, e o cliente ainda o aceita?" Se sim, grava o mesmo. É o único caso em que isso fica registado.
+- **`listCustomerEmails` mostra tudo o que já se gravou**, com quem e quando. Também para quem só lê, porque é um contabilista quem o mostra à AT. Onde vier `erased`, o endereço estava lá e alguém o apagou.
+
+**Se um cliente pedir para lhe apagarem o email:**
+
+1. Tira-se da ficha, com `email` e `answer` a `null`.
+2. Se ele nunca o aceitou, ou se era de outra pessoa, o ecrã oferece apagá-lo também do histórico (`eraseCustomerEmail`), com a razão.
+3. Se o aceitou, fica (`email_was_accepted`). O ecrã dá as palavras para lhe responder: "O seu email já não se usa. Fica guardado só o registo do que combinámos, enquanto a lei o pedir."
 
 ### Um cliente que só dá o NIF
 

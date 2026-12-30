@@ -9,14 +9,6 @@ export type AboutCode = {
 };
 
 /**
- * How a customer said that they accept documents by email. The law asks for it (Código do IVA, article 36(10), and
- * Decreto-Lei n.º 28/2019, article 12(1)), and doesn't say in which way.
- */
-export type AcceptedBy = "word"
-  | "writing"
-  | "contract";
-
-/**
  * Who wrote a draft.
  */
 export type Actor = {
@@ -314,6 +306,18 @@ export type Customer = {
   is_taxable_person: boolean | null,
 };
 
+export type CustomerAnswer = {
+  said: EmailAnswer,
+  /**
+   * Of whoever wrote it down.
+   */
+  user_code: string,
+  /**
+   * When they wrote it down, in seconds since 1970 (UTC). The customer may have said it before.
+   */
+  at: number,
+};
+
 /**
  * Who the invoice is for. A final consumer has to be chosen, so that nobody issues an invoice
  * without a customer by mistake.
@@ -325,7 +329,7 @@ export type CustomerChoice = "missing"
 };
 
 /**
- * Where a customer receives documents by email, and whether they accepted it. It's never in a document, in a list or in
+ * Where a customer receives documents by email, and what they said about it. It's never in a document, in a list or in
  * the logs.
  */
 export type CustomerEmail = {
@@ -336,11 +340,11 @@ export type CustomerEmail = {
   revision: number | null,
   email: string | null,
   /**
-   * `null` if they didn't accept, or took it back. Only for this address: with another one, someone has to ask again.
+   * Only for this address: with another one, someone has to ask again. `null` without an address.
    */
-  acceptance: EmailAcceptance | null,
+  answer: CustomerAnswer | null,
   /**
-   * Nothing can be sent, even with an acceptance. This came with a copy of the database that was put back, and the
+   * Nothing can be sent, even if they accepted. This came with a copy of the database that was put back, and the
    * customer may have changed the address or taken it back after the copy was made. Saving it again, also with the same
    * content, says that it's still right.
    */
@@ -348,24 +352,28 @@ export type CustomerEmail = {
 };
 
 /**
- * What someone saved once. None of them ever changes or goes away: the agreements have to be available to the AT
- * (Decreto-Lei n.º 28/2019, article 14), and keeping also the ones that ended is our choice.
+ * What someone saved once. It never goes away: the agreements have to be available to the AT (Decreto-Lei n.º 28/2019,
+ * article 14). Only the address in it can be erased.
  */
 export type CustomerEmailChange = {
   revision: number,
   /**
-   * `null` if they took it away.
+   * `null` if they took it away, or if it was `erased`.
    */
   email: string | null,
   /**
-   * `null` if there was no acceptance from then on.
+   * `null` if they took the address away.
    */
-  accepted_by: AcceptedBy | null,
+  answer: EmailAnswer | null,
   user_code: string,
   /**
    * Seconds since 1970 (UTC).
    */
   at: number,
+  /**
+   * The address was there, and someone erased it.
+   */
+  erased: ErasedEmail | null,
 };
 
 /**
@@ -877,14 +885,35 @@ export type EarlierNote = {
   returned: Array<ReturnedUnits>,
 };
 
-export type EmailAcceptance = {
-  by: AcceptedBy,
+/**
+ * What a customer said about receiving documents by email. They have to accept it (Código do IVA, article 36(10), and
+ * Decreto-Lei n.º 28/2019, article 12(1)), and the law doesn't say in which way.
+ */
+export type EmailAnswer = "not_asked"
+  | "refused"
+  | "word"
+  | "writing"
+  | "contract";
+
+export type EraseCustomerEmail = {
   /**
-   * Of whoever wrote it down.
+   * Of the change with the address, as in `ListCustomerEmails`.
    */
+  revision: number,
+  because: ErasedBecause,
+};
+
+/**
+ * An address that proves nothing can't stay forever (RGPD, article 5(1)(e)).
+ */
+export type ErasedBecause = "never_accepted"
+  | "wrong_person";
+
+export type ErasedEmail = {
+  because: ErasedBecause,
   user_code: string,
   /**
-   * When they wrote it down, in seconds since 1970 (UTC). The customer may have accepted before.
+   * Seconds since 1970 (UTC).
    */
   at: number,
 };
@@ -968,6 +997,8 @@ export type FieldCode = "required"
   | "invalid_user_code"
   | "invalid_company_nif"
   | "invalid_email"
+  | "email_in_use"
+  | "email_was_accepted"
   | "invalid_login"
   | "does_not_add_up"
   | "not_in_receipt"
@@ -2232,14 +2263,14 @@ export type SaveCustomer = {
 
 export type SaveCustomerEmail = {
   /**
-   * Only one. `null` to take it away, and then `accepted_by` is `null` too.
+   * Only one. `null` to take it away, and then `answer` is `null` too.
    */
   email: string | null,
   /**
-   * `null` if they didn't accept, or take it back. The screen never fills it in by itself: with another address, it
-   * goes back to nothing chosen.
+   * `required` with an address. The screen never fills in an acceptance by itself: with another address, it goes back
+   * to `not_asked`.
    */
-  accepted_by: AcceptedBy | null,
+  answer: EmailAnswer | null,
 };
 
 /**

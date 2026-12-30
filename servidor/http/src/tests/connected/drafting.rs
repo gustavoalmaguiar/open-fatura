@@ -468,10 +468,9 @@ async fn a_customer_says_where_they_receive_documents() {
         let asking = ana.asking(request, id, &Value::Null);
         server.send(&asking).await
     };
-    let nothing =
-        json!({"revision": null, "email": null, "acceptance": null, "is_from_a_copy": false});
+    let nothing = json!({"revision": null, "email": null, "answer": null, "is_from_a_copy": false});
     assert_eq!(read(get, id).await.answers(get), nothing);
-    let agreed = json!({"email": "faturas@cliente.example", "accepted_by": "word"});
+    let agreed = json!({"email": "faturas@cliente.example", "answer": "word"});
     // Twice, as whoever doesn't get the answer.
     for _ in 0..2 {
         let got = ana.save_as(save, id, None, &agreed).await;
@@ -481,27 +480,24 @@ async fn a_customer_says_where_they_receive_documents() {
             (&saved["revision"], &saved["email"]),
             (&json!(1), &agreed["email"])
         );
-        assert_eq!(saved["acceptance"]["by"], "word");
-        assert_eq!(saved["acceptance"]["user_code"], "ana");
+        assert_eq!(saved["answer"]["said"], "word");
+        assert_eq!(saved["answer"]["user_code"], "ana");
     }
-    let moved = json!({"email": "outro@cliente.example", "accepted_by": null});
+    let moved = json!({"email": "outro@cliente.example", "answer": "not_asked"});
     let got = ana.save_as(save, id, None, &moved).await;
     got.refuses(save, Code::ChangedMeanwhile);
     let got = ana.save_as(save, id, Some(1), &moved).await;
-    assert_eq!(got.answers(save)["acceptance"], Value::Null);
+    assert_eq!(got.answers(save)["answer"]["said"], "not_asked");
     for (body, code) in [
         (
-            json!({"email": "a@x.example\r\nBcc: b@x.example", "accepted_by": null}),
+            json!({"email": "a@x.example\r\nBcc: b@x.example", "answer": "not_asked"}),
             "invalid_email",
         ),
         (
-            json!({"email": "a@x.example, b@x.example", "accepted_by": null}),
+            json!({"email": "a@x.example, b@x.example", "answer": "not_asked"}),
             "invalid_email",
         ),
-        (
-            json!({"email": null, "accepted_by": "contract"}),
-            "required",
-        ),
+        (json!({"email": null, "answer": "contract"}), "required"),
     ] {
         let got = ana.save_as(save, id, Some(2), &body).await;
         let problem = got.refuses(save, Code::InvalidFields);
@@ -513,10 +509,31 @@ async fn a_customer_says_where_they_receive_documents() {
     let changes = page["items"].as_array().unwrap();
     let emails: Vec<_> = changes
         .iter()
-        .map(|it| (&it["email"], &it["accepted_by"]))
+        .map(|it| (&it["email"], &it["answer"]))
         .collect();
-    let before = (&agreed["email"], &agreed["accepted_by"]);
-    assert_eq!(emails, [(&moved["email"], &Value::Null), before]);
+    let before = (&agreed["email"], &agreed["answer"]);
+    assert_eq!(emails, [(&moved["email"], &moved["answer"]), before]);
+    // The customer accepted the first one, so it only goes away if it was someone else's.
+    let erase = Request::EraseCustomerEmail;
+    let body = |revision, because| json!({"revision": revision, "because": because});
+    for (revision, because, code) in [
+        (2, "wrong_person", ("email_in_use", "/revision")),
+        (1, "never_accepted", ("email_was_accepted", "/because")),
+    ] {
+        let got = server
+            .send(&ana.asking(erase, id, &body(revision, because)))
+            .await;
+        let problem = got.refuses(erase, Code::InvalidFields);
+        assert_eq!(told(&json!(problem.errors)), [code]);
+    }
+    let got = server
+        .send(&ana.asking(erase, id, &body(1, "wrong_person")))
+        .await;
+    assert_eq!(got.status, 204);
+    got.answers(erase);
+    let erased = read(list, id).await.answers(list)["items"][1].clone();
+    assert_eq!(erased["email"], Value::Null);
+    assert_eq!(erased["erased"]["because"], "wrong_person");
     assert_eq!(page["next"], Value::Null);
     // The record doesn't have it, and stays as it was.
     let record = read(Request::GetCustomer, id).await;

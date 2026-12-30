@@ -13,15 +13,29 @@ use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-/// How a customer said that they accept documents by email. The law doesn't say in which way.
+/// What a customer said about receiving documents by email. The law doesn't say in which way they accept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AcceptedBy {
-    /// They said it.
+pub enum EmailAnswer {
+    /// Nobody asked yet. It isn't a no.
+    NotAsked,
+    /// They don't want it, or took back what they had said.
+    Refused,
+    /// They said yes.
     Word,
-    /// In an email or a message.
+    /// They wrote it, in an email or a message.
     Writing,
     Contract,
+}
+
+/// Why an address can go away from the history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErasedBecause {
+    /// It proves nothing.
+    NeverAccepted,
+    /// It was someone else's, whatever was written about it.
+    WrongPerson,
 }
 
 /// What someone writes. The two always go together, so nobody can change the address and leave the acceptance of the other.
@@ -29,10 +43,20 @@ pub enum AcceptedBy {
 #[serde(deny_unknown_fields)]
 pub struct EmailContent {
     pub email: Option<String>,
-    pub accepted_by: Option<AcceptedBy>,
+    /// Always with an address, and never without one.
+    pub answer: Option<EmailAnswer>,
 }
 
-/// What someone saved once. It never changes.
+/// Who erased an address, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Erasure {
+    pub because: ErasedBecause,
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+}
+
+/// What someone saved once. Only its address can go away.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmailChange {
     pub revision: i64,
@@ -41,6 +65,8 @@ pub struct EmailChange {
     /// Seconds since 1970 (UTC).
     pub at: i64,
     pub content: EmailContent,
+    /// The address was there, and someone erased it.
+    pub erased: Option<Erasure>,
 }
 
 /// What counts now.
@@ -58,7 +84,9 @@ pub struct CustomerEmail {
 pub enum CannotSend {
     NoEmail,
     /// Someone has to ask the customer (Decreto-Lei n.º 28/2019, article 12(1)).
-    NotAccepted,
+    NotAsked,
+    /// They get it in another way.
+    Refused,
     /// Someone has to say that it's still right.
     FromACopy,
 }
@@ -66,7 +94,9 @@ pub enum CannotSend {
 /// How a row is read, from a table that is `e`.
 const JSON: &str =
     "jsonb_build_object('revision', e.revision, 'user_code', e.user_code, 'at', epoch(e.at),
-    'content', jsonb_build_object('email', e.email, 'accepted_by', e.accepted_by))";
+    'content', jsonb_build_object('email', e.email, 'answer', e.answer),
+    'erased', case when e.erased_at is not null then jsonb_build_object(
+        'because', e.erased_because, 'user_code', e.erased_by, 'at', epoch(e.erased_at)) end)";
 
 /// The longest address, with the `@` (RFC 5321, 4.5.3.1.3, without the brackets around it).
 const LONGEST: usize = 254;
@@ -100,12 +130,13 @@ pub(crate) fn is_address(text: &str) -> bool {
 
 impl EmailContent {
     fn problems(&self) -> Vec<FieldProblem> {
-        let problem = match (&self.email, self.accepted_by) {
-            (Some(email), _) if !is_address(email) => ProblemCode::InvalidEmail,
-            (None, Some(_)) => ProblemCode::Required,
+        let problem = match (&self.email, self.answer) {
+            (Some(email), _) if !is_address(email) => (ProblemCode::InvalidEmail, "email"),
+            (Some(_), None) => (ProblemCode::Required, "answer"),
+            (None, Some(_)) => (ProblemCode::Required, "email"),
             _ => return Vec::new(),
         };
-        vec![FieldProblem::new(problem, "email")]
+        vec![FieldProblem::new(problem.0, problem.1)]
     }
 }
 
@@ -116,14 +147,17 @@ impl CustomerEmail {
         let (email, last) = last
             .and_then(|it| Some((it.content.email.as_deref()?, it)))
             .ok_or(CannotSend::NoEmail)?;
-        // Before the acceptance, because that one may not be right either.
+        // Before the answer, because that one may not be right either.
         if self.is_from_a_copy {
             return Err(CannotSend::FromACopy);
         }
-        if last.content.accepted_by.is_none() {
-            return Err(CannotSend::NotAccepted);
+        match last.content.answer {
+            None | Some(EmailAnswer::NotAsked) => Err(CannotSend::NotAsked),
+            Some(EmailAnswer::Refused) => Err(CannotSend::Refused),
+            Some(EmailAnswer::Word | EmailAnswer::Writing | EmailAnswer::Contract) => {
+                Ok((email, last.revision))
+            }
         }
-        Ok((email, last.revision))
     }
 
     /// The same as [`Self::read`], and nobody changes it until the end of the transaction.
@@ -209,9 +243,9 @@ impl Issuer {
             return Err(RecordError::Invalid(problems));
         }
         sqlx::query(
-            "insert into customer_emails (company_id, customer_id, revision, email, accepted_by)
-             select current_company(), $1, $2, c.email, c.accepted_by
-             from jsonb_to_record($3) as c(email text, accepted_by text)",
+            "insert into customer_emails (company_id, customer_id, revision, email, answer)
+             select current_company(), $1, $2, c.email, c.answer
+             from jsonb_to_record($3) as c(email text, answer text)",
         )
         .bind(customer)
         .bind(now.unwrap_or(0) + 1)
@@ -222,6 +256,46 @@ impl Issuer {
         let saved = saved.ok_or(RecordError::Other(IssueError::NotFound))?;
         finish_writing(tx).await?;
         Ok(saved)
+    }
+
+    /// Takes the address of a change out of the history, and out of every other change of this customer that has it. Who,
+    /// when and what the customer said stay. Not the address that counts now, nor one that the customer accepted, unless
+    /// it was someone else's. Asking twice is a success.
+    pub async fn erase_customer_email(
+        &self,
+        company: Uuid,
+        session: &Session,
+        customer: Uuid,
+        revision: i64,
+        because: ErasedBecause,
+    ) -> Result<(), RecordError<CustomerEmail>> {
+        let (mut tx, _) = begin_to_write(&self.pool, company, session).await?;
+        let missing = || RecordError::Other(IssueError::NotFound);
+        CustomerEmail::lock(&mut tx, customer)
+            .await?
+            .ok_or_else(missing)?;
+        let email: Option<Option<String>> = sqlx::query_scalar(
+            "select email from customer_emails
+             where company_id = current_company() and customer_id = $1 and revision = $2",
+        )
+        .bind(customer)
+        .bind(revision)
+        .fetch_optional(&mut *tx)
+        .await?;
+        // There may be nothing to erase, or someone already did it.
+        let Some(email) = email.ok_or_else(missing)? else {
+            return Ok(());
+        };
+        sqlx::query(
+            "update customer_emails set email = null, erased_because = $3::jsonb #>> '{}'
+             where company_id = current_company() and customer_id = $1 and lower(email) = lower($2)",
+        )
+        .bind(customer)
+        .bind(email)
+        .bind(Json(because))
+        .execute(&mut *tx)
+        .await?;
+        Ok(finish_writing(tx).await?)
     }
 
     /// All that was ever saved, the last one first. `after` is the [`Page::next`] of the page before.
