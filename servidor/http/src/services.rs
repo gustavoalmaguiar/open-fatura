@@ -616,7 +616,25 @@ pub(crate) async fn owner_of_any(database: &Database) -> Result<PgConnection, St
 pub(crate) async fn update_copy(copy: &Database) -> Result<(), String> {
     let mut owner = connect(copy, OWNER, Patience::Little).await?;
     check_encoding(&mut owner, OWNER).await?;
-    not_updated(migrate_copy(&mut owner).await)?;
+    // Nobody works in a copy before this, so whoever holds a table forgot that they are there, and could be there for days.
+    let set = sqlx::query("set lock_timeout = '5s'").execute(&mut owner);
+    set.await.map_err(|error| refused(&error, OWNER))?;
+    let updated = migrate_copy(&mut owner).await;
+    if let Err(MigrateError::Execute(why) | MigrateError::ExecuteMigration(why, _)) = &updated
+        && why.as_database_error().and_then(|it| it.code()).as_deref() == Some("55P03")
+    {
+        let name = copy.name();
+        return Err(format!(
+            "Não se perdeu nada. Há alguém ligado à cópia {name}, que não deixa mudar uma tabela. Como administrador, \
+             veja quem é e desde quando:\n  \
+             psql -d {name} -c \"select pid, application_name, backend_start, state from pg_stat_activity where datname = \
+             '{name}' and pid <> pg_backend_pid()\"\n\
+             Se for open-fatura, pare o programa, e não a ligação. Se for uma cópia de segurança a correr, como o \
+             pg_dump, espere que acabe. Se for uma ligação esquecida, como \
+             um psql, feche-a, ou acabe só com essa: select pg_terminate_backend(<pid>). Depois corra este comando outra vez."
+        ));
+    }
+    not_updated(updated)?;
     say_what_is_missing(&mut owner, copy).await;
     Ok(())
 }

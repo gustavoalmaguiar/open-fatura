@@ -6,7 +6,9 @@
 mod common;
 
 use common::made_up::made_up;
-use common::{ADMIN, APP, Company, OWNER, Server, Signing, checker, hash_of, issuer, new_code};
+use common::{
+    ADMIN, APP, Company, OWNER, Server, Signing, checker, hash_of, issuer, migrate_before, new_code,
+};
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
     SessionLimits, WrongKey, invite_administrator, is_migrated, list_companies,
@@ -88,18 +90,7 @@ async fn first_tables(server: &Server, count: usize) {
 /// An empty server, with the migrations before this one.
 async fn before_migration(name: &str) -> Server {
     let server = Server::empty().await;
-    let mut owner = server.connect(OWNER).await;
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
-    let files = std::fs::read_dir(folder).unwrap();
-    let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
-    files.sort();
-    let before = files.iter().position(|file| file.ends_with(name)).unwrap();
-    let migrations = (1..).zip(&files[..before]).map(|(version, file)| {
-        let sql = AssertSqlSafe(std::fs::read_to_string(file).unwrap()).into_sql_str();
-        Migration::new(version, "".into(), MigrationType::Simple, sql, false)
-    });
-    let migrator = Migrator::with_migrations(migrations.collect());
-    migrator.run(&mut owner).await.unwrap();
+    migrate_before(&mut server.connect(OWNER).await, name).await;
     server
 }
 
