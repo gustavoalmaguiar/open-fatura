@@ -4,8 +4,10 @@
 use super::common::{ADMIN, APP, CHECKS, OWNER};
 use super::*;
 use crate::config::Database;
-use crate::services::update;
+use crate::services::{Patience, connect, refused as told, update};
+use sqlx::error::{DatabaseError, ErrorKind};
 use sqlx::{AssertSqlSafe, Executor};
+use std::borrow::Cow;
 
 async fn refused(outside: Outside) -> String {
     match Companies::open(&outside, common::producer()).await {
@@ -32,6 +34,83 @@ async fn the_tables_come_first() {
     assert!(reason.contains("open-fatura create-company"), "{reason}");
     common::Company::new(&postgres, 1).await;
     assert!(Companies::open(&outside, common::producer()).await.is_ok());
+}
+
+/// An error with any code. Postgres never gives most of them.
+#[derive(Debug)]
+struct Fake(String);
+
+impl std::fmt::Display for Fake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("too many")
+    }
+}
+
+impl std::error::Error for Fake {}
+
+impl DatabaseError for Fake {
+    fn message(&self) -> &str {
+        "too many"
+    }
+    fn code(&self) -> Option<Cow<'_, str>> {
+        Some((&*self.0).into())
+    }
+    fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+        self
+    }
+    fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+        self
+    }
+    fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+        self
+    }
+    fn kind(&self) -> ErrorKind {
+        ErrorKind::Other
+    }
+}
+
+/// Something else can be in the place of Postgres, and send any text. The first ones could pass by themselves.
+#[test]
+fn a_code_that_postgres_never_writes_is_not_shown() {
+    for (code, shown) in [
+        ("53300", true),
+        ("42P07", true),
+        (&*format!("53{}", "A".repeat(5000)), false),
+        ("53-00", false),
+        ("5330a", false),
+        ("533000", false),
+        ("5330", false),
+        ("4é00", false),
+        ("", false),
+    ] {
+        let said = told(&sqlx::Error::Database(Box::new(Fake(code.into()))), OWNER);
+        assert_eq!(said.contains("código"), shown, "{code}");
+        assert!(said.len() < 300, "{code}");
+    }
+}
+
+/// Its code says what was missing. The text can have what is in the tables, so nobody sees it.
+#[tokio::test]
+async fn whoever_is_refused_by_a_busy_postgres_knows_its_code() {
+    let place = Place::new().await;
+    let mut admin = place.postgres.connect(ADMIN).await;
+    // In the middle of something, and then before it.
+    let slow = "set statement_timeout = 1; select pg_sleep(9)";
+    let ended = admin.execute(slow).await.unwrap_err();
+    let ended = told(&ended, OWNER);
+    let full = format!("alter role {APP} connection limit 0");
+    admin.execute(AssertSqlSafe(full)).await.unwrap();
+    let full = connect(&place.outside.database, APP, Patience::None).await;
+    for (said, code) in [(ended, "57014"), (full.unwrap_err(), "53300")] {
+        let expected = format!("nos registos do Postgres, a esta hora. O código do erro é {code}.");
+        assert!(said.ends_with(&expected), "{code}");
+        for text in ["canceling", "too many", APP] {
+            assert!(!said.contains(text), "{code}: {text}");
+        }
+    }
+    // It said nothing, so there is no code.
+    let lost = told(&sqlx::Error::PoolTimedOut, APP);
+    assert!(!lost.contains("código"));
 }
 
 /// It would only say what the migration says, in English and with nothing to do about it.

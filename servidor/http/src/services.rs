@@ -142,7 +142,7 @@ impl Common {
         let works = timeout(CHECK_TAKES, self.try_out(place, patience)).await;
         let works = works.unwrap_or_else(|_| Err(TOO_SLOW.into()));
         let works = works.map_err(|reason| Wrong {
-            passes: [NOBODY_THERE, NOT_READY, TOO_SLOW].contains(&&*reason),
+            passes: [NOBODY_THERE, TOO_SLOW].contains(&&*reason) || reason.starts_with(NOT_READY),
             reason,
         });
         (works, self.said(place).await)
@@ -750,6 +750,23 @@ const NOBODY_THERE: &str = "Nada responde no endereço em OPEN_FATURA_DATABASE. 
 const NOT_READY: &str =
     "Ele responde, mas não aceita ligações. Pode estar a arrancar, a parar ou cheio.";
 
+/// The code of an error, as Postgres writes them: five digits or capital letters. Something else that answers in its place can
+/// send any text there, and then there is no code.
+fn code_of(error: &Error) -> Option<String> {
+    let code = error.as_database_error()?.code()?;
+    let is_right = |byte: u8| byte.is_ascii_digit() || byte.is_ascii_uppercase();
+    (code.len() == 5 && code.bytes().all(is_right)).then(|| code.into_owned())
+}
+
+/// With the code of the error, and where to read the rest: its text can have what is in the tables. By the time, because the
+/// log of Postgres only has the code if someone asked for it.
+fn not_ready(error: &Error) -> String {
+    code_of(error).map_or_else(
+        || NOT_READY.into(),
+        |code| format!("{NOT_READY} Veja porquê nos registos do Postgres, a esta hora. O código do erro é {code}."),
+    )
+}
+
 pub(crate) async fn connect(
     database: &Database,
     account: &'static str,
@@ -769,8 +786,8 @@ pub(crate) async fn connect(
             return Err(refused(&error, account));
         }
         let reason = match error {
-            Error::Database(_) => NOT_READY,
-            _ => NOBODY_THERE,
+            Error::Database(_) => not_ready(&error),
+            _ => NOBODY_THERE.into(),
         };
         let is_enough = match patience {
             Patience::None => true,
@@ -778,11 +795,11 @@ pub(crate) async fn connect(
             Patience::Forever => false,
         };
         if is_enough {
-            return Err(reason.into());
+            return Err(reason);
         }
         if said.is_none_or(|said| said.elapsed() > SAY_AGAIN) {
             said = Some(Instant::now());
-            log::waiting(reason);
+            log::waiting(&reason);
         }
         sleep(BETWEEN_ATTEMPTS).await;
     }
@@ -862,9 +879,8 @@ pub(crate) const SETUP: &str = "psql -d postgres -f servidor/setup.sql";
 
 /// What to do about it.
 pub(crate) fn refused(error: &Error, account: &str) -> String {
-    let code = error.as_database_error().and_then(|error| error.code());
-    match (error, code.as_deref()) {
-        (error, _) if may_come_back(error) => NOT_READY.into(),
+    match (error, code_of(error).as_deref()) {
+        (error, _) if may_come_back(error) => not_ready(error),
         // The library refuses an account that gets around the protections.
         (Error::Configuration(_), _) => format!(
             "A conta {account} tem privilégios a mais, e contornava as proteções da base de dados. Tire-lhe \
@@ -887,7 +903,7 @@ pub(crate) fn refused(error: &Error, account: &str) -> String {
         (_, Some("42501")) => format!(
             "A conta {account} não tem os direitos de que precisa. Corra: open-fatura migrate"
         ),
-        (_, Some(code)) if code.bytes().all(|byte| byte.is_ascii_alphanumeric()) => {
+        (_, Some(code)) => {
             format!("O Postgres recusou a ligação da conta {account}, com o código {code}.")
         }
         _ => format!("Não foi possível usar o Postgres com a conta {account}."),

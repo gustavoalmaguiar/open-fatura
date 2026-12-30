@@ -197,7 +197,7 @@ pub(crate) fn note_why(what: &'static str, cause: &Cause) {
 
 /// Every minute, or whoever looks at the log wouldn't know that it still waits. In Portuguese, as every reason
 /// why the program doesn't start.
-pub(crate) fn waiting(reason: &'static str) {
+pub(crate) fn waiting(reason: &str) {
     write(format!("À espera do Postgres. {reason}"));
 }
 
