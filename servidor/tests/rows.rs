@@ -225,7 +225,7 @@ async fn the_check_looks_at_each_receipt_before_the_next() {
         "issued_receipt_json",
         "uuid",
         changed,
-        "order by number",
+        "order by r.number",
     )
     .await;
     let expected = "RG R/1: the receipt isn't the one that was issued";
@@ -249,7 +249,7 @@ fn copy_of(original: Uuid, copy: &mut Receipt) -> String {
     format!(
         "insert into receipts select (jsonb_populate_record(r, jsonb_build_object(
                  'id', '{id}', 'number', {number}, 'document_number', '{document_number}',
-                 'atcud', '{atcud}', 'signature', '{signature}',
+                 'atcud', '{atcud}', 'signature', '{signature}', 'sheet_hash', null,
                  'content_hash', '\\x{content_hash}'
              ))).* from receipts r where id = '{original}';
          insert into receipt_lines select (jsonb_populate_record(l, jsonb_build_object(
@@ -294,6 +294,8 @@ async fn a_receipt_with_the_number_of_another_is_noticed() {
         document_number: format!("RG R/{number}"),
         atcud: first.atcud.replace("-1", &format!("-{number}")),
         signature: signatures[usize::try_from(number).unwrap() - 1].clone(),
+        // The check of the sheets isn't what this is about.
+        sheet_hash: None,
         ..first.clone()
     };
     let mut others = String::from("set session_replication_role = replica;");
@@ -301,6 +303,7 @@ async fn a_receipt_with_the_number_of_another_is_noticed() {
         others += &copy_of(first.id, &mut with(number));
     }
     others += "update series set last_number = 1002 where kind = 'RG';
+        insert into series_before_sheets select company_id, id, last_number from series where kind = 'RG';
         alter table receipts drop constraint receipts_company_id_series_id_number_key";
     let mut admin = it.server.connect(ADMIN).await;
     admin.execute(AssertSqlSafe(others)).await.unwrap();

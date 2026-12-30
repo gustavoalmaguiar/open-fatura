@@ -174,7 +174,7 @@ export function PaymentPart({ written, write, say, today }: PartProps & { today:
   )
 }
 
-export function WithheldPart({ written, write, say, nameOf, canWaive, less, isAsked }: PartProps & { nameOf: (document: string) => string; canWaive: boolean; /** What the question is about right now. */ less: string; /** It stays as it was while they write the amount. */ isAsked: boolean }) {
+export function WithheldPart({ written, write, say, nameOf, canWaive, less, isAsked, words = t.withholding }: PartProps & { nameOf: (document: string) => string; canWaive: boolean; /** What the question is about right now. */ less: string; /** It stays as it was while they write the amount. */ isAsked: boolean; /** In an invoice-receipt nothing is left to receive, so "no" is another thing. */ words?: { ask: string; answers: typeof t.withholding.answers } }) {
   const { withheld, alsoWaived, kept, lines } = written
   const text = t.withholding
   const change = (at: number, it: Partial<Kept>) => write({ kept: kept.map((old, i) => (i === at ? { ...old, ...it } : old)) })
@@ -193,8 +193,8 @@ export function WithheldPart({ written, write, say, nameOf, canWaive, less, isAs
   }
   const answers = canWaive ? (['no', 'yes', 'waived'] as const) : (['no', 'yes'] as const)
   return (
-    <section className="question" aria-label={text.ask}>
-      <Radios label={text.ask} value={saidOf(written, less)} options={answers.map((value) => ({ value, label: text.answers[value] }))} onChange={answer} hint={text.who} error={say('withheld')} />
+    <section className="question" aria-label={words.ask}>
+      <Radios label={words.ask} value={saidOf(written, less)} options={answers.map((value) => ({ value, label: words.answers[value] }))} onChange={answer} hint={text.who} error={say('withheld')} />
       {withheld === 'yes' && <Lines of={text.before} />}
       {withheld === 'waived' && <Waiver />}
       {withheld === 'yes' &&

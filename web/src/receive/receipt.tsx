@@ -110,7 +110,7 @@ function Shown({ receipt, arrival, onReload }: Props) {
               </div>
             ))}
             {withholdings.map((it, i) => (
-              <div key={`kept ${i}`} className="with-law">
+              <div key={`kept ${i}`} className="long">
                 <dt>
                   {t.withholding.kept(it.kind)}
                   {/* The customer may ask for it, because the paper only has the sums when there are many. */}

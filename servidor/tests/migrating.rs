@@ -564,6 +564,10 @@ fn same_bytes(
         .replace("{time}", &document.system_entry_date)
         .replace("{saved_at}", &document.saved_at.to_string())
         .replace("{signature}", &signature);
+    // The older ones don't have it.
+    let sheet = document.sheet_hash.as_deref().unwrap();
+    let text = text.strip_suffix('}').unwrap();
+    let text = format!(r#"{text},"sheet_hash":"{sheet}"}}"#);
     let mut now = document.clone();
     now.content_hash.clear();
     assert_eq!(serde_json::to_string(&now).unwrap(), text);
@@ -700,6 +704,20 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     let mut owner = server.connect(OWNER).await;
     open_fatura_servidor::migrate(&mut owner).await.unwrap();
     owner.execute("analyze").await.unwrap();
+    // The ones that have no sheet, and no other after them.
+    let mut admin = server.connect(ADMIN).await;
+    let before = "select string_agg(s.kind || ' ' || s.code || '/' || b.last_number, ' ' order by s.kind)
+        from series_before_sheets b join series s on s.company_id = b.company_id and s.id = b.series_id";
+    let before: String = sqlx::query_scalar(before)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    let last = if migrations > 3 {
+        "FT A/3 NC V/1"
+    } else {
+        "FT A/3"
+    };
+    assert_eq!(before, last);
     company.let_in(&server).await;
     let checker = checker(&server, signing.key()).await;
     let issuer = issuer(&server, signing.key(), signing.program()).await;

@@ -8,15 +8,15 @@
   padding: 20px;
 }
 .part > .search > label {
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 1rem;
+  line-height: 1.5rem;
   font-weight: 600;
 }
 .part > .search > label .soft {
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .part > .search > .around {
-  max-width: 460px;
+  max-width: 28.75rem;
 }
 .details {
   display: flex;
@@ -33,8 +33,8 @@
   gap: 16px;
 }
 .record > h2 {
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 1rem;
+  line-height: 1.5rem;
 }
 .record .fields {
   display: grid;
@@ -52,7 +52,7 @@
   grid-column: 1 / -1;
 }
 .record > .third {
-  max-width: 280px;
+  max-width: 17.5rem;
 }
 .quick {
   display: flex;
@@ -89,19 +89,19 @@
   text-align: right;
 }
 .lines thead th:nth-child(2) {
-  width: 116px;
+  width: 7.25rem;
 }
 .lines thead th:nth-child(3) {
-  width: 136px;
+  width: 8.5rem;
 }
 .lines thead th:nth-child(4) {
-  width: 124px;
+  width: 7.75rem;
 }
 .lines thead .net {
-  width: 116px;
+  width: 7.25rem;
 }
 .lines thead .actions-cell {
-  width: 56px;
+  width: 3.5rem;
 }
 .lines tbody th,
 .lines tbody td {
@@ -125,7 +125,7 @@
   padding: 16px 20px 20px;
 }
 .lines .number .input {
-  padding-right: 28px;
+  padding-right: 1.75rem;
   text-align: right;
 }
 .lines .number .note {
@@ -157,14 +157,14 @@
 .dots {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 2.25rem;
+  height: 2.25rem;
   border-radius: 8px;
   color: var(--soft);
   letter-spacing: 1px;
 }
 .exemption {
-  max-width: 420px;
+  max-width: 26.25rem;
   margin-top: 12px;
 }
 .odd-box {
@@ -195,6 +195,35 @@
   padding: 0 20px 16px;
 }
 
+/* How it was paid, right after the total */
+.received {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+.received > *,
+.received .question > *,
+.received .way > * {
+  margin-block: 0;
+}
+.received .question,
+.received .way {
+  display: grid;
+  gap: 16px;
+}
+/* In columns, so that eight answers are read as a list, and not as a paragraph. */
+.received > .radios:first-child > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0 12px;
+}
+.received .field {
+  max-width: 20rem;
+}
+.received .tools {
+  padding: 0;
+}
+
 .foot {
   display: flex;
   flex-wrap: wrap;
@@ -204,24 +233,24 @@
   border-top: 1px solid var(--divider);
 }
 .foot > :first-child {
-  flex: 1 1 260px;
-  max-width: 420px;
+  flex: 1 1 16.25rem;
+  max-width: 26.25rem;
   display: grid;
   gap: 16px;
   align-content: start;
 }
 .date .field .around {
-  max-width: 160px;
+  max-width: 10rem;
 }
 .date > p + p,
 .date > .field + p {
   margin-top: 8px;
 }
 .series .around {
-  max-width: 220px;
+  max-width: 13.75rem;
 }
 .totals {
-  min-width: 280px;
+  min-width: 17.5rem;
   margin-left: auto;
 }
 .totals > p {
@@ -254,20 +283,20 @@
 .totals .gross,
 .sums .gross {
   padding-top: 6px;
-  font-size: 20px;
-  line-height: 28px;
+  font-size: 1.25rem;
+  line-height: 1.75rem;
   font-weight: 600;
 }
-/* The name of a law is long, and the amount stays next to it. */
-.sums .with-law dt {
+/* The name of a law or of a way of paying is long, and the amount stays next to it. */
+.sums .long dt {
   flex: 1 1 60%;
 }
 .totals .gross dt {
   color: inherit;
 }
 .gross .why {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
   font-weight: 400;
 }
 /* The size stays, or everything below would move. */
@@ -276,7 +305,7 @@
   font-weight: 400;
 }
 .totals .waiting {
-  font-size: 16px;
+  font-size: 1rem;
 }
 .delete {
   display: flex;
@@ -296,25 +325,34 @@
 }
 .bar > div {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  max-width: 880px;
+  max-width: 55rem;
   margin: 0 auto;
   padding: 10px 24px calc(10px + env(safe-area-inset-bottom));
 }
-.mini {
-  flex: 1;
-  min-width: 0;
+/* Where the thumb is, also when it goes below the others. */
+.bar .main {
+  margin-left: auto;
 }
-@media (min-width: 641px) {
+.mini {
+  /* The total is never divided. When there is no room for it, the buttons go below. */
+  flex: 1 1 7rem;
+  min-width: min-content;
+}
+@media (min-width: 40.0625rem) {
   .mini.seen {
     visibility: hidden;
   }
 }
 .mini span {
   display: block;
-  font-size: 13px;
-  line-height: 18px;
+  /* However long the name is, it asks for no room. */
+  width: 0;
+  min-width: 100%;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
   color: var(--soft);
   white-space: nowrap;
   overflow: hidden;
@@ -322,7 +360,8 @@
 }
 .mini b {
   display: block;
-  font-size: 16px;
+  white-space: nowrap;
+  font-size: 1rem;
   font-weight: 600;
 }
 .button.look {
@@ -333,7 +372,7 @@
 kbd {
   margin-left: 8px;
   font: inherit;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 
@@ -407,8 +446,8 @@ kbd {
   flex: none;
 }
 .name {
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 1rem;
+  line-height: 1.5rem;
   font-weight: 600;
 }
 /* A total that takes almost half of the line goes below, and the name keeps its room. */
@@ -423,7 +462,7 @@ kbd {
   white-space: nowrap;
 }
 .name .soft {
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 400;
 }
 .paper li > .pair > :last-child:not(:first-child) {
@@ -475,7 +514,7 @@ mark {
 }
 
 /* Where a table doesn't fit, each line is a block */
-@container (max-width: 680px) {
+@container (max-width: 42.5rem) {
   .lines,
   .lines tbody,
   .lines tr,
@@ -489,8 +528,8 @@ mark {
   .label {
     display: block;
     margin-bottom: 4px;
-    font-size: 13px;
-    line-height: 18px;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
     font-weight: 500;
     color: var(--soft);
   }
@@ -517,7 +556,7 @@ mark {
     text-align: left;
   }
   .dots {
-    height: 32px;
+    height: 2rem;
   }
   .lines .more > td {
     padding: 0 16px 14px;
@@ -530,6 +569,9 @@ mark {
     padding-inline: 16px;
   }
   .tools {
+    padding-inline: 16px;
+  }
+  .received {
     padding-inline: 16px;
   }
   .record .fields {
@@ -548,7 +590,15 @@ mark {
   }
 }
 
-@media (max-width: 640px) {
+/* With bigger letters in a phone, half of the line cuts an amount or a postal code. */
+@container (max-width: 18rem) {
+  .lines tbody .line,
+  .record .fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 40rem) {
   .page.editor {
     padding-inline: 0;
   }
@@ -575,8 +625,8 @@ mark {
 
 @media (pointer: coarse) {
   .dots {
-    width: 44px;
-    height: 44px;
+    width: max(44px, 2.75rem);
+    height: max(44px, 2.75rem);
   }
   .looks button {
     min-height: 44px;
@@ -584,5 +634,14 @@ mark {
   .quick .button {
     min-height: 44px;
     min-width: 44px;
+  }
+}
+
+/* With letters as big as this, or in a page as low as a phone that lies down with its keyboard open, the bars would take most of the
+   screen and hide the field where someone is. They go with the page. This is the last one, or `.bar` would stay as it is above. */
+@media (max-height: 21rem), (max-width: 15rem) {
+  .top,
+  .bar {
+    position: static;
   }
 }

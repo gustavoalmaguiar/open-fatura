@@ -12,11 +12,11 @@ use common::{
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     Access, AccessError, CancelReceiptRequest, CustomerContent, Document, DocumentTax,
-    DocumentWarning as Warning, Export, ExportRequest, Invitation, IssueError, IssueRequest,
-    Issuer, Keys, NewSeries, Original, OriginalError, Period, PrintRequest, PrintingProgram,
-    Producer, Receipt, ReceiptContent, ReceiptContentLine, ReceiptContentPayment, ReceiptRequest,
-    ReceiptWarning, ReceiptWithholding, RecoverRequest, Role, Session, SessionLimits,
-    create_series,
+    DocumentWarning as Warning, EmailAnswer, EmailContent, Export, ExportRequest, Invitation,
+    IssueError, IssueRequest, Issuer, Keys, NewSeries, Original, OriginalError, Period,
+    PrintRequest, PrintingProgram, Producer, Receipt, ReceiptContent, ReceiptContentLine,
+    ReceiptContentPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding, RecoverRequest,
+    Role, Session, SessionLimits, create_series,
 };
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use std::fs;
@@ -2038,4 +2038,38 @@ async fn an_invoice_receipt_says_how_it_was_paid() {
     assert_eq!(credit, sale.net);
     // It has no receipt of its own.
     assert_eq!(all(&text, "Payments"), Vec::<&str>::new());
+}
+
+/// The file has what the program knows (Portaria n.º 302/2016, annex I, 1(d) and 2.2.10): the last address, also of whoever
+/// doesn't accept documents there, and none after someone took it away.
+#[tokio::test]
+async fn a_customer_has_their_last_email() {
+    let mut it = setup().await;
+    it.issue().await;
+    it.issue().await;
+    let (_, file) = export(&it, YEAR).await.unwrap();
+    assert!(!file.contains("<Email>"));
+    let mut last = None;
+    for (address, answer) in [
+        (Some("faturas@cliente.example"), Some(EmailAnswer::Word)),
+        (Some("outro@cliente.example"), Some(EmailAnswer::Refused)),
+        (None, None),
+    ] {
+        let content = EmailContent {
+            email: address.map(Into::into),
+            answer,
+        };
+        let (company, customer) = (it.company.id, it.company.customer);
+        let ana = &it.company.ana;
+        let saved = it
+            .issuer
+            .save_customer_email(company, ana, customer, last, &content);
+        last = saved.await.unwrap().last.map(|it| it.revision);
+        // It also goes through the official schema, where the order counts.
+        let (_, file) = export(&it, YEAR).await.unwrap();
+        let expected = address.map(|it| format!("<Email>{it}</Email>"));
+        assert_eq!(file.matches("<Email>").count(), expected.iter().count());
+        assert!(expected.is_none_or(|it| file.contains(&it)), "{file}");
+        assert_eq!(file.matches("<Customer>").count(), 1);
+    }
 }

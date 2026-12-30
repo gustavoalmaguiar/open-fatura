@@ -636,6 +636,7 @@ async fn a_cancellation_shows_that_its_document_is_gone() {
     it.tamper(&format!(
         "with l as (delete from document_lines where document_id in
              (select id from documents where number = 2)),
+         s as (delete from document_sheets where document_id in (select id from documents where number = 2)),
          d as (delete from documents where number = 2)
          update series set last_number = 1, last_saved_at = to_timestamp({})
          where code = 'A'",

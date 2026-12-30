@@ -91,6 +91,9 @@ pub struct Document {
     /// Only `true`, as in [`crate::Receipt::waives_withholding`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waives_withholding: Option<bool>,
+    /// SHA-256 of what the paper says, in hexadecimal. The older documents don't have it, and neither does their hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_hash: Option<String>,
     /// SHA-256 of everything above, in hexadecimal.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub content_hash: String,
@@ -470,6 +473,15 @@ impl Document {
         !self.payments.is_empty() && all.is_some() && all == parse_decimal(&self.gross)
     }
 
+    /// The ones whose number is on its paper.
+    pub(crate) fn related(&self) -> Vec<Uuid> {
+        let corrected = self.lines.iter().filter_map(|it| it.corrects_document_id);
+        let mut related: Vec<_> = corrected.chain(self.replaces_document_id).collect();
+        related.sort_unstable();
+        related.dedup();
+        related
+    }
+
     /// The customer, as SAF-T has it.
     pub(crate) fn customer(&self) -> Customer<'_> {
         Customer {
@@ -482,6 +494,8 @@ impl Document {
                 postal_code: &self.customer_postal_code,
                 country: &self.customer_country,
             },
+            // It isn't in any document. The file gets it from the record.
+            email: None,
             self_billing: false,
         }
     }
@@ -868,6 +882,7 @@ mod tests {
             withholdings: Vec::new(),
             waives_withholding: None,
             lines: vec![line, taxed],
+            sheet_hash: None,
             content_hash: text("isn't part of itself"),
         };
         assert_eq!(

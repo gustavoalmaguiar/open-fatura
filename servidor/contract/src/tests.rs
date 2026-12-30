@@ -627,6 +627,22 @@ fn a_month_without_invoices_is_still_said_to_the_at() {
     assert!(!detail.contains(|it: char| it.is_ascii_digit()));
 }
 
+/// Asking for the same year again gives the same, and nobody could guess what to ask for instead.
+#[test]
+fn a_file_that_takes_too_long_says_what_to_do() {
+    let (year, month) = (Code::YearTakesTooLong, Code::MonthTakesTooLong);
+    for part in ["um mês de cada vez", "a AT aceita", "sem os juntar"] {
+        assert!(year.detail().contains(part), "{part}");
+    }
+    assert!(month.detail().contains("avise quem gere este programa"));
+    // The one who hears it has to find which request it was.
+    assert!(month.has_support_id() && !year.has_support_id());
+    for code in [year, month] {
+        // Why there is no file, instead of only that something failed.
+        assert!(code.detail().contains("demorou demais"), "{code:?}");
+    }
+}
+
 #[test]
 fn every_request_is_different() {
     let mut all: Vec<_> = Request::ALL
@@ -740,11 +756,7 @@ fn every_code_has_a_valid_example() {
             Code::TooManyAttempts | Code::TryAgain | Code::SigningUnavailable
         );
         assert_eq!(it.retry_after.is_some(), waits, "{code:?}");
-        assert_eq!(
-            it.support_id.is_some(),
-            *code == Code::InternalError,
-            "{code:?}"
-        );
+        assert_eq!(it.support_id.is_some(), code.has_support_id(), "{code:?}");
     }
 }
 
@@ -1813,13 +1825,30 @@ fn an_amount_in_a_text_has_a_comma() {
     let problem = FieldProblem::in_line(1, "received", FieldCode::MoreThanOutstanding);
     let problem = problem.with_value("1230.50");
     assert!(
-        problem.detail.contains("1230,50 euros"),
+        problem.detail.contains("1230,50\u{a0}euros"),
         "{}",
         problem.detail
     );
     assert_eq!(problem.value.as_deref(), Some("1230.50"));
     let day = FieldProblem::in_field("date", FieldCode::DateBeforeLast).with_value("2027.01");
     assert!(day.detail.contains("2027.01"));
+}
+
+/// At the end of a line, `10 000` and `€` would be read apart.
+#[test]
+fn an_amount_in_a_text_is_never_divided() {
+    let fields = FieldCode::ALL.iter().map(|it| it.detail(Some("10.00")));
+    for text in fields.chain(Code::ALL.iter().map(|it| it.detail().to_string())) {
+        let words: Vec<_> = text.split(' ').collect();
+        for pair in words.windows(2) {
+            let is_amount =
+                |it: &str| it.ends_with(|last: char| last.is_ascii_digit() || last == '}');
+            let goes_on = pair[1].starts_with('€')
+                || pair[1].starts_with("euros")
+                || pair[1].starts_with("000");
+            assert!(!(is_amount(pair[0]) && goes_on), "{} {}", pair[0], pair[1]);
+        }
+    }
 }
 
 /// Portaria n.º 302/2016, annex I, 4.4.4.10.1 and 4.4.4.16.1. The engine has the same lists, and

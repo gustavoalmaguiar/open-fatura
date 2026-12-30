@@ -38,6 +38,7 @@ export const whoActs: Record<Code, Who> = {
   key_reused: 'installation',
   key_not_proved: 'installation',
   no_producer: 'installation',
+  newer_document: 'installation',
   login_taken: 'person',
   user_code_taken: 'person',
   already_invited: 'person',
@@ -64,6 +65,8 @@ export const whoActs: Record<Code, Who> = {
   other_entry: 'person',
   invalid_period: 'person',
   nothing_to_export: 'person',
+  year_takes_too_long: 'person',
+  month_takes_too_long: 'installation',
   company_unavailable: 'installation',
   second_copy_stopped: 'installation',
 }

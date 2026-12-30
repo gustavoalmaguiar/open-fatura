@@ -105,7 +105,7 @@
   box-shadow: 0 0 0 1px var(--bad);
 }
 .input.wide {
-  padding-right: 46px !important;
+  padding-right: 2.875rem !important;
 }
 textarea.input {
   resize: none;
@@ -113,8 +113,8 @@ textarea.input {
 }
 .note {
   padding-top: 4px;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
   color: var(--soft);
   overflow-wrap: anywhere;
 }
@@ -125,7 +125,7 @@ textarea.input {
   position: relative;
 }
 .password .input {
-  padding-right: 88px;
+  padding-right: 5.5rem;
 }
 .inside {
   position: absolute;
@@ -146,8 +146,8 @@ textarea.input {
 }
 .check input {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 1.25rem;
+  height: 1.25rem;
   margin: 0;
   accent-color: var(--act);
 }
@@ -159,6 +159,14 @@ textarea.input {
   display: flex;
   flex-wrap: wrap;
   gap: 0 24px;
+}
+
+/* More than one thing can be wrong with the same answer */
+.radios .note .error {
+  display: block;
+}
+.radios .error + .error {
+  margin-top: 4px;
 }
 
 /* A value with a list behind it */
@@ -192,14 +200,14 @@ textarea.input {
   left: 0;
   width: max-content;
   min-width: 100%;
-  max-width: min(460px, calc(100vw - 32px));
+  max-width: min(28.75rem, calc(100vw - 32px));
   background: var(--overlay);
   border-radius: var(--round);
   box-shadow: var(--float);
   animation: open var(--quick) var(--out);
 }
 .list.floating > [role='listbox'] {
-  max-height: min(320px, var(--room, 50vh));
+  max-height: min(20rem, var(--room, 50vh));
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -225,8 +233,8 @@ textarea.input {
 }
 .group {
   padding: 8px 10px 4px;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
   color: var(--soft);
 }
 .option {
@@ -251,8 +259,8 @@ textarea.input {
 }
 .option .sub {
   grid-column: 1 / -1;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
   color: var(--soft);
   overflow-wrap: anywhere;
 }
@@ -274,8 +282,8 @@ textarea.input {
   font-weight: 600;
 }
 .option.big .sub {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
 /* The one that Enter takes. */
 .search .option[aria-selected='true'],
@@ -337,8 +345,8 @@ textarea.input {
   border-radius: 6px;
   background: var(--chosen);
   color: var(--text);
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
 }
 .tag.warning {
   background: var(--warning-tint);
@@ -376,7 +384,7 @@ textarea.input {
   }
   .input {
     padding-block: 11px;
-    font-size: 16px;
+    font-size: 1rem;
   }
   .inside {
     top: 0;

@@ -2250,6 +2250,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  newer_document: {
+    "code": "newer_document",
+    "detail": "O documento está guardado, mas esta versão do programa não o consegue imprimir. Avise quem gere o programa: é preciso atualizá-lo.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   login_taken: {
     "code": "login_taken",
     "detail": "Esse nome de entrada já existe nesta empresa. Se já trabalhou aqui, use a palavra-passe que tinha. Se não, ou se já não se lembra dela, escolha outro nome.",
@@ -2334,6 +2343,15 @@ export const problems: Record<T.Code, T.Problem> = {
   nothing_to_export: {
     "code": "nothing_to_export",
     "detail": "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  year_takes_too_long: {
+    "code": "year_takes_too_long",
+    "detail": "O ficheiro do ano inteiro demorou demais, e o programa desistiu dele. Em princípio, é por haver muitos documentos. Peça um mês de cada vez: quando é pelo tamanho, a AT aceita um ficheiro por mês. Guarde-os todos, sem os juntar num só.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -2434,7 +2452,7 @@ export const problems: Record<T.Code, T.Problem> = {
     "errors": [
       {
         "code": "does_not_add_up",
-        "detail": "O que recebeu destes documentos soma 579,74 euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos.",
+        "detail": "O que recebeu destes documentos soma 579,74 euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos.",
         "field": "payments",
         "line": null,
         "pointer": "/payments",
@@ -2442,7 +2460,7 @@ export const problems: Record<T.Code, T.Problem> = {
       },
       {
         "code": "more_than_outstanding",
-        "detail": "Neste documento só falta receber 591,48 euros, já com o que o cliente reteve. Baixe o valor.",
+        "detail": "Neste documento só falta receber 591,48 euros, já com o que o cliente reteve. Baixe o valor.",
         "field": "received",
         "line": 2,
         "pointer": "/lines/1/received",
@@ -2600,6 +2618,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "retry_after": null,
     "status": 503,
     "support_id": null,
+    "to_confirm": []
+  },
+  month_takes_too_long: {
+    "code": "month_takes_too_long",
+    "detail": "O ficheiro deste mês demorou demais, e o programa desistiu dele. Tente outra vez mais tarde. Se voltar a acontecer, avise quem gere este programa: a empresa pode já ter documentos demais para este servidor.",
+    "errors": [],
+    "retry_after": null,
+    "status": 503,
+    "support_id": "01980000-0000-7000-d000-000000000001",
     "to_confirm": []
   },
   signing_unavailable: {

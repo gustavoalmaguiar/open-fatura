@@ -76,7 +76,7 @@ export function ReplaceScreen({ id, invoice, note, step, wasLost }: Props) {
   const { document } = wrong
   if (attempt) return <Attempted id={id} number={document.document_number} attempt={attempt} onReload={reload} />
   const other = document.replaced_by
-  const why = !canWrite ? t.correct.reader : document.cancellation ? t.correct.alreadyCancelled : !isInvoice(document) ? t.replace.onlyInvoices : null
+  const why = !canWrite ? t.correct.reader : document.cancellation ? t.correct.alreadyCancelled : !isInvoice(document) ? t.replace.onlyInvoices : document.kind === 'FR' ? t.received.noSwap : null
   if (other || why) {
     return (
       <main className="page narrow">

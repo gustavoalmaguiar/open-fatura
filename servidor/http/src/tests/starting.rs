@@ -57,7 +57,8 @@ async fn an_old_database_with_unsigned_receipts_is_explained() {
     // As it was before that migration, and without the protections.
     let mut admin = place.postgres.connect(ADMIN).await;
     let before = "delete from _sqlx_migrations where version = 17;
-        alter table receipts drop column signature cascade, drop column key_version cascade;
+        alter table receipts drop column signature cascade, drop column key_version cascade,
+            drop column sheet_hash cascade;
         set session_replication_role = replica;
         insert into receipts select (jsonb_populate_record(null::receipts, jsonb_object_agg(
             attname, case

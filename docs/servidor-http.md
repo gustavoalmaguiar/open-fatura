@@ -31,6 +31,8 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
   Em macOS, `brew install postgresql@18` e `brew services start postgresql@18`. Os programas dele ficam em `$(brew --prefix postgresql@18)/bin`, que tens de juntar ao `PATH`.
 
+**O espaço que as faturas ocupam.** Uma fatura de 4 linhas são cerca de 3,5 KB na base de dados. Destes, 1,5 KB são [o que o papel diz](base-de-dados.md#imprimir-um-documento), que se guarda para a 2.ª via sair igual. Com 100 mil faturas por ano, são 350 MB por ano, fora os recibos, as cópias e o que o Postgres precisa para trabalhar. Os documentos nunca se apagam sozinhos. Medido a 30 de dezembro de 2026.
+
 **Todos os comandos correm na pasta do código.** O que é teu, como a chave e as palavras-passe, fica fora dela, em `~/open-fatura-dados`.
 
 1. Obtém o código e compila o `open-fatura` e os dois programas de que ele precisa, o que assina e o que faz os PDF. Os dois são [só para testes](assinar-e-imprimir.md#os-programas-só-para-testes). Da primeira vez, demora alguns minutos:
@@ -500,7 +502,7 @@ No fim, confere outra vez o que também conferiu ao abrir a empresa: que a base 
 
 **Uma verificação que não acaba não prova nada.** Se os registos continuarem a dizer `wasn't checked` ou `weren't checked`, vê se o Postgres está a correr e aceita ligações, o que ele escreveu nos registos dele, e se há espaço em disco. Até uma chegar ao fim, não se sabe se os documentos estão intactos.
 
-Conferir demora cerca de 8 segundos por cada 100 mil documentos, numa máquina ocupada, e gasta cerca de 10 MB de memória com faturas normais: só tem um documento em memória de cada vez ([medições](base-de-dados.md#conferir-a-cadeia)).
+Conferir demora cerca de 13 segundos por cada 100 mil documentos, numa máquina ocupada, e gasta cerca de 10 MB de memória com faturas normais: só tem um documento em memória de cada vez ([medições](base-de-dados.md#conferir-a-cadeia)).
 
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
@@ -754,7 +756,7 @@ Vão para a saída de erros, uma linha por pedido, sem a hora, que quem os guard
 292aa19f-fa77-4cf2-8748-33c394cbf9e0 POST /app/companies/{company}/receipts/{id}/pdf 500 InternalError 1 ms: the printing program isn't available
 ```
 
-O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
+O primeiro valor é o `support_id` de um erro interno e de `month_takes_too_long`, que a pessoa vê no ecrã e te pode dizer. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
 
 Se ninguém conseguir usar o programa e os registos tiverem `OtherSite`, o endereço em `OPEN_FATURA_ORIGIN` pode não ser o que as pessoas abrem. A linha acaba com o que o programa esperava: `expected https://faturas.exemplo.pt`.
 
@@ -921,6 +923,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Segue | A empresa muda de Lisboa para os Açores | A hora dos documentos seguintes anda para trás, sem aviso, porque a ordem é a de UTC |
 | Repete | Cinco palavras-passe erradas seguidas | `too_many_attempts`, com o tempo de espera |
 | Repete | Pedir o PDF outra vez | Já não é o original |
+| Encontra | Um documento cujo papel foi escrito por uma versão mais nova do programa | `newer_document`. O documento está guardado, a empresa continua a emitir, e o PDF sai depois de atualizar |
 | Repete | Gravar uma ficha, e a resposta perde-se | Repetir, com a revisão que se tinha, devolve a mesma ficha. Não cria outra |
 | Repete | Gravar um rascunho, e a resposta perde-se | Repetir com a revisão que se tinha devolve o que ficou gravado, com a revisão nova |
 | Repete | Apagar um rascunho, e a resposta perde-se | Repetir é um sucesso |
@@ -985,7 +988,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Uma versão sem os dados de quem a produz, e documentos de outra que os tinha | `no_producer` ao exportar |
 | Repete | Pedir o SAF-T outra vez, com o primeiro ainda a descarregar | `try_again` |
 | Segue | Uma ligação lenta a descarregar o SAF-T | Tem um prazo que cresce com o ficheiro, e não ocupa os lugares de quem os está a fazer |
-| Segue | O SAF-T demora mais de 55 segundos | `internal_error`, e o programa desiste. O registo da empresa não diz que houve ficheiro |
+| Segue | O SAF-T demora mais de 55 segundos | `year_takes_too_long`, que manda pedir um mês de cada vez, ou `month_takes_too_long`, que manda avisar-te. O programa desiste. O registo da empresa não diz que houve ficheiro |
 | Segue | O ficheiro não chega inteiro | O ecrã confere que chegou até ao fim do XML, e não guarda metade |
 | Segue | O disco enche a meio do SAF-T | `internal_error`, os registos dizem porquê, e nada fica |
 | Acaba | Quem pediu o SAF-T vai-se embora | A exportação acaba, fica no registo da empresa, e o ficheiro apaga-se |
@@ -1002,7 +1005,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
 - **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8 em cada empresa, e cada empresa só ocupa 16. Mas quatro empresas com muita gente a fazer pedidos lentos ainda podem ocupar os das outras, que recebem `try_again`.
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado, nem ao ver em que empresas entrou ou ao sair de todas. O limite por endereço do servidor web à frente ajuda, mas não o impede.
-- **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
+- **Uma base de dados de uma versão mais nova** não é recusada, mas uma versão de antes de o papel se guardar já não emite nela: responde `internal_error`. Não voltes a uma versão antiga depois do `migrate`: instala outra vez a nova, ou repõe a cópia de segurança.
 - **Uma imagem do disco posta de volta não se nota**, nem uma cópia dos ficheiros do Postgres que arranque como se nada fosse. [As outras cópias](#repor-uma-cópia) sim. Só um registo fora da máquina o resolvia, e ainda não há.
 - **Os documentos emitidos depois de uma cópia ainda não se recuperam no programa.** A base de dados já [sabe recuperar faturas](base-de-dados.md#recuperar-uma-fatura-que-a-cópia-perdeu), mas faltam o ecrã, o PDF, as notas e os recibos. O Despacho manda integrá-los a partir dos duplicados, em séries próprias ([2.5.2](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf)). Sem isso, repor uma cópia ainda não serve para faturas verdadeiras.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
@@ -1010,7 +1013,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
 - **A lista de empresas de uma pessoa só tem aquelas em que entrou neste browser**, com o nome, o NIF, o código e o papel. Não diz quais estão paradas: só se vê ao abrir cada uma.
 - **Quem trabalha em muitas empresas entra uma a uma**, com uma palavra-passe em cada. [É a nossa leitura do que a AT exige](duvidas-at.md) (4.4).
-- **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Com [cerca de 6,5 segundos por 100 mil](base-de-dados.md#exportar-o-saf-t-1), os 55 segundos chegam ao fim perto dos 800 mil, e antes disso num servidor mais lento ou ocupado. Recebe `internal_error`, mesmo para um só mês, e nunca tem o ficheiro. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
+- **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Com [cerca de 9 segundos por 100 mil](base-de-dados.md#conferir-a-cadeia), que é uma estimativa para uma máquina livre, os 55 segundos chegam ao fim perto dos 600 mil, e antes disso num servidor mais lento ou ocupado. Quem pede um ano recebe `year_takes_too_long`, e pode tirá-lo mês a mês. Mas cada mês também confere tudo: quando só isso já não couber, recebe `month_takes_too_long` e nunca tem o ficheiro. Vê-se nos registos, em `the file took too long, and was given up`. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
 - **O contabilista ainda não tem tudo o que precisa no SAF-T.** O ecrã não mostra os totais do período, para os conferir com o ficheiro. Não diz que períodos já foram exportados, embora a empresa o tenha registado, nem o que mudou desde então, como uma fatura anulada depois. E um trimestre são três pedidos.
 - **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação. O aviso que vai dentro do ficheiro já se decide pelo número do certificado (`servidor/src/mode.rs`), e o nome e o ecrã por `training`. Hoje dizem sempre o mesmo. Ao separá-los, os três têm de passar a depender do certificado, ou um ficheiro podia avisar no nome e não lá dentro.
 - **O SAF-T não leva faturas trazidas de outro programa**, porque ainda não se podem importar. Quando puderem, têm de sair neste ficheiro (Despacho, 2.6.6; [dúvida 6.4](duvidas-at.md)).

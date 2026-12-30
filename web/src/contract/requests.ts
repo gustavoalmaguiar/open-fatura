@@ -620,7 +620,7 @@ export const printDocument = (entry: string, company: string, id: string, signal
     address: path`/app/companies/${company}/documents/${id}/pdf`,
     statuses: [200],
     fields: ['pdf', 'is_original', 'file_name'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped', 'newer_document'],
     entry, signal,
   })
 
@@ -628,7 +628,8 @@ export const printDocument = (entry: string, company: string, id: string, signal
  * Makes the SAF-T file of a year or of a month. For administrators, and for whoever only reads, such as an
  * accountant. Asking again is always safe, and makes another file with what there is by then. While
  * `training` in `GetCompany` is true, say before asking that the file is only for development, and that it
- * goes neither to the AT nor to an accountant (docs/contrato.md).
+ * goes neither to the AT nor to an accountant (docs/contrato.md). It checks every document of the company first,
+ * even for a month, and can take almost a minute: say so while they wait, and that the page has to stay open.
  */
 export const exportSaft = (entry: string, company: string, body: T.ExportSaft, signal?: AbortSignal) =>
   download({
@@ -636,7 +637,7 @@ export const exportSaft = (entry: string, company: string, body: T.ExportSaft, s
     address: path`/app/companies/${company}/saft`,
     statuses: [200],
     fields: ['file_name'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_period', 'nothing_to_export', 'company_stopped', 'no_producer'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_period', 'nothing_to_export', 'year_takes_too_long', 'company_stopped', 'no_producer', 'month_takes_too_long'],
     entry, body, signal,
   })
 
@@ -703,7 +704,7 @@ export const printReceipt = (entry: string, company: string, id: string, signal?
     address: path`/app/companies/${company}/receipts/${id}/pdf`,
     statuses: [200],
     fields: ['pdf', 'is_original', 'file_name'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped', 'newer_document'],
     entry, signal,
   })
 

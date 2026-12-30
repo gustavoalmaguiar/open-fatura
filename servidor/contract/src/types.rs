@@ -497,7 +497,8 @@ pub enum EmailAnswer {
 }
 
 /// Where a customer receives documents by email, and what they said about it. It's never in a document, in a list or in
-/// the logs.
+/// the logs. The address does go in SAF-T, because the law wants there all that the program knows (Portaria n.º 302/2016,
+/// annex I, 1(d) and 2.2.10), and the screen says so where someone writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CustomerEmail {

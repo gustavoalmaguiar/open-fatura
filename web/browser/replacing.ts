@@ -511,7 +511,11 @@ test('with the same record, what they answered still says who each message is fo
   await page.getByText('Esta ficha tem os mesmos dados da fatura errada.').waitFor()
   await page.getByRole('button', { name: 'Completar os dados' }).click()
   await page.getByLabel('Morada', { exact: true }).fill('Rua Inventada, 77')
+  // With the record still open, the button says why nothing happens.
+  await page.getByRole('button', { name: 'Rever' }).click()
+  await page.getByText('Acabe primeiro esta ficha: grave ou cancele.').waitFor()
   await page.getByRole('button', { name: 'Gravar os dados' }).click()
+  await page.getByRole('button', { name: 'Completar os dados' }).waitFor()
   await page.getByRole('button', { name: 'Rever' }).click()
   await someone.title('Emitir estes dois documentos de teste?')
   await presses(someone, ISSUE)

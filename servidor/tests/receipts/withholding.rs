@@ -323,12 +323,13 @@ async fn the_database_knows_what_was_withheld_of_each_document() {
             line(second.id, "FT A/2", amounts[1]),
         ];
         format!(
-            "select issue_receipt(receipt_json(r) || jsonb_build_object('id', uuidv7(), 'number', 2,
+            "select issue_receipt_with_sheet(receipt_json(r) || jsonb_build_object('id', uuidv7(), 'number', 2,
                  'document_number', 'RG R/2', 'atcud', 'RGR000000-2',
                  'saved_at', floor(extract(epoch from clock_timestamp()))::bigint,
                  'lines', jsonb_build_array({}),
                  'withholdings', jsonb_build_array(jsonb_build_object('document_id', {document}::uuid,
-                     'kind', 'IRS', 'description', 'x', 'amount', '5.00'))), '{key}')
+                     'kind', 'IRS', 'description', 'x', 'amount', '5.00'))), '{key}',
+                 (select sheet from receipt_sheets where receipt_id = r.id))
              from receipts r",
             lines.join(", ")
         )

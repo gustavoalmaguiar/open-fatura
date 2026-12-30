@@ -25,6 +25,11 @@ macro_rules! codes {
             pub fn detail(self) -> &'static str {
                 match self { $(Self::$name => $detail,)* }
             }
+
+            /// Whoever runs the server has to look for this request in the log, so the person gets its number.
+            pub fn has_support_id(self) -> bool {
+                matches!(self, Self::InternalError | Self::MonthTakesTooLong)
+            }
         }
     };
 }
@@ -74,6 +79,9 @@ codes! {
     /// This version of the program doesn't say who makes it, and every training document needs that in its
     /// header (Despacho n.º 8632/2014, 1.5). A document that already exists is still given.
     NoProducer 409 "Esta versão do programa é só para desenvolver, e não emite documentos nem exporta o SAF-T, porque não diz quem a produz.",
+    /// A newer version of the program issued it, and this one can't tell what its paper says. Nobody changed anything, and
+    /// the company goes on. Asking again changes nothing.
+    NewerDocument 409 "O documento está guardado, mas esta versão do programa não o consegue imprimir. Avise quem gere o programa: é preciso atualizá-lo.",
     /// Somebody else already signs in to this company with this name.
     LoginTaken 409 "Esse nome de entrada já existe nesta empresa. Se já trabalhou aqui, use a palavra-passe que tinha. Se não, ou se já não se lembra dela, escolha outro nome.",
     /// Someone has or had this user code in the company, and it's never of anybody else (Despacho n.º 8632/2014,
@@ -99,6 +107,10 @@ codes! {
     /// There is no empty file, or someone could send it to the AT. A company that issued nothing says so in another
     /// way (Decreto-Lei n.º 198/2012, article 3(9)).
     NothingToExport 409 "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
+    /// Making the file of a whole year took more than the time there is for it. Almost always the company has many
+    /// documents. A file of each month is allowed when the size asks for it (Portaria n.º 302/2016, annex I, 1(i), and AT,
+    /// frequently asked question 2740).
+    YearTakesTooLong 409 "O ficheiro do ano inteiro demorou demais, e o programa desistiu dele. Em princípio, é por haver muitos documentos. Peça um mês de cada vez: quando é pelo tamanho, a AT aceita um ficheiro por mês. Guarde-os todos, sem os juntar num só.",
     /// Someone already made another invoice in the place of this one, or this identifier was used for something
     /// else. Read the wrong invoice again: `replaced_by` says which one it is. It's only a refusal if what was sent
     /// isn't the same.
@@ -141,6 +153,9 @@ codes! {
     /// Postgres waits for another machine to also have each document, and that machine stopped. Nothing is saved until
     /// it comes back, and everything can still be seen. Like `TryAgain`, it says nothing about an earlier request.
     SecondCopyStopped 503 "Este pedido não foi feito. Enquanto a cópia noutra máquina estiver parada, nada se grava, para não se perderem documentos. Avise quem gere este programa e, depois, repita-o tal como estava.",
+    /// The file of a single month took too long too. Each file starts by checking every document of the company, so
+    /// there is nothing smaller to ask for.
+    MonthTakesTooLong 503 "O ficheiro deste mês demorou demais, e o programa desistiu dele. Tente outra vez mais tarde. Se voltar a acontecer, avise quem gere este programa: a empresa pode já ter documentos demais para este servidor.",
     /// Only a new signature can fail like this. This request used no number, and can be made again.
     SigningUnavailable 503 "Não foi possível assinar o documento. Tente outra vez.",
 }
@@ -268,7 +283,7 @@ field_codes! {
     InvalidLogin "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
     // Only in receipts.
     /// `value` is what was received in the lines.
-    DoesNotAddUp "O que recebeu destes documentos soma {} euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos.",
+    DoesNotAddUp "O que recebeu destes documentos soma {}\u{a0}euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos.",
     /// Of something withheld. Our choice: the receipt says what each document settles.
     NotInReceipt "Esta retenção é de um documento que não está no recibo. Junte o documento ou retire a retenção.",
     /// Of stamp duty that was withheld (Portaria n.º 302/2016, annex I, 4.4.4.16.2).
@@ -278,7 +293,7 @@ field_codes! {
     /// It was paid, or credit notes took it all.
     NothingOutstanding "Neste documento já não falta receber nada. Retire-o do recibo.",
     /// `value` is what is outstanding, after the credit notes and the other receipts. Never zero.
-    MoreThanOutstanding "Neste documento só falta receber {} euros, já com o que o cliente reteve. Baixe o valor.",
+    MoreThanOutstanding "Neste documento só falta receber {}\u{a0}euros, já com o que o cliente reteve. Baixe o valor.",
     Zero "Tem de ser mais do que zero. Corrija o valor ou retire a linha.",
     /// Only invoices and debit notes.
     NotReceivable "Só se passam recibos de faturas e de notas de débito. Retire este documento.",
@@ -301,9 +316,9 @@ field_codes! {
     /// The type of the document is the last thing to choose, so the draft keeps it. Our choice.
     OnlyInInvoiceReceipts "Uma fatura não diz o que já recebeu. Se recebeu tudo, escolha uma série de faturas-recibo. Se recebeu só uma parte, emita a fatura e passe depois um recibo.",
     /// `value` is how much. That an invoice-receipt is of all of it is our choice (docs/duvidas-at.md, 5.24).
-    PaidTooLittle "Faltam {} €. Se recebeu só uma parte, passe uma fatura e registe já o que recebeu num recibo. Se o cliente lhe reteve imposto, escreva-o.",
+    PaidTooLittle "Faltam {}\u{a0}€. Corrija os valores ou escolha «Só uma parte»: sai uma fatura, e depois o recibo do que recebeu. Se o cliente lhe reteve imposto, escreva-o.",
     /// `value` is how much.
-    PaidTooMuch "Os pagamentos e a retenção somam mais {} € do que o total. Corrija os valores, ou o preço.",
+    PaidTooMuch "Os pagamentos e a retenção somam mais {}\u{a0}€ do que o total. Corrija os valores, ou o preço.",
     NothingToPay "O total é zero, e por isso não há nada para receber. Passe uma fatura.",
     /// AT, frequently asked questions 5813 and 5855.
     SoldBefore "Vendeu num dia e recebeu noutro. Passe uma fatura e, do que recebeu, um recibo. Se foi no mesmo dia, corrija as datas.",
@@ -321,7 +336,7 @@ field_codes! {
     RepeatedPayment "Já registou este valor, deste cliente e deste dia: {}. Se é outra venda, continue.",
     /// Someone has to confirm it, also in a receipt. Nobody has to have done anything wrong (Lei Geral Tributária, article
     /// 63-E(1), (3) and (6)).
-    LargeSaleInCash "A lei proíbe pagar ou receber em numerário em transações de 3000 € ou mais. Para particulares não residentes, o limite é de 10 000 €. Se ainda puder, peça transferência. Se já o recebeu, registe-o como foi e fale com o contabilista.",
+    LargeSaleInCash "A lei proíbe pagar ou receber em numerário em transações de 3000\u{a0}€ ou mais. Para particulares não residentes, o limite é de 10\u{a0}000\u{a0}€. Se ainda puder, peça transferência. Se já o recebeu, registe-o como foi e fale com o contabilista.",
     /// It would have to separate what the law asks for (Decreto-Lei n.º 71/2013, annex, article 6(3)).
     CashVatReceipt "O programa ainda não passa faturas-recibo no regime de IVA de caixa. Passe uma fatura e fale com o contabilista: o recibo ainda não se faz aqui.",
     // Only when cancelling.
@@ -363,10 +378,10 @@ field_codes! {
     /// Someone has to confirm it. `value` is the largest difference: in the amount without VAT, in the VAT or in the
     /// total, which can be the same. The notes before this one were already
     /// rounded, and the last one takes what is left. It has no limit, because the new invoice is right.
-    CentsDiffer "A fatura nova e a nota de crédito diferem em {} euros, na base, no IVA ou no total, pelos arredondamentos das notas anteriores. As linhas são as mesmas.",
+    CentsDiffer "A fatura nova e a nota de crédito diferem em {}\u{a0}euros, na base, no IVA ou no total, pelos arredondamentos das notas anteriores. As linhas são as mesmas.",
     /// Someone has to confirm it. `value` is how much less it is, without VAT. The credit notes before the last one still
     /// count, unless they are in `undone_notes`, and then the sale is what it was before them.
-    LessThanInvoice "A fatura nova tem menos {} euros, sem IVA, do que a errada, porque conta com as notas de crédito que já tinham saído. Confirme que foram devoluções ou descontos verdadeiros. Se alguma só serviu para desfazer a fatura, escolha-a, e a venda volta a ficar inteira.",
+    LessThanInvoice "A fatura nova tem menos {}\u{a0}euros, sem IVA, do que a errada, porque conta com as notas de crédito que já tinham saído. Confirme que foram devoluções ou descontos verdadeiros. Se alguma só serviu para desfazer a fatura, escolha-a, e a venda volta a ficar inteira.",
     /// Someone has to confirm it, for each note in `undone_notes` that says that units came back. `value` is its number.
     UnitsNotReturned "A nota {} diz que o cliente devolveu unidades, e a fatura nova volta a cobrá-las. Confirme que elas não voltaram mesmo.",
     /// Someone has to confirm it. The VAT was corrected after a note that only undid the invoice, and the new one has the
@@ -381,9 +396,9 @@ field_codes! {
     /// (docs/duvidas-at.md, 7.3).
     DebitNotesStay "Esta nota não tira o que as notas de débito acrescentaram. Se o cliente ainda não as pagou, continua a devê-las: {}.",
     /// Only a warning, in a credit note. `value` has how much, from two cents (docs/duvidas-at.md, 7.1).
-    BaseMoves "O valor sem IVA desta nota fica a {} € da soma das linhas, para as notas somarem o total da fatura. O total está certo, e este aviso não impede a emissão.",
+    BaseMoves "O valor sem IVA desta nota fica a {}\u{a0}€ da soma das linhas, para as notas somarem o total da fatura. O total está certo, e este aviso não impede a emissão.",
     /// Only a warning, in a credit note. `value` has how much, from half a cent (docs/duvidas-at.md, 7.1).
-    VatDoesNotFit "Fica por creditar {} € de IVA, que já não cabe nesta fatura. Se for a última nota, já não o recupera: diga-o ao contabilista. Este aviso não impede a emissão.",
+    VatDoesNotFit "Fica por creditar {}\u{a0}€ de IVA, que já não cabe nesta fatura. Se for a última nota, já não o recupera: diga-o ao contabilista. Este aviso não impede a emissão.",
     NotAnInvoice "Só se podem corrigir faturas. Uma nota errada anula-se.",
     InvoiceCancelled "A fatura foi anulada, e já não se corrige.",
     AlreadyCredited "A fatura já foi creditada por inteiro.",
@@ -465,7 +480,9 @@ impl FieldCode {
 fn corrected(value: &str) -> String {
     let parts: Vec<_> = value.split(' ').map(|it| it.replace('.', ",")).collect();
     match &parts[..] {
-        [before, now, vat] => format!("de {before}% para {now}%, uma diferença de {vat} euros,"),
+        [before, now, vat] => {
+            format!("de {before}% para {now}%, uma diferença de {vat}\u{a0}euros,")
+        }
         _ => value.into(),
     }
 }

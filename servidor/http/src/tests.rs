@@ -362,8 +362,9 @@ impl Got {
         assert_eq!(self.header("cache-control"), Some("no-store"));
         let seconds = content["retry_after"].as_u64().map(|it| it.to_string());
         assert_eq!(self.header("retry-after"), seconds.as_deref());
-        let is_internal = content["code"] == "internal_error";
-        assert_eq!(content["support_id"].is_string(), is_internal);
+        let code: Option<Code> = serde_json::from_value(content["code"].clone()).unwrap_or(None);
+        let has_id = code.is_some_and(Code::has_support_id);
+        assert_eq!(content["support_id"].is_string(), has_id);
         content
     }
 

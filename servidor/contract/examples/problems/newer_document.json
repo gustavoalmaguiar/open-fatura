@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "newer_document",
+  "detail": "O documento está guardado, mas esta versão do programa não o consegue imprimir. Avise quem gere o programa: é preciso atualizá-lo.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

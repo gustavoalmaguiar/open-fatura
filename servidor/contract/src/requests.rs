@@ -670,12 +670,13 @@ requests! {
         query: (),
         body: (),
         answer: [200] PrintedDocument,
-        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped, NewerDocument],
     }
     /// Makes the SAF-T file of a year or of a month. For administrators, and for whoever only reads, such as an
     /// accountant. Asking again is always safe, and makes another file with what there is by then. While
     /// `training` in `GetCompany` is true, say before asking that the file is only for development, and that it
-    /// goes neither to the AT nor to an accountant (docs/contrato.md).
+    /// goes neither to the AT nor to an accountant (docs/contrato.md). It checks every document of the company first,
+    /// even for a month, and can take almost a minute: say so while they wait, and that the page has to stay open.
     ExportSaft: Post "/app/companies/{company}/saft" {
         effect: Writes,
         needs_revision: false,
@@ -684,7 +685,7 @@ requests! {
         answer: [200] ExportedFile,
         errors: [
             SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidPeriod,
-            NothingToExport, CompanyStopped, NoProducer
+            NothingToExport, YearTakesTooLong, CompanyStopped, NoProducer, MonthTakesTooLong
         ],
     }
     /// What is wrong with a receipt, what has to be confirmed, its totals and what would still be outstanding. It takes
@@ -737,7 +738,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] PrintedDocument,
-        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped, NewerDocument],
     }
     /// Only for administrators. What it settled is outstanding again. Asking twice gives the cancellation
     /// that exists, whatever the reason.
