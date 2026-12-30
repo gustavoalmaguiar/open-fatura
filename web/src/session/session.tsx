@@ -213,7 +213,13 @@ function Inside({ company, session, signOut, children }: InsideProps) {
   const role = known.current?.role
   const userCode = known.current?.user_code
   const member = useMemo<Member | null>(
-    () => (role && userCode !== undefined ? { company, userCode, role, ...keeperOf(company).person(), signOut } : null),
+    () => {
+      if (!role || userCode === undefined) return null
+      const person = keeperOf(company).person()
+      // Whoever goes to another company is no longer the one who asked, also with this session still open.
+      const askMine: Member['askMine'] = (request, around) => person.askMine(request, { ...around, isThere: beginTurn('another company') })
+      return { company, userCode, role, ...person, askMine, signOut }
+    },
     [company, session.login, userCode, role, signOut],
   )
   return member && <MemberContext value={member}>{children}</MemberContext>

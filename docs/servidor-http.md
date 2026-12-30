@@ -800,6 +800,8 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | Quem desiste de criar uma ficha a meio do pedido fica a saber que ela pode existir. Criá-la outra vez não faz duas | O pedido que já partiu não se chama de volta |
 | Quem sai da revisão sem resposta pára as tentativas, saia por onde sair. Ao voltar, vê se o documento saiu antes de poder escrever, e não o pede outra vez enquanto o primeiro pedido vai a caminho | A fatura emitia-se depois, já com outra coisa escrita no rascunho |
 | Se um documento sair enquanto alguém escreve nele, mostram o que tinha escrito, para copiar | O que se escreveu depois não está no documento, e já não há onde o gravar |
+| Antes de entregarem um PDF, confirmam com o servidor que a sessão ainda é a de quem o pediu. Se a rede falhar nesse momento, guardam-no à espera e dizem-no. Se a sessão acabou ou já é outra, deitam-no fora. Trocar de empresa também conta | Os separadores partilham a sessão, e um original só há um |
+| O que uma página tem de quem o pediu, como a ligação para guardar outra vez o mesmo PDF, desaparece quando a sessão acaba, quando entra outra pessoa e quando se sai da página. Quem o faz é [`mine.ts`](../web/src/session/mine.ts) | Um browser pode voltar a mostrar uma página tal como estava |
 | Ao sair de uma empresa, dizem onde ainda há sessão aberta neste browser, e deixam sair de todas | Quem se levanta depois de sair pode pensar que saiu das outras |
 | Ao sair de todas, dizem se alguma não respondeu | A sessão dela continua no browser, e quem se levanta de um computador partilhado tem de o saber |
 | A quem foi retirado da empresa, dizem isso, e deixam copiar o que não se gravou | Pedir-lhe que entre outra vez era mandá-lo tentar o que nunca funciona |
