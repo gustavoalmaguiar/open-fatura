@@ -25,6 +25,24 @@
     "warnings": [],
     "to_confirm": [],
     "earlier_notes": [],
+    "customer": {
+      "id": "01980000-0000-7000-b000-000000000001",
+      "nif": "599999993",
+      "name": "Cliente de Exemplo, Lda.",
+      "address": "Rua Inventada, 1",
+      "city": "Lisboa",
+      "postal_code": "1000-001",
+      "country": "PT"
+    },
+    "wrong_customer": {
+      "id": null,
+      "nif": "999999990",
+      "name": "Consumidor final",
+      "address": null,
+      "city": null,
+      "postal_code": null,
+      "country": null
+    },
     "lines": [
       {
         "description": "Hora de consultoria",

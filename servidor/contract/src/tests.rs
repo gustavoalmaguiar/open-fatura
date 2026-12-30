@@ -1492,6 +1492,8 @@ fn an_invoice_in_the_place_of_another_only_changes_the_customer() {
     assert_eq!(checked["answer"]["invoice"], invoice["totals"]);
     assert_eq!(checked["answer"]["note"], note["totals"]);
     assert_ne!(note["customer"], invoice["customer"]);
+    assert_eq!(checked["answer"]["customer"], invoice["customer"]);
+    assert_eq!(checked["answer"]["wrong_customer"], note["customer"]);
     let lines = ["note", "invoice"].map(|it| {
         let mut lines = issued["answer"][it]["lines"].clone();
         for line in lines.as_array_mut().unwrap() {

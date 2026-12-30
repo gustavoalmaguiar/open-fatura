@@ -1445,6 +1445,13 @@ pub struct ReplacementCheck {
     /// The credit notes over the wrong invoice before the one that took the rest, from the first to the last. They may
     /// have been real, or may have only undone the invoice.
     pub earlier_notes: Vec<EarlierNote>,
+    /// The customer of the new invoice, as it would be printed. Show this one before issuing, and not the one of the
+    /// search: the record can have changed since then. If it changes after this, issuing says `replacement_changed`.
+    /// `null` while nobody chose one, or if there is no such record.
+    pub customer: Option<DocumentCustomer>,
+    /// The customer of the credit note, which is the one of the wrong invoice, as it was printed. `null` if there is no
+    /// invoice to replace.
+    pub wrong_customer: Option<DocumentCustomer>,
     /// Of the new invoice, copied from the wrong one, with the units that didn't come back. Empty while they can't be
     /// worked out.
     pub lines: Vec<ReplacementLine>,
