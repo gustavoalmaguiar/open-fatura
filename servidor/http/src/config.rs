@@ -19,6 +19,8 @@ pub struct Config {
     pub screens: Option<PathBuf>,
     /// Whom people talk to when the program can't help them.
     pub contact: Option<Contact>,
+    /// Emails are taken and don't go anywhere. Only the version with a made-up producer reads it.
+    pub example_emails: bool,
     pub outside: Outside,
 }
 
@@ -105,6 +107,7 @@ struct Variables {
     keys: Option<PathBuf>,
     companies: Option<PathBuf>,
     contact: Contact,
+    example_emails: bool,
 }
 
 impl Config {
@@ -150,6 +153,7 @@ impl Config {
             keys: Some(keys),
             companies,
             contact,
+            example_emails,
         } = variables
         else {
             return Err(format!("Falta:\n  {}.", missing.join(";\n  ")));
@@ -159,6 +163,7 @@ impl Config {
             listen: listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 8080))),
             screens,
             contact: (contact != Contact::default()).then_some(contact),
+            example_emails,
             outside: Outside {
                 database,
                 signing,
@@ -248,6 +253,14 @@ impl Variables {
                 "CONTACT_NAME" => read.contact.name = Some(contact::name(value)?),
                 "CONTACT_EMAIL" => read.contact.email = Some(contact::email(value)?),
                 "CONTACT_PHONE" => read.contact.phone = Some(contact::phone(value)?),
+                // The others don't know this name, and refuse to start with it.
+                #[cfg(feature = "example-producer")]
+                "EXAMPLE_EMAILS" => {
+                    if value != "yes" {
+                        return Err("OPEN_FATURA_EXAMPLE_EMAILS só pode ser yes.".into());
+                    }
+                    read.example_emails = true;
+                }
                 _ => others.push((name.to_string(), value)),
             }
         }
@@ -533,6 +546,21 @@ mod tests {
             assert!(reason.contains(wrong.0), "{reason}");
             assert!(!reason.contains("segredo"), "{reason}");
         }
+    }
+
+    /// A version for others has no emails that only seem to go.
+    #[test]
+    fn only_a_version_to_try_the_program_pretends_to_send() {
+        let origin = ("OPEN_FATURA_ORIGIN", "https://faturas.exemplo.pt");
+        assert!(!read(&[origin]).unwrap().example_emails);
+        let asked = read(&[origin, ("OPEN_FATURA_EXAMPLE_EMAILS", "yes")]);
+        if cfg!(feature = "example-producer") {
+            assert!(asked.unwrap().example_emails);
+        } else {
+            assert!(asked.unwrap_err().contains("não existe"));
+        }
+        let wrong = read(&[origin, ("OPEN_FATURA_EXAMPLE_EMAILS", "segredo")]);
+        assert!(!wrong.unwrap_err().contains("segredo"));
     }
 
     /// Someone may only have a phone, and a name says who that is.
