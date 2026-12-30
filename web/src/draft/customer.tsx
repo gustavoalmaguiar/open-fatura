@@ -13,17 +13,20 @@ import { say } from '../parts/say.tsx'
 import { Search, type Option } from '../parts/search.tsx'
 import { useTurn } from '../parts/turn.ts'
 import { WithPostalCode } from '../parts/postal-code.tsx'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { NO_NIF, type WrittenCustomer } from './content.ts'
 import { CustomerForm, type Sent } from './customer-form.tsx'
 import { at } from './found.ts'
 
 export const customerName = (customer: WrittenCustomer): string =>
-  customer.is === 'record' ? customer.customer.name : customer.is === 'final_consumer' ? t.draft.customer.final : ''
+  customer.is === 'record' ? whoIs(customer.customer) : customer.is === 'final_consumer' ? t.draft.customer.final : ''
 
 /** The NIF and the address, in one line. A document has a number also for whoever gave none. */
-export function customerDetails({ nif, address, postal_code, city, is_taxable_person }: Pick<Customer, 'nif' | 'address' | 'postal_code' | 'city'> & Partial<Pick<Customer, 'is_taxable_person'>>): string {
+export function customerDetails({ name, nif, address, postal_code, city, is_taxable_person }: Pick<Customer, 'name' | 'nif' | 'address' | 'postal_code' | 'city'> & Partial<Pick<Customer, 'is_taxable_person'>>): string {
   const place = [postal_code, city].filter(Boolean).join(' ')
+  // The NIF is already in the place of the name.
+  if (name === null) return [t.draft.customer.nameless, [address, place].filter(Boolean).join(', ')].filter(Boolean).join(' · ')
   return [
     nif && nif !== NO_NIF ? t.draft.customer.nif(nif) : t.draft.customer.noNif,
     [address, place].filter(Boolean).join(', ') || t.draft.customer.noAddress,
@@ -47,13 +50,15 @@ type Props = {
   onSearch: (text: string | null) => void
   error: string | null
   onForm: (isOpen: boolean) => void
+  /** What the server says of a customer without a name. */
+  nameless?: string | null
   children: ReactNode
 }
 
 /** How many show before anyone searches. */
 const LATELY = 5
 
-export function CustomerPart({ label = t.draft.customer.label, customer, onChoose, onChange, search, onSearch, error, onForm, children }: Props) {
+export function CustomerPart({ label = t.draft.customer.label, customer, onChoose, onChange, search, onSearch, error, onForm, nameless: warning = null, children }: Props) {
   const { company, ask } = usePlaceOf()
   const [form, setForm] = useState<Form>(null)
   const focusNext = useFocusNext()
@@ -170,7 +175,7 @@ export function CustomerPart({ label = t.draft.customer.label, customer, onChoos
     return {
       id: it.id,
       is: 'found',
-      title: it.name,
+      title: whoIs(it),
       // Two names can be the same, or read too much like each other. Without the record nobody says that it has no place.
       sub: [
         it.nif ? t.draft.customer.nif(it.nif) : t.draft.customer.noNif,
@@ -245,7 +250,8 @@ export function CustomerPart({ label = t.draft.customer.label, customer, onChoos
       {sent && <p role="status">{(sent.is === 'new' ? t.draft.customer.mayExist : t.draft.customer.mayChange)(sent.name)}</p>}
       {isChosen && search === null && (
         <p className="details soft" id="customer-details">
-          <span>{record ? <WithPostalCode text={customerDetails(record)} /> : t.draft.customer.noNif}</span>
+          {/* The server says the same with more words, once it checked the invoice. */}
+          <span>{!record ? t.draft.customer.noNif : (record.name === null && warning) || <WithPostalCode text={customerDetails(record)} />}</span>
           {record && (
             <Button look="link" onClick={() => openForm({ is: 'edit', customer: record })}>
               {record.nif && record.address ? t.draft.customer.correct : t.draft.customer.complete}

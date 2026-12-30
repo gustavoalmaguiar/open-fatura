@@ -9,7 +9,7 @@ use crate::refusals::{confirmed, refused, refused_cancellation};
 use open_fatura_servidor::{
     CancelReceiptRequest, IssuedReceipt, Issuer, Owed, Page, ReceiptContent, ReceiptContentLine,
     ReceiptContentPayment, ReceiptError, ReceiptFilter, ReceiptProblem, ReceiptProblemCode,
-    ReceiptRequest, ReceiptTotals, ReceiptWarning, ReceiptWithholding, ShownReceipt,
+    ReceiptRequest, ReceiptTotals, ReceiptWarning, ReceiptWithholding, ShownReceipt, known_name,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{
@@ -154,7 +154,7 @@ pub(crate) async fn list_receipts(issuer: &Issuer, asked: &Asked) -> Result<Answ
         date: Day(it.date),
         saved_at: it.saved_at,
         customer_id: it.customer_id,
-        customer_name: it.customer_name,
+        customer_name: known_name(it.customer_name),
         customer_nif: it.customer_nif,
         totals: totals(it.totals),
         of_document: it.of_document.map(Decimal),
@@ -224,7 +224,8 @@ pub(crate) async fn list_outstanding(issuer: &Issuer, asked: &Asked) -> Result<A
             document_number: it.document_number,
             date: Day(it.date),
             customer_id: it.customer_id,
-            customer_name: it.customer_name,
+            customer_name: known_name(it.customer_name),
+            customer_nif: it.customer_nif,
             corrects: it.corrects.map(reference),
             cash_vat: it.cash_vat,
             total: Decimal(it.total),
@@ -287,7 +288,7 @@ fn receipt(shown: ShownReceipt) -> Result<contract::Receipt, Failure> {
         customer: contract::DocumentCustomer {
             id: receipt.customer_id,
             nif: receipt.customer_nif,
-            name: receipt.customer_name,
+            name: known_name(receipt.customer_name),
             address: known(receipt.customer_address),
             city: known(receipt.customer_city),
             postal_code: known(receipt.customer_postal_code),

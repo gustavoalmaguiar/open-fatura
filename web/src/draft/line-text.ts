@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { exemptionReasons } from '../contract/tax.ts'
 import { isSameAmount, withCents } from '../numbers.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { priceOf, quantityOf } from './compare.ts'
 import type { Line, Written, WrittenCustomer } from './content.ts'
@@ -27,6 +28,6 @@ export const draftText = ({ customer, date, lines }: Written): string =>
   [customerText(customer), date && t.day(date), ...lines.map(lineText)].filter(Boolean).join('\n')
 
 function customerText(customer: WrittenCustomer): string {
-  if (customer.is === 'record') return [customer.customer.name, customer.customer.nif && t.draft.customer.nif(customer.customer.nif)].filter(Boolean).join(' · ')
+  if (customer.is === 'record') return [...new Set([whoIs(customer.customer), customer.customer.nif && t.draft.customer.nif(customer.customer.nif)])].filter(Boolean).join(' · ')
   return customer.is === 'final_consumer' ? t.draft.customer.final : t.company.noCustomer
 }

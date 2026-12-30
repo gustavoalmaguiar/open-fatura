@@ -12,6 +12,7 @@ import { Radios } from '../parts/field.tsx'
 import { Link } from '../parts/link.tsx'
 import { useLoaded } from '../parts/loaded.ts'
 import { addressOf } from '../route.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 
 type Read = { wrong: Document; notes: string[] }
@@ -34,7 +35,7 @@ export function InPlaceOf({ document, replaces }: { document: Document; replaces
   const [isSame, setSame] = useState<boolean | null>(shelf.samePerson.get(document.id) ?? null)
   const messages = !read || isSame === null ? [] : isSame
     ? [{ to: text.both, text: text.toBoth(number, read.notes, document.document_number) }]
-    : [{ to: text.wrong(read.wrong.customer.id === null ? t.draft.customer.final : read.wrong.customer.name), text: text.toWrong(number, read.notes) }, { to: text.right(document.customer.id === null ? t.draft.customer.final : document.customer.name), text: text.toRight }]
+    : [{ to: text.wrong(read.wrong.customer.id === null ? t.draft.customer.final : whoIs(read.wrong.customer)), text: text.toWrong(number, read.notes) }, { to: text.right(document.customer.id === null ? t.draft.customer.final : whoIs(document.customer)), text: text.toRight }]
   return (
     <>
       <p>

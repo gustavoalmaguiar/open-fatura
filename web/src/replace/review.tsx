@@ -20,6 +20,7 @@ import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { useTurn } from '../parts/turn.ts'
 import { addressOf, go } from '../route.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { isUndone, type Answers } from './content.ts'
 import type { Wrong } from './replace.tsx'
@@ -142,9 +143,11 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
   const isStopped = details.stopped || isOfStopped(refusal) || isOfStopped(unknown)
   const canIssue = check !== null && problems.length === 0 && !hasUnanswered && !isStopped
   // The ones that the documents have, and never what a search had found of them.
-  const nameOf = (it: DocumentCustomer | null) => (it === null ? '' : it.id === null ? t.draft.customer.final : it.name)
+  const nameOf = (it: DocumentCustomer | null) => (it === null ? '' : it.id === null ? t.draft.customer.final : whoIs(it))
   const { customer = null, wrong_customer = null } = check ?? {}
   const right = nameOf(customer)
+  /** Nobody confirms it, so it only shows below who the invoice is for, as in any other one. */
+  const nameless = check?.warnings.find((it) => it.code === 'customer_without_name')?.detail ?? null
   const lines = (check?.lines ?? []).map((it): PaperLine => ({
     ...it,
     exemption: exemptionReasons.find(({ code }) => code === it.exemption_code)?.mention ?? it.exemption_code,
@@ -208,7 +211,8 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
           <Paper
             label={text.newOne}
             name={right}
-            details={customer && customer.id !== null ? customerDetails(customer) : null}
+            details={customer && customer.id !== null && !nameless ? customerDetails(customer) : null}
+            underDetails={nameless && <p className="soft">{nameless}</p>}
             lines={lines}
             totals={check.invoice}
             day={check.date}

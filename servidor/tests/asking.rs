@@ -42,7 +42,7 @@ fn customer() -> CustomerContent {
     CustomerContent {
         code: None,
         nif: None,
-        name: "Outro".into(),
+        name: Some("Outro".into()),
         address: None,
         city: None,
         postal_code: None,
