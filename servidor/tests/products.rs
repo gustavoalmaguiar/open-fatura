@@ -583,6 +583,23 @@ async fn a_product_is_read_as_it_was_at_one_moment() {
     assert_eq!(vat.unwrap().source, VatSource::Record);
 }
 
+/// After some calls in the same connection, Postgres can keep one plan for any number of products. For a count of all of
+/// them, that one takes fifty times longer, and no test with a few products would notice.
+#[tokio::test]
+async fn whoever_asks_for_products_plans_for_how_many_they_are() {
+    let it = setup().await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let functions = "select array_agg(proname::text order by proname) from pg_proc
+        where 'plan_cache_mode=force_custom_plan' = any(proconfig)";
+    let functions: Vec<String> = it.company.get(&mut admin, functions).await;
+    let expected = [
+        "price_of_products",
+        "vat_of_products",
+        "vat_rates_to_review",
+    ];
+    assert_eq!(functions, expected);
+}
+
 /// They are written in the tables too, because the question of January is asked there.
 #[tokio::test]
 async fn the_tables_know_the_reasons_that_are_about_who_buys() {

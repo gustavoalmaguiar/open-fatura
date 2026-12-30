@@ -2,11 +2,11 @@
 -- The VAT and the price that a product has now: what its record says or, if it says nothing, the ones of its last sale. Nobody
 -- has to fill in a record to sell, so many are empty, and whoever reviews the rates has to find those products too.
 
--- The first is for the sales of the products of a page. The second lets the question of January see if anything was taxed
--- before a day, without reading every sale.
+-- The first is for the sales of the products of a page. The second lets the question of January see if a product was taxed
+-- before a day, and which ones ever were, without reading every sale.
 create index document_lines_of_product on document_lines (company_id, product_id) where corrects_line is null;
-create index document_lines_taxed on document_lines (company_id, tax_point_date) include (product_id)
-    where vat_category in ('RED', 'INT', 'NOR') and tax_region in ('PT', 'PT-AC', 'PT-MA');
+create index document_lines_taxed on document_lines (company_id, product_id, tax_point_date) include (document_id)
+    where corrects_line is null and vat_category in ('RED', 'INT', 'NOR') and tax_region in ('PT', 'PT-AC', 'PT-MA');
 
 -- What was sold and still stands, in any document: not what was cancelled, and not what has nothing left. As in
 -- `last_sale`, the VAT is the one that a note may have corrected, a price that a note corrected is no guide, and what was
@@ -117,11 +117,14 @@ create function newest_documents(out documents uuid[], out since timestamptz) la
     ) n
 $$;
 
+-- The next ones ask for some products or for all of them, and Postgres has to plan each time for the ones that it is. After
+-- five times in a connection it kept a plan for any number of them, and a count of 20 thousand took 10 seconds.
+
 -- The VAT that these products have now, or all of them if it's null: the one of the record or, if it has none, the one of
 -- the last sale. `source` says which of them, or why nobody knows it. It's null if the product was never sold.
 create function vat_of_products(p_products uuid[], p_customer_reasons text[]) returns table (
     product_id uuid, vat_category text, source text, sold_on date
-) language plpgsql stable as $$
+) language plpgsql stable set plan_cache_mode = force_custom_plan as $$
 declare
     newest record;
     recent uuid[] := '{}';
@@ -162,7 +165,7 @@ end $$;
 -- price isn't the one of this.
 create function price_of_products(p_products uuid[]) returns table (
     product_id uuid, unit_price numeric, sold_on date
-) language plpgsql stable as $$
+) language plpgsql stable set plan_cache_mode = force_custom_plan as $$
 declare
     newest record := newest_documents();
     recent uuid[];
@@ -189,20 +192,15 @@ create function reasons_of_customers() returns text[] language sql immutable
         'M05', 'M16', 'M30', 'M31', 'M32', 'M33', 'M34', 'M35', 'M40', 'M41', 'M42', 'M43', 'M44', 'M46'
     ];
 
--- The products with an empty record that were sold with a rate before a day, whatever their notes did. Only some of them if
--- `p_products` isn't null.
-create function taxed_before(p_products uuid[], p_day date) returns table (product_id uuid) language sql stable as $$
-    select p.id from products p
-    where p.company_id = current_company() and p.usual_vat_category is null and p.id in (
-        select l.product_id from document_lines l
-        where l.company_id = current_company() and (p_products is null or l.product_id = any(p_products))
-            and l.corrects_line is null
-            and l.vat_category in ('RED', 'INT', 'NOR') and l.tax_region in ('PT', 'PT-AC', 'PT-MA')
-            and l.tax_point_date < p_day and not exists (
-                select from cancellations x
-                where x.company_id = current_company() and x.document_id = l.document_id
-            )
-    )
+-- The sales of each product with a rate before a day, whatever their notes did.
+create function taxed_before(p_day date) returns table (product_id uuid, document_id uuid) language sql stable as $$
+    select l.product_id, l.document_id from document_lines l
+    where l.company_id = current_company() and l.corrects_line is null
+        and l.vat_category in ('RED', 'INT', 'NOR') and l.tax_region in ('PT', 'PT-AC', 'PT-MA')
+        and l.tax_point_date < p_day and not exists (
+            select from cancellations x
+            where x.company_id = current_company() and x.document_id = l.document_id
+        )
 $$;
 
 -- The same as before, and also if something was sold with one of these rates before the year started, and still is sold
@@ -212,14 +210,16 @@ $$;
 -- that the company sells, so its last sale says it.
 --
 -- Every page of the application asks this. So the fast questions come first, and most companies stop at one of them.
-create or replace function vat_rates_to_review(p_now timestamptz) returns integer language plpgsql stable as $$
+create or replace function vat_rates_to_review(p_now timestamptz) returns integer language plpgsql stable
+    set plan_cache_mode = force_custom_plan as $$
 declare
     zone text := (select c.time_zone from companies c where c.id = current_company());
     this_year integer := extract(year from p_now at time zone zone);
     its_start date := make_date(this_year, 1, 1);
     newest record;
-    reason text;
+    last_sale record;
     recent uuid[];
+    rest uuid[];
 begin
     if zone is null or exists (
         select from audit_log
@@ -232,10 +232,10 @@ begin
         return null;
     end if;
     newest := newest_documents();
-    select s.exemption_code into reason from standing_sales(newest.documents) s
-        where s.sold_at > newest.since
+    -- Its time comes after finding it. As a condition, Postgres expected one sale after `since`, and took ten times longer.
+    select s.exemption_code, s.sold_at into last_sale from standing_sales(newest.documents) s
         order by s.sold_at desc, s.saved_at desc, s.series_id desc, s.number desc, s.line_number limit 1;
-    if reason = 'M10' then
+    if last_sale.exemption_code = 'M10' and last_sale.sold_at > newest.since then
         return null;
     end if;
     if exists (
@@ -245,27 +245,27 @@ begin
     ) then
         return this_year;
     end if;
-    if coalesce((
-        select min(tax_point_date) from document_lines
-        where company_id = current_company() and vat_category in ('RED', 'INT', 'NOR')
-            and tax_region in ('PT', 'PT-AC', 'PT-MA')
-    ) >= its_start, true) or not exists (
-        select from products
-        where company_id = current_company() and usual_vat_category is null and has_documents
-    ) then
-        return null;
-    end if;
     -- What is sold now nearly always says it.
     recent := array(
         select s.product_id from last_vat_sales(null, newest.documents, reasons_of_customers()) s
         where s.sold_at > newest.since and s.says = 'last_sale' and s.vat_category in ('RED', 'INT', 'NOR')
     );
-    if exists (select from taxed_before(recent, its_start)) then
+    if exists (
+        select from products p
+            -- One is enough, and one of these can have thousands.
+            cross join lateral (select from taxed_before(its_start) b where b.product_id = p.id limit 1) b
+        where p.company_id = current_company() and p.id = any(recent) and p.usual_vat_category is null
+    ) then
         return this_year;
     end if;
     -- If not, only the products that ever had one: whoever sells nearly everything without VAT has few of them.
+    rest := array(
+        select p.id from products p
+        where p.company_id = current_company() and p.usual_vat_category is null
+            and p.id in (select b.product_id from taxed_before(its_start) b)
+    );
     if exists (
-        select from last_vat_sales(array(select b.product_id from taxed_before(null, its_start) b), null, reasons_of_customers()) s
+        select from last_vat_sales(rest, null, reasons_of_customers()) s
         where s.says = 'last_sale' and s.vat_category in ('RED', 'INT', 'NOR')
     ) then
         return this_year;

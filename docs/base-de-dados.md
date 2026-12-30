@@ -729,18 +729,17 @@ Com 100 mil linhas de venda em 40 mil documentos, e as fichas vazias. A mediana:
 
 | O que se pede | 20 mil artigos | 5 artigos, que se vendem todos os dias | Esses 5, com notas em 20% das linhas |
 |---|---|---|---|
-| Uma página, sem escolher a taxa | 36 ms | 17 ms | 36 ms |
-| O que aparece ao escrever uma linha | 67 ms | 29 ms | 31 ms |
-| Abrir uma ficha | 46 ms | 23 ms | 15 ms |
-| Uma página da taxa que a maioria tem | 77 ms | 0,4 s | 0,6 s |
-| Uma página de uma taxa que nenhum artigo tem | 0,6 s | 0,3 s | 0,6 s |
-| Uma pesquisa que não encontra nada, com uma taxa escolhida | 37 ms | por medir | por medir |
-| Quantos há de cada taxa (`count_products`) | 0,4 s | 0,3 s | 0,6 s |
-| Abrir a empresa, com a pergunta de janeiro por responder | 53 ms | 41 ms | 38 ms |
+| Uma página, sem escolher a taxa | 29 ms | 28 ms | 21 ms |
+| O que aparece ao escrever uma linha | 26 ms | 36 ms | 30 ms |
+| Abrir uma ficha | 13 ms | 28 ms | 18 ms |
+| Abrir a empresa, com a pergunta de janeiro por responder | 15 ms | 15 ms | 26 ms |
+| Uma página da taxa que a maioria tem | 44 ms | 0,4 s | 0,5 s |
+| Uma página de uma taxa que nenhum artigo tem | 0,2 s | 0,3 s | 0,5 s |
+| Quantos há de cada taxa (`count_products`) | 0,2 s | 0,2 s | 0,4 s |
 
-Medido a 30 de dezembro de 2026, 7 vezes cada, num MacBook com M5 Pro ocupado com outros trabalhos (carga de 19 a 23). A pesquisa sem resultados mediu-se à parte, 15 vezes. O pior dos casos foi uma taxa que nenhum artigo tem, numa empresa que só vende para fora do país: 1,3 s.
+Medido a 30 de dezembro de 2026, 7 vezes cada, num MacBook com M5 Pro ocupado com outros trabalhos (carga de 20 a 30). Uma medição igual, minutos antes, com a máquina mais ocupada, deu até sete vezes mais nas três últimas linhas. **O pior foram empresas que quase só vendem sem IVA português:** contar levou cerca de 0,9 s, e abrir uma com um só artigo com IVA, vendido há muito, 0,1 a 0,2 s.
 
-Para uma taxa que poucos têm, e para as contar a todas, é preciso ler todas as vendas uma vez, e isso cresce com elas: **com um milhão de linhas, conte com alguns segundos.** Se todas as fichas tiverem a taxa escrita, não se lê venda nenhuma, e a contagem demora 17 ms. Por isso a contagem é um pedido à parte.
+Para uma taxa que poucos têm, e para as contar a todas, é preciso ler todas as vendas uma vez, e isso cresce com elas: **com um milhão de linhas, conte com alguns segundos.** Se todas as fichas tiverem a taxa escrita, não se lê venda nenhuma, e a contagem demora 20 ms. Por isso a contagem é um pedido à parte.
 
 **Quem só lê** vê os valores habituais, como o resto da ficha, mas não pede propostas, porque não fatura.
 
