@@ -6,7 +6,7 @@
 mod common;
 
 use common::{
-    ADMIN, APP, Company, IssueAsSeen, NAMELESS, OWNER, Setup, THIRD_NIF, producer, setup,
+    ADMIN, APP, Company, IssueAsSeen, NAMELESS, OWNER, PERSON_NIF, Setup, producer, setup,
 };
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
@@ -668,7 +668,7 @@ async fn whoever_only_gave_the_nif_has_a_word_in_the_place_of_the_name() {
         assert_eq!(all(&text, "Customer").len(), 1);
         assert_eq!(all(all(&text, "Customer")[0], "CompanyName"), [name]);
         let customer = customer_of(&text, document);
-        assert_eq!(customer, ["C1", THIRD_NIF, "Desconhecido"]);
+        assert_eq!(customer, ["C1", PERSON_NIF, "Desconhecido"]);
     }
     // It's the same customer, and the file has the last one.
     let (_, year) = export(&it, YEAR).await.unwrap();

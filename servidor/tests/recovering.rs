@@ -5,7 +5,7 @@
 mod common;
 
 use common::made_up::made_up;
-use common::{ADMIN, APP, NAMELESS, OWNER, Setup, THIRD_NIF, assert_intact, made_up_nif, setup};
+use common::{ADMIN, APP, NAMELESS, OWNER, PERSON_NIF, Setup, assert_intact, made_up_nif, setup};
 use open_fatura_servidor::{
     Access, CustomerChoice, Document, DocumentTax, DocumentWarning, ExportRequest, Invitation,
     IssueError, IssueReplacement, IssueRequest, NewNote, NewSeries, Original, OriginalError,
@@ -261,14 +261,14 @@ async fn an_invoice_without_a_name_also_comes_back() {
     );
     let it = &mut lost.it;
     it.company.run(&mut it.app, &chosen).await.unwrap();
-    lost.invoice.customer_nif = THIRD_NIF.into();
+    lost.invoice.customer_nif = PERSON_NIF.into();
     let original = Original {
         is_of_a_new_series: true,
         ..lost.original()
     };
     let recovered = lost.recover(draft, &original).await.unwrap();
     assert_eq!(recovered.customer_name, "Omisso");
-    assert_eq!(recovered.customer_nif, THIRD_NIF);
+    assert_eq!(recovered.customer_nif, PERSON_NIF);
     assert_intact(&lost.it.server, &lost.it.signing, 2).await;
 }
 

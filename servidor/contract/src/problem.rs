@@ -200,7 +200,7 @@ field_codes! {
     CustomerWithoutNif "A fatura precisa do NIF se o cliente for empresa ou tiver atividade aberta.",
     /// Only a warning.
     CustomerWithoutAddress "A fatura precisa da morada se o cliente for empresa ou tiver atividade aberta.",
-    /// Only a warning. The person sees it before the invoice goes out (Despacho n.º 8632/2014, 3.4.1).
+    /// Only a warning, to show under the customer in every sale and never to confirm (Despacho n.º 8632/2014, 3.4.1).
     CustomerWithoutName "Este cliente só tem o NIF, sem nome. Se for empresa ou tiver atividade aberta, junte o nome e a morada.",
     /// See the one with the same name in `Code`.
     CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",

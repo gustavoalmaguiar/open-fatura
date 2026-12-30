@@ -5,7 +5,7 @@
 mod common;
 
 use common::{
-    ADMIN, APP, NAMELESS, OWNER, Setup, TELL_WHAT_IT_READ, THIRD_NIF, assert_intact, message,
+    ADMIN, APP, NAMELESS, OWNER, PERSON_NIF, Setup, TELL_WHAT_IT_READ, assert_intact, message,
     producer, setup,
 };
 use open_fatura_motor::{Decimal, parse_decimal};
@@ -419,11 +419,11 @@ async fn whoever_has_no_name_can_be_the_wrong_one_or_the_right_one() {
     assert_eq!(note.customer_name, it.invoice.customer_name);
     assert_eq!(
         (&*new.customer_name, &*new.customer_nif),
-        ("Omisso", THIRD_NIF)
+        ("Omisso", PERSON_NIF)
     );
     // They have the same NIF, and only one of them says the name.
     let named = customer(&mut it.it, "C3", "Pessoa de Exemplo").await;
-    let nif = format!("update customers set nif = '{THIRD_NIF}' where id = '{named}'");
+    let nif = format!("update customers set nif = '{PERSON_NIF}' where id = '{named}'");
     run(&mut it.it, &nif).await;
     let mut again = it;
     again.invoice = new;

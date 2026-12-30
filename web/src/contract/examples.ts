@@ -358,6 +358,17 @@ export const examples = {
           "name": "Cliente de Exemplo, Lda.",
           "nif": "599999993",
           "postal_code": "1000-001"
+        },
+        {
+          "address": null,
+          "city": null,
+          "code": "3",
+          "country": null,
+          "id": "01980000-0000-7000-b000-000000000003",
+          "is_taxable_person": false,
+          "name": null,
+          "nif": "123456789",
+          "postal_code": null
         }
       ],
       "next": null
@@ -367,7 +378,7 @@ export const examples = {
     "query": {
       "after": null,
       "limit": 50,
-      "q": "exemplo"
+      "q": null
     },
     "revision": null,
     "status": 200

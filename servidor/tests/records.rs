@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, NAMELESS, OWNER, Setup, THIRD_NIF, message, setup};
+use common::{ADMIN, APP, Company, NAMELESS, OWNER, PERSON_NIF, Setup, message, setup};
 use open_fatura_servidor::{
     CustomerContent, FieldProblem, Found, IssueError, ProductContent, RecordError, SavedCustomer,
     SavedProduct, UsualTerms,
@@ -737,7 +737,7 @@ async fn warns_about_customers_that_may_be_wrong() {
 fn nameless() -> CustomerContent {
     CustomerContent {
         code: None,
-        nif: Some(THIRD_NIF.into()),
+        nif: Some(PERSON_NIF.into()),
         name: None,
         address: None,
         city: None,
@@ -769,7 +769,7 @@ async fn whoever_is_not_a_taxable_person_can_have_only_a_nif() {
     assert_eq!(create(&it, id, &written).await.unwrap(), saved);
     // The NIF is all there is, so a mistake in it counts even without the country.
     let mistaken = CustomerContent {
-        nif: Some("599999976".into()),
+        nif: Some("123456788".into()),
         ..nameless()
     };
     let other = create(&it, Uuid::now_v7(), &mistaken).await.unwrap();
@@ -833,7 +833,7 @@ async fn the_name_can_come_after_the_first_invoice() {
     let refused = change(&it, id, &without_nif).await;
     assert_eq!(problems(refused), [("has_documents", "nif")]);
     let named = CustomerContent {
-        nif: Some(THIRD_NIF.into()),
+        nif: Some(PERSON_NIF.into()),
         ..without_nif
     };
     let saved = change(&it, id, &named).await.unwrap();

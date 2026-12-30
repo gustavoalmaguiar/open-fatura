@@ -849,8 +849,12 @@ async fn come_in(app: &mut PgConnection, code: &Code, login: &str) -> Session {
 pub const OTHER_NIF: &str = "599999985";
 pub const THIRD_NIF: &str = "599999977";
 
-/// Turns the customer of the company into someone who only gave their NIF, which is [`THIRD_NIF`].
-pub const NAMELESS: &str = "update customers set nif = '599999977', name = 'Omisso', is_taxable_person = false,
+/// Of a person: theirs start with 1, 2, 3 or 4 (Decreto-Lei n.º 14/2013, article 4(2)). It's the one of the customer in
+/// the examples of the AT for the QR code ("Especificações técnicas do código QR", example 3).
+pub const PERSON_NIF: &str = "123456789";
+
+/// Turns the customer of the company into someone who only gave their NIF, which is [`PERSON_NIF`].
+pub const NAMELESS: &str = "update customers set nif = '123456789', name = 'Omisso', is_taxable_person = false,
     address = 'Desconhecido', city = 'Desconhecido', postal_code = 'Desconhecido', country = 'Desconhecido'";
 
 /// Many more, all different from those.

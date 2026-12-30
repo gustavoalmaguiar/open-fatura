@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::{ADMIN, APP, IssueAsSeen, NAMELESS, Setup, THIRD_NIF, setup};
+use common::{ADMIN, APP, IssueAsSeen, NAMELESS, PERSON_NIF, Setup, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     Access, CancelReceiptRequest, CancelRequest, Document, ExportRequest, IssueError, Issuer, Keys,
@@ -439,7 +439,7 @@ async fn whoever_only_gave_the_nif_has_only_that_on_paper() {
         ] {
             let (page, original) = printed.unwrap();
             assert_eq!(original, is_original, "{title}");
-            assert_has(&page, &[title, &format!("NIF {THIRD_NIF}")]);
+            assert_has(&page, &[title, &format!("NIF {PERSON_NIF}")]);
             let page = without_qr(&page);
             for word in ["Omisso", "Desconhecido", "Consumidor", "Pessoa"] {
                 assert!(!page.contains(word), "{word}: {page}");

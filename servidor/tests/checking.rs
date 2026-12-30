@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{ADMIN, Company, NAMELESS, OWNER, Setup, THIRD_NIF, message, setup};
+use common::{ADMIN, Company, NAMELESS, OWNER, PERSON_NIF, Setup, message, setup};
 use open_fatura_servidor::{
     Document, DocumentWarning as Warning, DraftCheck, DraftError, FieldProblem, IssueError,
     IssueRequest, LineAmounts, ProblemCode,
@@ -503,7 +503,7 @@ async fn says_that_the_customer_has_no_name() {
     assert_eq!(told(&checked.warnings), [without_name]);
     assert_eq!(checked.to_confirm, []);
     let document = issue(&it, &checked).await.unwrap();
-    assert_eq!(document.customer_nif, THIRD_NIF);
+    assert_eq!(document.customer_nif, PERSON_NIF);
 
     // A record from before could have that name, and then it isn't one.
     let drop = "alter table customers drop constraint customers_have_name";

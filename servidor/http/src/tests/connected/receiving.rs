@@ -74,7 +74,7 @@ async fn whoever_has_no_name_is_shown_by_the_nif() {
     let mut ana = Browser::with(&server, &server.company.ana);
     let (save, id) = (Request::SaveCustomer, Uuid::now_v7());
     let mut person = json!({
-        "code": null, "nif": THIRD_NIF, "name": null, "address": null, "city": null, "postal_code": null,
+        "code": null, "nif": PERSON_NIF, "name": null, "address": null, "city": null, "postal_code": null,
         "country": null, "is_taxable_person": true,
     });
     for unknown in [json!(true), Value::Null] {
@@ -91,12 +91,12 @@ async fn whoever_has_no_name_is_shown_by_the_nif() {
         told(&saved["warnings"]),
         [("customer_without_name", "/name")]
     );
-    let search = format!("q={THIRD_NIF}");
+    let search = format!("q={PERSON_NIF}");
     let found = listed(&ana, Request::ListCustomers, &search).await;
     assert_eq!(found, json!([saved["customer"]]));
 
     let shows = |place: &str, name: &Value, nif: &Value| {
-        assert_eq!((name, nif), (&Value::Null, &json!(THIRD_NIF)), "{place}");
+        assert_eq!((name, nif), (&Value::Null, &json!(PERSON_NIF)), "{place}");
     };
     let in_list = |place: &str, items: &Value| {
         shows(place, &items[0]["customer_name"], &items[0]["customer_nif"]);

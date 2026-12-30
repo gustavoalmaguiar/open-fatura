@@ -221,9 +221,9 @@ const MIGRATIONS: [(i64, &str, &str); 35] = [
         include_str!("../migrations/0034_invoice_receipts.sql"),
     ),
     (
-        35,
+        92,
         "nameless",
-        include_str!("../migrations/0035_nameless.sql"),
+        include_str!("../migrations/0092_nameless.sql"),
     ),
 ];
 
