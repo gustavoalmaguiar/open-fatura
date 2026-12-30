@@ -124,7 +124,8 @@ $$;
 -- the last sale. `source` says which of them, or why nobody knows it. It's null if the product was never sold.
 create function vat_of_products(p_products uuid[], p_customer_reasons text[]) returns table (
     product_id uuid, vat_category text, source text, sold_on date
-) language plpgsql stable set plan_cache_mode = force_custom_plan as $$
+) language plpgsql stable
+    set search_path = public, pg_temp set plan_cache_mode = force_custom_plan as $$
 declare
     newest record;
     recent uuid[] := '{}';
@@ -165,7 +166,8 @@ end $$;
 -- price isn't the one of this.
 create function price_of_products(p_products uuid[]) returns table (
     product_id uuid, unit_price numeric, sold_on date
-) language plpgsql stable set plan_cache_mode = force_custom_plan as $$
+) language plpgsql stable
+    set search_path = public, pg_temp set plan_cache_mode = force_custom_plan as $$
 declare
     newest record := newest_documents();
     recent uuid[];
@@ -211,7 +213,7 @@ $$;
 --
 -- Every page of the application asks this. So the fast questions come first, and most companies stop at one of them.
 create or replace function vat_rates_to_review(p_now timestamptz) returns integer language plpgsql stable
-    set plan_cache_mode = force_custom_plan as $$
+    set search_path = public, pg_temp set plan_cache_mode = force_custom_plan as $$
 declare
     zone text := (select c.time_zone from companies c where c.id = current_company());
     this_year integer := extract(year from p_now at time zone zone);
