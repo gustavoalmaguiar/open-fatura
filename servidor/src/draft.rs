@@ -119,7 +119,7 @@ pub struct DraftCustomer {
     pub postal_code: String,
     pub country: String,
     /// It doesn't go to the document, and it isn't part of the fingerprint: it only changes the
-    /// warnings.
+    /// warnings, and which lines can have no VAT.
     #[serde(default, skip_serializing)]
     pub is_taxable_person: Option<bool>,
     /// Whether part of the record is already locked. It isn't part of the fingerprint either.

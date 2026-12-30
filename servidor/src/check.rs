@@ -6,6 +6,7 @@
 //! issued, unless something changes in between.
 
 use crate::access::Session;
+use crate::buyer::{buyer_problems, may_be_private};
 use crate::document::{
     DocumentTax, LineAmounts, MotorLine, Settled, base_moves, lines_add_up, settled, totals_add_up,
 };
@@ -208,6 +209,12 @@ impl Issuer {
                 found.push(problem.in_line(number));
             }
         }
+        // What a copy lost already came out like that.
+        if series.recovers_year.is_none() {
+            for problem in buyer_problems(shown) {
+                found.push(problem);
+            }
+        }
         found.check_what_is_left(shown, &series.kind);
         let sums = found.add_up(shown);
         let date = shown.date.as_deref().or(shown.today.as_deref());
@@ -258,6 +265,7 @@ impl Issuer {
         // In a note, the customer is the one of the invoice, and nobody can change it.
         if let (None, Some(customer)) = (&shown.corrects, &shown.customer) {
             warnings.extend(customer_warnings(customer));
+            warnings.extend(may_be_private(shown));
         }
         // Nothing is wrong, but in several notes it would be less.
         if let (true, Some(sums), Ok(lines)) = (series.kind == "NC", &sums, shown.motor_lines()) {

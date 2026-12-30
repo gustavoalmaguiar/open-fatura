@@ -222,6 +222,9 @@ field_codes! {
     CustomerWithoutName "Este cliente só tem o NIF, sem nome. Se a fatura for para uma atividade, junte o nome e a morada antes de emitir.",
     /// The name is missing, and `is_taxable_person` is `null`. Only whoever isn't one can go without a name.
     NameUnlessPrivate "Escreva o nome. Se é um particular que só quer o NIF, escolha «Particular».",
+    /// Only a warning, in the NIF: a line is only for a taxable person, and `is_taxable_person` is `null`. Whoever works for
+    /// themselves has the same NIF, so only the record can say it.
+    MayBePrivate "Este NIF é de uma pessoa, e uma linha só pode ficar sem IVA se ela tiver atividade aberta. Pergunte-lhe, e diga-o na ficha do cliente.",
     /// See the one with the same name in `Code`.
     CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     /// See the one with the same name in `Code`.
@@ -247,6 +250,10 @@ field_codes! {
     MarginScheme "Os regimes da margem de lucro ainda não são suportados.",
     /// Only in the record of a product.
     DependsOnCustomer "Este motivo depende de quem compra, e não do artigo. Escolha-o na linha da fatura.",
+    /// `value` is the reason, here and in the next two.
+    NeedsTaxablePerson "Este motivo só serve se o cliente for empresa ou tiver atividade aberta. Escolha o cliente, com o NIF dele, ou ponha IVA nesta linha. Se a ficha diz que é particular e não é, corrija-a.",
+    NeedsCustomerNif "Este motivo só serve com o NIF do cliente na fatura. Escolha o cliente, com o NIF dele, ou ponha IVA nesta linha.",
+    NeedsCustomerAddress "Este motivo só serve com o nome e a morada do cliente na fatura. Escolha o cliente e complete a ficha dele, ou ponha IVA nesta linha.",
     /// The QR code only has room for three.
     TooManyRegions "O documento tem mais de três regiões de IVA. Divida-o.",
     TooLarge "O total é demasiado alto para um só documento. Divida-o.",
@@ -502,7 +509,14 @@ impl FieldCode {
 
     /// Whether there can be a `value` that the text doesn't mention.
     pub const fn may_have_value(self) -> bool {
-        matches!(self, Self::LockedNif | Self::LockedName)
+        matches!(
+            self,
+            Self::LockedNif
+                | Self::LockedName
+                | Self::NeedsTaxablePerson
+                | Self::NeedsCustomerNif
+                | Self::NeedsCustomerAddress
+        )
     }
 
     pub fn detail(self, value: Option<&str>) -> String {
@@ -609,7 +623,8 @@ pub struct FieldProblem {
     /// `vat_does_not_fit`, `cents_differ`, `less_than_invoice`, `paid_too_little` and `paid_too_much`, which document it is in `may_pay_invoice` and `repeated_payment`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
     /// numbers of the notes in `debit_notes_stay` and `debit_notes_of_other`, what would go in the field in
     /// `unusual_vat_rate` and the date of the document in `before_document` and `note_in_future`. In `locked_nif` and `locked_name`, the
-    /// characters that the PDF can't write, if any: the text doesn't say them.
+    /// characters that the PDF can't write, if any: the text doesn't say them. Nor does it say the reason, such as `M31`, in
+    /// `needs_taxable_person`, `needs_customer_nif` and `needs_customer_address`.
     pub value: Option<String>,
     /// In Portuguese.
     pub detail: String,

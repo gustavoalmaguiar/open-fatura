@@ -54,9 +54,51 @@ const PERIODS: [(&str, &str, &str); 2] = [
     ("M35", "2026-07-01", "9999-12-31"),
 ];
 
+/// What the law asks of who buys, for a line to have some of the reasons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Buyer {
+    /// A taxable person, with the NIF in the invoice (Código do IVA, article 36(5)(a)).
+    TaxablePerson,
+    /// A taxable person who can be from anywhere.
+    TaxablePersonAnywhere,
+    /// Anyone, with their NIF or VAT number in the invoice.
+    WithNif,
+    /// Anyone, with their name and where they live in the invoice.
+    WithAddress,
+}
+
+/// The reasons that ask something of who buys, with where the law says it.
+///
+/// The ones that aren't here also take a final consumer. That is our reading in two of them, which depend on where the buyer
+/// is ([`ExemptionReason::depends_on_customer`]) but not on who they are: M05, as in a journey to another country (Código do
+/// IVA, article 14(1)(r)), and M44, as in the work of an architect for a house abroad (article 6(7)(a)).
+const BUYERS: [(&str, Buyer); 12] = [
+    // Código do IVA, article 2(1), in this order: (i), (j), (l), (m) and (n). M35 is a rate of (j).
+    ("M30", Buyer::TaxablePerson),
+    ("M31", Buyer::TaxablePerson),
+    ("M32", Buyer::TaxablePerson),
+    ("M33", Buyer::TaxablePerson),
+    ("M34", Buyer::TaxablePerson),
+    ("M35", Buyer::TaxablePerson),
+    // Regime do IVA nas Transações Intracomunitárias, article 8(3)(b).
+    ("M41", Buyer::TaxablePerson),
+    // Decreto-Lei n.º 21/2007, annex, article 3(1).
+    ("M42", Buyer::TaxablePerson),
+    // Decreto-Lei n.º 362/99, article 10(1).
+    ("M43", Buyer::TaxablePerson),
+    // Código do IVA, article 6(6)(a). That a missing NIF isn't refused is our reading: a company from outside of the
+    // European Union may not have one.
+    ("M40", Buyer::TaxablePersonAnywhere),
+    // Regime do IVA nas Transações Intracomunitárias, article 27(5). A new vehicle can be for a private person, and then
+    // article 28(1)(a) asks for the NIF.
+    ("M16", Buyer::WithNif),
+    // Decreto-Lei n.º 19/2017, article 4(1).
+    ("M46", Buyer::WithAddress),
+];
+
 /// Why a line has no VAT. The document prints the mention (Despacho n.º 8632/2014, 2.2.14).
 ///
-/// Each reason has conditions in the law it cites, and this module only checks the dates.
+/// Each reason has conditions in the law it cites. This module only knows the dates, and what some ask of who buys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ExemptionReason {
     code: &'static str,
@@ -122,6 +164,12 @@ impl ExemptionReason {
             // Reverse charge.
             | "M30" | "M31" | "M32" | "M33" | "M34" | "M35" | "M40" | "M41" | "M42" | "M43"
         )
+    }
+
+    /// `None` if a final consumer can also buy it.
+    pub fn buyer(self) -> Option<Buyer> {
+        let theirs = BUYERS.iter().find(|(code, _)| *code == self.code);
+        theirs.map(|&(_, buyer)| buyer)
     }
 
     /// Whether the reason can be used on a day, given as `YYYY-MM-DD`.

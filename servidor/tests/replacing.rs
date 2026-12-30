@@ -1921,8 +1921,42 @@ async fn keeps_a_reason_that_started_after_the_sale() {
     )
     .await;
     it.invoice = it.it.try_issue(draft).await.unwrap();
+    // The VAT is theirs to pay, so the invoice has their NIF.
+    let with_nif = "update customers set nif = '500000001' where code = 'C9'";
+    run(&mut it.it, with_nif).await;
     let (_, new) = it.replace(&it.content()).await;
     assert_eq!(new.lines[0].exemption_code.as_deref(), Some("M35"));
+}
+
+/// The lines can't change here, so it says that it's the customer.
+#[tokio::test]
+async fn refuses_a_customer_who_can_not_reverse_the_vat() {
+    let mut it = wrong().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    run(
+        &mut it.it,
+        "update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M31'",
+    )
+    .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    let nobody = ReplacementContent {
+        customer: CustomerChoice::FinalConsumer,
+        ..it.content()
+    };
+    let refused = [("needs_taxable_person", "customer", "M31")];
+    for content in [nobody, it.content()] {
+        let check = it.check(&content).await;
+        assert_eq!(told(&check), refused);
+        let result = it.try_issue(Uuid::now_v7(), &content, &check.fingerprint, &[]);
+        assert!(matches!(
+            result.await,
+            Err(ReplacementError::Invalid(problems)) if problems == check.problems
+        ));
+    }
+    let right = "update customers set nif = '500000001' where code = 'C9'";
+    run(&mut it.it, right).await;
+    let (_, new) = it.replace(&it.content()).await;
+    assert_eq!(new.lines[0].exemption_code.as_deref(), Some("M31"));
 }
 
 /// An older version let them in, and nobody can write that line in another way here.

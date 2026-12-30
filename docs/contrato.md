@@ -101,6 +101,16 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
     Quem exporta também sai do regime (53.º, n.º 1, e 58.º, n.º 2 c)). Lemos os dois artigos a 29 de dezembro de 2026, com a redação do Decreto-Lei n.º 35/2025, e o Orçamento do Estado para 2027 não lhes toca. **Se um destes valores mudar, muda-se aqui e na frase do ecrã.**
   - **Qualquer outro motivo.** Pode servir para uma linha e não para a seguinte, como na autoliquidação. Cada motivo tem a sua pergunta, que mostra as linhas abrangidas. Se entrar mais uma linha com esse motivo, falta confirmar essa.
   - **Mudar o cliente ou uma data apaga todas as respostas**, incluindo a do artigo 53.º: o ano pode ser outro.
+- **Alguns motivos não servem para todos os clientes**, e `checkDraft` recusa a linha, em `exemption_code`, com o motivo em `value`. O texto já diz as duas saídas: escolher o cliente ou pôr IVA na linha.
+
+  | Código | O que falta | Motivos |
+  |---|---|---|
+  | `needs_taxable_person` | Um cliente com NIF que a ficha não diga ser particular | A autoliquidação: `M30` a `M35`, `M41`, `M42` e `M43`. Em `M40`, um cliente sem NIF passa, com o aviso `customer_without_nif`, porque uma empresa de fora da União Europeia pode não o ter |
+  | `needs_customer_nif` | O NIF do cliente, mesmo que seja particular | `M16`, uma venda para outro país da União Europeia |
+  | `needs_customer_address` | O nome e a morada | `M46`, uma venda a um viajante |
+
+  As razões e as fontes estão em [validar sem emitir](base-de-dados.md#validar-sem-emitir). Emitir recusa o mesmo, também numa fatura-recibo. Ao substituir uma fatura, as linhas não mudam, e o problema vem em `customer`. Numa nota nunca vem: é ela que corrige o que já saiu.
+- **`may_be_private` é uma pergunta para fazer ao cliente**, e não para confirmar. O NIF é de uma pessoa, há uma linha com autoliquidação, e a ficha não diz se ela tem atividade aberta. O ecrã mostra-a ao pé do cliente, com as duas respostas. "Tem atividade" grava `is_taxable_person` a `true`, e o aviso desaparece. "É particular" grava `false`, e a linha passa a ter de levar IVA.
 - **O desconto da última venda** está em `sale.discount_percent`, à parte. Se não for zero e o preço for o dessa venda, o ecrã oferece "Aplicar também o desconto de 10%". Nunca o aplica sozinho.
 - **A quantidade** também vem em `sale`, para a pessoa perceber um preço fora do normal, como o de mil unidades.
 - **`vat_percent` a `null`** é uma venda para outro país, cuja taxa o programa não conhece. O ecrã pede-a.
@@ -368,7 +378,7 @@ Serve quando a fatura tem o cliente errado e ele ficou com o original, por isso 
   - **A venda fica com os mesmos valores?** Compara-se com a nota de crédito, que também leva o que as anteriores arredondaram. É quase sempre um cêntimo na base. Se o IVA foi corrigido depois de uma nota que só desfez a fatura, a diferença não é de arredondamentos: `vat_corrected_since` diz de que taxa para que taxa e quanto é, uma vez por cada mudança, e é outra confirmação. `cents_differ` diz de quanto é a maior diferença, e alguém confirma. Não há limite, porque o desvio é das notas e não da fatura nova.
 - **Não há avisos sobre as linhas** (`unusual_vat_rate`, `free_line`), como nas notas. Vêm da fatura errada, ninguém as pode mudar aqui, e já foram vistas quando essa saiu. Se a taxa estiver mesmo errada, corrige-se antes, com uma nota só do imposto.
 - **Só quem pode emitir verifica.** Quem só lê recebe `not_allowed` também em `checkReplacement`.
-- **Se o cliente certo tiver outro IVA**, como na autoliquidação, o erro não é só nos dados dele. O programa não o sabe, e o ecrã avisa antes de começar.
+- **Se o cliente certo tiver outro IVA**, como na autoliquidação, o erro não é só nos dados dele. O ecrã avisa antes de começar. O programa só o sabe num caso: a fatura errada tinha um motivo que [não serve para o cliente certo](#escrever-uma-linha), e recusa a troca, em `customer`.
 
 **O que o ecrã diz depois de as emitir:**
 

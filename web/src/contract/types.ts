@@ -436,7 +436,8 @@ export type Customer = {
   country: string | null,
   /**
    * Whether they are a taxable person for VAT, which includes whoever works for themselves. `null`
-   * if nobody knows. It only changes the warnings, and never goes to a document.
+   * if nobody knows. It never goes to a document. It changes the warnings, and `false` refuses a line whose VAT would
+   * be theirs to pay (`needs_taxable_person`).
    */
   is_taxable_person: boolean | null,
 };
@@ -1179,6 +1180,7 @@ export type FieldCode = "required"
   | "customer_without_address"
   | "customer_without_name"
   | "name_unless_private"
+  | "may_be_private"
   | "company_stopped"
   | "no_producer"
   | "series_closed"
@@ -1197,6 +1199,9 @@ export type FieldCode = "required"
   | "not_valid_on_date"
   | "margin_scheme"
   | "depends_on_customer"
+  | "needs_taxable_person"
+  | "needs_customer_nif"
+  | "needs_customer_address"
   | "too_many_regions"
   | "too_large"
   | "cannot_print"
@@ -1338,7 +1343,8 @@ export type FieldProblem = {
    * `vat_does_not_fit`, `cents_differ`, `less_than_invoice`, `paid_too_little` and `paid_too_much`, which document it is in `may_pay_invoice` and `repeated_payment`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
    * numbers of the notes in `debit_notes_stay` and `debit_notes_of_other`, what would go in the field in
    * `unusual_vat_rate` and the date of the document in `before_document` and `note_in_future`. In `locked_nif` and `locked_name`, the
-   * characters that the PDF can't write, if any: the text doesn't say them.
+   * characters that the PDF can't write, if any: the text doesn't say them. Nor does it say the reason, such as `M31`, in
+   * `needs_taxable_person`, `needs_customer_nif` and `needs_customer_address`.
    */
   value: string | null,
   /**

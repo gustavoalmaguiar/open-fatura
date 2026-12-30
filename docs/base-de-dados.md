@@ -588,6 +588,24 @@ As letras que o PDF não sabe escrever são um problema do campo onde estão, e 
 
 Uma linha sem IVA tem de dizer porquê (Despacho, 3.2.6), e a validação diz se falta. Não o preencher sozinha é escolha nossa. O ecrã só pode [propor o que alguém já escolheu](#o-preço-e-o-iva-habituais), à vista.
 
+**Alguns motivos pedem alguma coisa a quem compra.** A validação e a emissão recusam-nos se o cliente não servir. A lista está num só sítio, em `ExemptionReason::buyer`:
+
+| Motivo | O que o cliente tem de ser | Fonte |
+|---|---|---|
+| `M30` a `M35` | Sujeito passivo de IVA | [Código do IVA, artigo 2.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva2.aspx), n.º 1, alíneas i) a n) |
+| `M40` | Sujeito passivo de IVA. Sem NIF, só avisa, e é leitura nossa: uma empresa de fora da União Europeia pode não o ter | [Artigo 6.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva6.aspx), n.º 6, alínea a) |
+| `M41` | Sujeito passivo registado noutro país da União Europeia | [Regime do IVA nas Transações Intracomunitárias, artigo 8.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/riti_rep/Pages/riti8.aspx), n.º 3, alínea b) |
+| `M42` | Sujeito passivo de IVA | [Decreto-Lei n.º 21/2007](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei_21_2007_2901.pdf), regime em anexo, artigo 3.º, n.º 1 |
+| `M43` | Sujeito passivo de IVA | [Decreto-Lei n.º 362/99](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/decreto-lei_362-99_de_16_de_setembro_i_serie.pdf), artigo 10.º, n.º 1 |
+| `M16` | Qualquer pessoa, com o número de IVA na fatura. Um carro novo pode ir para um particular, e aí é o NIF dele | Regime do IVA nas Transações Intracomunitárias, artigos [27.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/riti_rep/Pages/riti27.aspx), n.º 5, e [28.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/riti_rep/Pages/riti28.aspx), n.º 1, alínea a) |
+| `M46` | Qualquer pessoa, com o nome e a morada na fatura | [Decreto-Lei n.º 19/2017](https://diariodarepublica.pt/dr/detalhe/decreto-lei/19-2017-106448765), artigo 4.º, n.º 1 |
+
+- **O NIF de um sujeito passivo tem de estar na fatura** ([artigo 36.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), n.º 5, alínea a)). Por isso, sem NIF também não há autoliquidação.
+- **O NIF não diz se uma pessoa tem atividade aberta**: quem trabalha por conta própria usa o seu, e é sujeito passivo (artigo 2.º, n.º 1, alínea a)). Só se recusa se a ficha disser que é particular. Se não disser nada, avisa (`may_be_private`), para alguém lho perguntar. As pessoas têm NIF que começam por 1, 2, 3 ou 4 ([Decreto-Lei n.º 14/2013](https://files.diariodarepublica.pt/1s/2013/01/01900/0054200548.pdf), artigo 4.º, n.º 2).
+- **Se o cliente tem direito a deduzir o IVA**, como pedem algumas destas alíneas, o programa não o sabe, e não o diz.
+- **`M05` e `M44` servem a toda a gente**, e é leitura nossa: um bilhete para o estrangeiro ([artigo 14.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva14.aspx), n.º 1, alínea r)) ou um projeto para uma casa lá fora (artigo 6.º, n.º 7, alínea a)) vendem-se a um particular.
+- **Uma nota não pergunta nada disto**, porque é ela que corrige o que saiu errado. Nem um documento que [volta do seu duplicado](#recuperar-uma-fatura-que-a-cópia-perdeu): o cliente já o tem.
+
 Nada disto serve para mostrar ao cliente. Um rascunho não tem número e não pode ser impresso (Despacho, 1.10).
 
 ## Fichas de clientes e artigos
@@ -617,7 +635,7 @@ Uma ficha antiga pode ter bloqueado um NIF ou um nome que já não se consegue e
 
 **Códigos por escolher.** Quem não escrever um código recebe o próximo de uma contagem da empresa, que começa em 1, salta os que já existem e nunca repete um que já deu. Não parte do código mais alto que lá está, porque esse pode ser um NIF, e o seguinte seria o NIF de outra pessoa. Se alguém escrever à mão o mesmo código nesse instante, o servidor escolhe outro.
 
-A ficha de um cliente pode dizer se ele é sujeito passivo de IVA: sim, não, ou não se sabe. Só muda os avisos. Não vai para os documentos nem para a impressão digital. Um programa que não conheça este campo não o apaga ao gravar a ficha.
+A ficha de um cliente pode dizer se ele é sujeito passivo de IVA: sim, não, ou não se sabe. Muda os avisos e, numa linha sem IVA, [os motivos que se aceitam](#validar-sem-emitir). Não vai para os documentos nem para a impressão digital. Um programa que não conheça este campo não o apaga ao gravar a ficha.
 
 **Gravar por cima de outra pessoa.** Quem grava uma ficha diz a revisão que tinha, como num rascunho. Se for antiga, nada se grava e devolve-se a ficha atual. Sem isto, quem tivesse a ficha aberta repunha em silêncio uma morada que um colega já tinha corrigido, porque o pedido leva os campos todos.
 

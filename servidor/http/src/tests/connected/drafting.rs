@@ -911,6 +911,31 @@ async fn an_odd_vat_rate_has_to_be_confirmed_and_a_free_line_does_not() {
     assert_eq!(issued["document_number"], json!("FT A/1"));
 }
 
+/// The line says why, and the customer can be the one to correct.
+#[tokio::test]
+async fn nobody_reverses_the_vat_to_a_final_consumer() {
+    let server = Connected::usual().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let (draft, mut body) = (Uuid::now_v7(), sale(&server.company));
+    body["customer"] = json!("final_consumer");
+    for (name, value) in [
+        ("vat_category", "ISE"),
+        ("vat_percent", "0"),
+        ("exemption_code", "M31"),
+    ] {
+        body["lines"][0][name] = json!(value);
+    }
+    assert_eq!(ana.save(draft, None, &body).await.status, 201);
+    let check = ana.gets(Request::CheckDraft, draft).await;
+    let expected = ("needs_taxable_person", "/lines/0/exemption_code");
+    assert_eq!(told(&check["problems"]), [expected]);
+    assert_eq!(check["problems"][0]["value"], json!("M31"));
+    let seen = json!({"fingerprint": check["fingerprint"], "confirmed": []});
+    let got = ana.issue(draft, &seen).await;
+    let problem = got.refuses(Request::IssueDraft, Code::InvalidDraft);
+    assert_eq!(json!(problem.errors), check["problems"]);
+}
+
 /// Whoever only knows invoices would erase what a note corrects.
 #[tokio::test]
 async fn a_draft_of_a_note_is_never_saved_as_an_invoice() {

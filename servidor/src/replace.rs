@@ -229,10 +229,19 @@ fn renamed(problem: FieldProblem, name: fn(&'static str) -> &'static str) -> Fie
     FieldProblem {
         // Nobody wrote the lines, so nobody can correct them.
         line: None,
-        field: problem.field.map(|field| match problem.line {
-            Some(_) => "invoice_id",
-            None => name(field),
-        }),
+        field: problem
+            .field
+            .map(|field| match (problem.line, problem.code) {
+                // Who buys is what can still change.
+                (
+                    Some(_),
+                    ProblemCode::NeedsTaxablePerson
+                    | ProblemCode::NeedsCustomerNif
+                    | ProblemCode::NeedsCustomerAddress,
+                ) => "customer",
+                (Some(_), _) => "invoice_id",
+                (None, _) => name(field),
+            }),
         ..problem
     }
 }
