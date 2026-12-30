@@ -1221,7 +1221,7 @@ fn euros(text: &str) -> Result<String, SaftError> {
 
 /// In cents, as in the totals. If the totals get more decimal places (docs/duvidas-at.md, 3.4), the documents
 /// that already exist still have to come out with these.
-fn money(value: Decimal) -> String {
+pub(crate) fn money(value: Decimal) -> String {
     format!("{} €", number(to_cents(value), 2))
 }
 

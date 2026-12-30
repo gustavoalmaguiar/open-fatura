@@ -2357,4 +2357,13 @@ SABOTAGES = [
     ("a failure is closed with an empty report", "servidor/migrations/0042_closed_failures.sql", "if new.report collate pg_c_utf8 !~ '\\S' then", "if false then", ["--test", "protections"]),
     ("a report with only spaces of Unicode", "servidor/migrations/0042_closed_failures.sql", "new.report collate pg_c_utf8 !~", "new.report !~", ["--test", "protections"]),
     ("whoever closes a failure chooses what the names mean", "servidor/migrations/0042_closed_failures.sql", "language plpgsql set search_path = public, pg_temp as", "language plpgsql as", ["--test", "protections"]),
+    ("the paper says how the equity is when the law doesn't ask", "servidor/src/company_lines.rs", "    if let Some(Equity::HalfOrLess(equity)) = &it.equity\n        && let Some(equity) = amount(equity)\n    {", "    if let Some(equity) = &it.equity\n        && let Some(equity) = amount(match equity { Equity::HalfOrLess(it) => it, Equity::AboveHalf => \"0\" })\n    {", ["--lib"]),
+    ("the paper doesn't say that a company is in liquidation", "servidor/src/company_lines.rs", "    if it.in_liquidation {", "    if false {", ["--lib"]),
+    ("the paper doesn't say how much of the capital is paid", "servidor/src/company_lines.rs", "format!(\", realizado {it}\")", "String::new()", ["--lib"]),
+    ("the paper of a branch doesn't say where it comes from", "servidor/src/company_lines.rs", "    if let Some(origin) = &it.origin {", "    if let Some(origin) = &it.origin && false {", ["--lib"]),
+    ("a number that nobody here knows isn't on the paper", "servidor/src/company_lines.rs", "            (activity, of) => others.push(", "            (activity, of) if trade(activity, of) == \"Outro registo\" => {}\n            (activity, of) => others.push(", ["--lib"]),
+    ("someone who works in their own name says what a company says", "servidor/src/company_lines.rs", "        // The law asks nothing of them.\n        _ => return None,", "        _ => None,", ["--lib"]),
+    ("a place that starts as the name of the office loses it", "servidor/src/company_lines.rs", "name.starts_with(\"conserv\")", "name.starts_with(\"cons\")", ["--lib"]),
+    ("a number says twice that it is one", "servidor/src/company_lines.rs", "let rest = starts.into_iter().find_map(after)", "let rest = starts.into_iter().find_map(after).filter(|_| false)", ["--lib"]),
+    ("a number loses letters that are of it", "servidor/src/company_lines.rs", "    rest.filter(|it| it.starts_with(|it: char| it.is_ascii_digit()))\n", "    rest\n", ["--lib"]),
 ]
