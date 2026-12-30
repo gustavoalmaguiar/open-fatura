@@ -357,6 +357,96 @@ async fn a_command_that_waits_for_another_connection_says_so() {
     }
 }
 
+/// They were already drawn, and were saving that the original left when the other machine stopped. Postgres keeps those
+/// connections until it comes back, and there is still one for whoever looks.
+#[tokio::test]
+async fn many_papers_leave_a_connection_for_whoever_looks() {
+    let server = alone().await;
+    let postgres = &server.place.postgres;
+    let receiver = common::Receiver::start(postgres).await;
+    wait_for(postgres, "other").await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut issuing = Issuing::new(&server).await;
+    // As many as there are connections.
+    let mut invoices = Vec::new();
+    for _ in 0..4 {
+        invoices.push(issuing.issue().await.id);
+    }
+    let folder = postgres.folder();
+    let (drawing, go) = (folder.join("drawing"), folder.join("go"));
+    fs::create_dir(&drawing).unwrap();
+    fs::rename(folder.join("print"), folder.join("draws")).unwrap();
+    let slow = format!(
+        "#!/bin/sh\ntouch '{}'/$$\nwhile [ ! -e '{}' ]; do sleep 0.05; done\nexec '{}'\n",
+        drawing.display(),
+        go.display(),
+        folder.join("draws").display()
+    );
+    fs::write(folder.join("print"), slow).unwrap();
+    fs::set_permissions(folder.join("print"), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut printing = Vec::new();
+    for id in invoices {
+        let mut connection = server.connect().await;
+        let ask = ana.asking(Request::PrintDocument, id, &Value::Null);
+        connection.write_all(&ask.bytes()).await.unwrap();
+        printing.push(connection);
+    }
+    let limit = Instant::now() + 3 * LONG;
+    loop {
+        let there = fs::read_dir(&drawing).unwrap().count();
+        if there == 4 {
+            break;
+        }
+        assert!(Instant::now() < limit, "only {there} of the 4 are drawn");
+        sleep(SHORT / 10).await;
+    }
+    // Someone still issues meanwhile.
+    let draft = ana.draft().await;
+    let seen = ana.seen(draft).await;
+    assert_eq!(ana.issue(draft, &seen).await.status, 200);
+
+    let mut holding = postgres.connect(ADMIN).await;
+    let hold = "begin; lock table audit_log in exclusive mode";
+    holding.execute(hold).await.unwrap();
+    fs::write(&go, "").unwrap();
+    let mut admin = postgres.connect(ADMIN).await;
+    // Three of them get there, and the other one waits for its turn. If there are more, they have the time to get there.
+    let until = async |admin: &mut PgConnection, event: &str| {
+        let count = "select count(*) from pg_stat_activity
+            where usename = 'open_fatura_app' and (wait_event = $1 or wait_event_type = $1)";
+        let limit = Instant::now() + 3 * LONG;
+        loop {
+            let there: i64 = sqlx::query_scalar(count)
+                .bind(event)
+                .fetch_one(&mut *admin)
+                .await
+                .unwrap();
+            if there >= 3 {
+                return;
+            }
+            assert!(Instant::now() < limit, "only {there} of the 3: {event}");
+            sleep(SHORT / 10).await;
+        }
+    };
+    until(&mut admin, "Lock").await;
+    sleep(5 * SHORT).await;
+    drop(receiver);
+    holding.execute("rollback").await.unwrap();
+    until(&mut admin, "SyncRep").await;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        let looking = Instant::now();
+        ana.gets(Request::ListDocuments, Uuid::nil()).await;
+        assert!(looking.elapsed() < Duration::from_secs(2));
+    }
+    // The original of each one left once, or it didn't leave.
+    wait_for(postgres, "").await;
+    for connection in &mut printing {
+        let got = read_all(connection).await.remove(0);
+        assert!([200, 500, 503].contains(&got.status), "{}", got.status);
+    }
+}
+
 /// It stops after the command began, and whoever is looking at it knows what it waits for.
 #[tokio::test]
 async fn a_command_that_waits_for_the_other_machine_says_so() {
