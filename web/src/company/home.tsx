@@ -26,6 +26,7 @@ export function Home() {
   })
   // One that is saved, or stops being saved, while this is here changes what both lists have.
   const stuck = useSyncExternalStore(shelf.subscribe, () => shelf.stuckOnes)
+  const { isUnsure } = shelf
   const lastStuck = useRef(stuck)
   const { reload } = drafts
   useEffect(() => {
@@ -103,6 +104,11 @@ export function Home() {
       </div>
       {details.stopped && (
         <Notice look="bad" title={t.company.stopped}>
+          {isUnsure && (
+            <p>
+              <b>{t.company.stoppedUnsure}</b>
+            </p>
+          )}
           <p>{t.company.stoppedText}</p>
         </Notice>
       )}

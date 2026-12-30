@@ -29,6 +29,10 @@ const WAIVER_LIMIT =
   'Por esse limite, quem já lá chegou no ano passado não a pode usar, e quem lá chegar durante este ano deixa de a poder usar no mês seguinte. Nas despesas, o limite não conta.'
 
 /** "Oficina Exemplo, Lda." already ends with one. */
+/** Why a company stopped, and where else to issue in the meantime. */
+const STOPPED = 'Um documento já emitido foi alterado. Pode consultar os outros. Avise quem gere este programa: é preciso um relatório técnico para continuar.'
+const ELSEWHERE = 'o Portal das Finanças ou impressos de uma tipografia autorizada'
+
 const stop = (text: string) => (text.endsWith('.') ? text : `${text}.`)
 
 /** A sentence after a colon. "PDF" and "IVA" stay as they are. */
@@ -344,8 +348,11 @@ export const pt = {
     noneText: 'Uma fatura fica aqui desde que a começa até a emitir.',
     noneToRead: 'Não há faturas por emitir.',
     stopped: 'Nesta empresa não se pode emitir',
-    stoppedText:
-      'Um documento já emitido foi alterado. Pode consultar os outros. Avise quem gere este programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.',
+    stoppedText: `${STOPPED} Se tiver de faturar entretanto, use ${ELSEWHERE}.`,
+    /** Of what isn't an invoice, and can't be made anywhere else. */
+    stoppedOnly: STOPPED,
+    /** Before it says where else to issue. */
+    stoppedUnsure: 'Há uma fatura que talvez já tenha saído. Abra-a primeiro, para o confirmar.',
     noSeries: 'Falta uma série de faturas',
     noSeriesText: 'Sem ela não se pode começar uma fatura. Quem a cria é quem gere este programa.',
     noCustomer: 'Sem cliente',
@@ -774,6 +781,25 @@ export const pt = {
     unknownOutdated: 'Esta página está desatualizada. Recarregue-a, e procuramos logo o documento. Não faça outra fatura desta venda.',
     /** Of what someone asked for and nobody heard back about. */
     noAnswer: 'A resposta do servidor não chegou. Pode ser da rede.',
+    /** The sentence of a stopped company says where else to issue, and whoever may already have issued it would do it twice. */
+    stoppedBut: {
+      invoice: 'Não sabemos se a fatura saiu. Não fature outra vez antes de o confirmar.',
+      note: 'Não sabemos se a nota saiu. Não faça outra antes de o confirmar.',
+      both: 'Não sabemos se os dois documentos saíram. Não fature outra vez antes de o confirmar.',
+      receipt: 'Não sabemos se o recibo saiu. Não registe este pagamento noutra página antes de o confirmar.',
+      /** An invoice that didn't go out isn't in the list, and there is nothing to find there. */
+      ask: 'Ver se já saiu',
+      asking: 'A ver…',
+      notYet: (hour: string) => `Às ${hour} ainda não tinha saído. Veja outra vez daqui a uns minutos, porque o pedido pode ainda estar a acabar.`,
+      see: (number: string) => `Ver ${number}`,
+      invoiceOf: 'Ver o documento e os recibos dele',
+      /** A request that the server already had can end after the company stopped, and only then is it in the list. */
+      look: 'Se lá estiver, saiu. Se não estiver, veja outra vez daqui a uns minutos, porque o pedido pode ainda estar a acabar.',
+      then: `Se continuar a não estar, use ${ELSEWHERE}.`,
+      /** The same, for the button. There is no list to look at. */
+      askLater: 'Se ainda não tiver saído, veja outra vez daqui a uns minutos, porque o pedido pode ainda estar a acabar.',
+      thenAsked: `Se continuar sem sair, use ${ELSEWHERE}.`,
+    },
     /**
      * Why the last request wasn't enough to know, while nobody does. Each one is only about that request, and never says whether
      * anything was issued or cancelled: one before it may have done it.
@@ -968,40 +994,58 @@ export const pt = {
       unknown: 'Não sabemos se a nota foi emitida',
       unknownText: (login: string, isLater: boolean) =>
         `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Emitir». Se já saiu, aparece a mesma nota, e nunca uma segunda. ${isLater ? '' : `Se não, sai em nome de ${login}. `}Não faça outra nota desta venda.`,
-      /** What happens to the invoice, to the customer and to the VAT. */
+      /**
+       * With how much the invoice stays (docs/contrato.md, `invoice_after`). The program doesn't know if the money was given back, nor if
+       * there is some that nobody registered: without a receipt, what was paid is still in what is missing.
+       */
+      after: {
+        total: (it: Decimal) => `A fatura fica em ${f.euros(it)}.`,
+        outstanding: (it: Decimal) => `Falta receber ${f.euros(it)}.`,
+        toReturn: (it: Decimal) => `Há ${f.euros(it)} a devolver, se ainda não os devolveu.`,
+        ifPaid: (isAll: boolean) => `Se o cliente já pagou, devolva-lhe ${isAll ? 'o dinheiro' : 'a diferença'}.`,
+        ifPaidTheRest: 'Se já pagou o resto, devolva-lhe também a diferença.',
+        /** It counts as paid, and never came in. */
+        withheld: (it: Decimal) => `Nesta fatura, o cliente reteve ${f.euros(it)} de imposto, que não lhe chegaram. Antes de devolver, fale com o contabilista.`,
+        inDebitNotes: (it: Decimal) => `Nas notas de débito faltam ${f.euros(it)}, que se recebem à parte.`,
+        notYet: 'Corrija a nota para ver com quanto fica a fatura.',
+      },
+      /** What happens to the invoice, to the customer and to the VAT. `after` is with how much the invoice stays. */
       effects: {
-        returned: (number: string, gross: Decimal) => [
+        returned: (number: string, gross: Decimal, after: string) => [
           `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
-          `A dívida do cliente baixa ${f.euros(gross)}. Se ele já pagou, tem de lhos devolver.`,
+          after,
           'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
         ],
-        less: (number: string, gross: Decimal) => [
+        less: (number: string, gross: Decimal, after: string) => [
           `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
-          'Envie a nota ao cliente. Se já pagou, devolva-lhe a diferença.',
+          after,
+          'Envie a nota ao cliente.',
           'Guarde a resposta dele, ou a prova do reembolso. Sem uma delas, não recupera o IVA.',
         ],
-        more: (number: string, gross: Decimal) => [
+        more: (number: string, gross: Decimal, after: string) => [
           `${number} fica, e a nota acrescenta-lhe ${f.euros(gross)}.`,
+          after,
           `O cliente passa a dever mais ${f.euros(gross)}. Envie-lhe a nota.`,
           'O IVA da nota é para entregar, como o de uma fatura. Confirme em que declaração.',
         ],
-        vat_less: (number: string, gross: Decimal) => [
+        vat_less: (number: string, gross: Decimal, after: string) => [
           `O preço sem IVA de ${number} não muda. A nota tira-lhe ${f.euros(gross)} de IVA.`,
-          'O cliente paga menos essa diferença. Se já pagou, devolva-lha.',
+          after,
           'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
         ],
-        vat_more: (number: string, gross: Decimal) => [
+        vat_more: (number: string, gross: Decimal, after: string) => [
           `O preço sem IVA de ${number} não muda. A nota acrescenta-lhe ${f.euros(gross)} de IVA.`,
+          after,
           'O cliente passa a dever essa diferença. Envie-lhe a nota.',
           'O imposto que falta entrega-se com uma declaração de substituição do período da fatura.',
         ],
-        replaced: (number: string, gross: Decimal) => [
+        replaced: (number: string, gross: Decimal, after: string) => [
           `${number} fica creditada por inteiro. A nota tira-lhe ${f.euros(gross)}.`,
           'Se é para a trocar por outra com o cliente certo, pare aqui. Volte atrás e escolha «Os dados estão errados».',
-          'Se não é, e o cliente já pagou, devolva-lhe o dinheiro.',
+          `Se não é, ${inside(after)}`,
           'Envie a nota ao cliente. Se já declarou o IVA, fale com o contabilista.',
         ],
-      } satisfies Record<Effect, (number: string, gross: Decimal) => string[]>,
+      } satisfies Record<Effect, (number: string, gross: Decimal, after: string) => string[]>,
     },
 
     /** The page couldn't be read, and whoever loads it again may have asked to cancel. */
@@ -1345,6 +1389,8 @@ export const pt = {
     drop: (at: number) => `Tirar a ${at}.ª retenção`,
     /** In the sums before issuing, and in the receipt. */
     kept: (kind: WithholdingKind) => (kind === 'IS' ? 'Imposto do selo retido' : `${kind} retido`),
+    /** Before the number of the invoice, in a receipt of more than one. */
+    keptOf: 'na',
     cameIn: (received: Decimal) => `Entraram ${f.euros(received)}. O resto ficou retido pelo cliente. Este recibo não prova que ele o entregou às Finanças.`,
     /** The words of the law, as they come in the receipt (Código do IRS, article 101-B(2)). */
     waived: 'Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.',
@@ -1569,6 +1615,8 @@ export const pt = {
     changed: 'Alguma coisa mudou desde que reviu',
     changedText: 'A fatura errada, as notas dela, a ficha do cliente ou o dia. Está aqui como ficou.',
     seen: 'Vi como está agora, e é isto que quero emitir',
+    /** The page couldn't be read, and whoever loads it again may have asked for both. */
+    unread: 'Se já carregou em «Emitir», os documentos podem ter saído: não os faça noutra página.',
     newNote: 'Saiu entretanto outra nota sobre a fatura errada. Volte atrás e diga o que ela foi.',
     newOne: 'A fatura nova',
     effects: {

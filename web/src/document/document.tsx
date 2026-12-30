@@ -173,7 +173,7 @@ function Settled({ document }: { document: Document }) {
     ask((entry) => requests.listReceipts(entry, company, { customer_id: null, document_id: document.id, after: null, limit: null })),
   )
   const receipts = (loaded.body?.items ?? []).filter((it) => !it.is_cancelled)
-  const { outstanding, to_return } = document
+  const { outstanding, to_return, withheld } = document
   const isLeft = !isSameAmount(outstanding, '0')
   const text = t.receive
   return (
@@ -192,7 +192,11 @@ function Settled({ document }: { document: Document }) {
           <Receipts items={receipts} />
         </>
       )}
-      {to_return !== null && !isSameAmount(to_return, '0') && <p>{text.toReturn(to_return)}</p>}
+      {to_return !== null && !isSameAmount(to_return, '0') && (
+        <p>
+          {text.toReturn(to_return)} {withheld !== null && t.correct.note.after.withheld(withheld)}
+        </p>
+      )}
       {isLeft && canWrite && !details.stopped && (
         <p className="actions">
           <Button onClick={() => go({ at: 'receive', company, id: crypto.randomUUID(), of: [document.id], wasLost: false })}>{text.title}</Button>

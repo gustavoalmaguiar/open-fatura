@@ -10,5 +10,6 @@ export function MayBeOut() {
   const { at } = useRoute()
   if (at === 'draft' || at === 'review') return <p>{t.draft.unread.text}</p>
   if (at === 'receive') return <p>{t.receive.unread}</p>
+  if (at === 'replace') return <p>{t.replace.unread}</p>
   return at === 'correct' || at === 'cancel_receipt' ? <p>{t.correct.unread}</p> : null
 }

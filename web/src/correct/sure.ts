@@ -2,7 +2,7 @@
 // What issues a note or cancels a document, and can't be undone. If the answer gets lost, the only thing that proves
 // that it was done is what the server has afterwards.
 import { useEffect, useRef, useState } from 'react'
-import { usePlaceOf } from '../company/place.tsx'
+import { isOfStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
 import type { Attempt } from '../company/shelf.ts'
 import type { Unknown } from '../draft/doubt.tsx'
 import { issueForSure, type IssueRequests, type Outcome } from '../draft/issuing.ts'
@@ -41,6 +41,9 @@ export function useForSure(id: string) {
   const [unknown, setUnknown] = useState<Unknown | null>(() => (shelf.attemptOf(id)?.state === 'unknown' ? { is: 'unknown', problem: null, outdated: false } : null))
   /** Someone asked again, and nothing changed. */
   const [stillUnknown, setStillUnknown] = useState<string | null>(null)
+  useOnceOpen(() => {
+    if (isOfStopped(unknown)) setUnknown({ is: 'unknown', problem: null, outdated: false })
+  })
   /** Of the request that is going now. */
   const leaving = useRef<AbortController | null>(null)
   useEffect(
