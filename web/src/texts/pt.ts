@@ -4,7 +4,7 @@
 // screens can say better.
 import type { Effect } from '../correct/change.ts'
 import type { Why, WhyNot } from '../route.ts'
-import type { Code, Day, Decimal, FieldProblem, PaymentMechanism, Problem, Role, Settled, WithholdingKind } from '../contract/types.ts'
+import type { Code, Day, Decimal, FieldProblem, PaymentMechanism, Problem, Role, SaveDraft, Settled, WithholdingKind } from '../contract/types.ts'
 import type { Doubt, LineField } from '../draft/compare.ts'
 import type { Field } from '../draft/content.ts'
 import type { AskedCode } from '../draft/issuing.ts'
@@ -29,6 +29,16 @@ const WAIVER_LIMIT =
   'Por esse limite, quem já lá chegou no ano passado não a pode usar, e quem lá chegar durante este ano deixa de a poder usar no mês seguinte. Nas despesas, o limite não conta.'
 
 /** "Oficina Exemplo, Lda." already ends with one. */
+/** As the paper says it. */
+const PAID_BY = {
+  CC: 'por cartão de crédito', CD: 'por cartão de débito', CH: 'por cheque', CI: 'por crédito documentário internacional', CO: 'por cheque ou cartão oferta',
+  CS: 'por compensação de saldos', DE: 'em dinheiro eletrónico', LC: 'por letra comercial', MB: 'por referência Multibanco', NU: 'em numerário', OU: 'por outro meio',
+  PR: 'por permuta de bens', TB: 'por transferência bancária ou débito direto', TR: 'em títulos de compensação extrassalarial',
+} as const satisfies Record<PaymentMechanism, string>
+
+/** The same in a question. Only the paper has the names of the law. */
+const SAID_BY = { ...PAID_BY, NU: 'em dinheiro', OU: 'por MB WAY ou outro meio' } as const satisfies Record<PaymentMechanism, string>
+
 /** Why a company stopped, and where else to issue in the meantime. */
 const STOPPED = 'Um documento já emitido foi alterado. Pode consultar os outros. Avise quem gere este programa: é preciso um relatório técnico para continuar.'
 const ELSEWHERE = 'o Portal das Finanças ou impressos de uma tipografia autorizada'
@@ -408,6 +418,7 @@ export const pt = {
       month: (line: number) => `mês da linha ${line}`,
       date: 'data',
       series: 'série',
+      received: 'como recebeu',
     },
 
     /** Why pressing Enter chose nothing. */
@@ -634,10 +645,13 @@ export const pt = {
       field: { series_id: 'Série', date: 'Data', customer: 'Cliente', lines: 'Linhas' } satisfies Record<Field, string>,
       dayOfIssue: 'O dia em que emitir',
       noLines: 'Nenhuma linha',
+      /** The series goes with it. */
+      received: 'Como recebeu',
+      notReceived: 'Ainda sem pagamento',
       done: 'Ficar com isto',
     },
-    joined: (who: Who, what: Field[]) => {
-      const changed = list(what.map((it) => fields[it]))
+    joined: (who: Who, what: Field[], asksReceived = false) => {
+      const changed = list(what.map((it) => (it === 'series_id' && asksReceived ? 'como recebeu, ou a série' : fields[it])))
       return who.is === 'me' ? `Mudou ${changed} noutro separador. Já está aqui.` : `${who.name ?? 'Outra pessoa'} mudou ${changed}. Já está aqui.`
     },
     dismiss: 'Está bem',
@@ -743,6 +757,11 @@ export const pt = {
         less_than_invoice: 'Foram devoluções ou descontos verdadeiros.',
         cents_differ: 'Vi a diferença, e é dos arredondamentos.',
         vat_corrected_since: 'O IVA certo é o que está na fatura nova.',
+        paid_earlier: 'As datas estão certas.',
+        may_pay_invoice: 'É outra venda, e este dinheiro não é dessa.',
+        repeated_payment: 'É outra venda, com o mesmo valor.',
+        /** Whoever already has the money has to be able to say so: the paper says how it came in. */
+        large_sale_in_cash: 'Recebi mesmo em numerário, e é o que fica escrito.',
       } as Readonly<Record<string, string>>,
       /** The same, for the ones that these screens don't know. */
       read: 'Li este aviso, e quero continuar.',
@@ -762,6 +781,7 @@ export const pt = {
       customer: 'Os dados do cliente',
       date: (day: Day) => `A data, que passou a ${f.day(day)}`,
       lines: 'As linhas',
+      paid: 'Como foi pago',
       total: (total: Decimal) => `O total, que passou a ${f.euros(total)}`,
       other: 'Os dados de uma ficha',
     },
@@ -1198,6 +1218,94 @@ export const pt = {
   },
 
   /** Registering what someone paid. */
+  /** In the draft of a sale, only with a series of invoice-receipts. */
+  received: {
+    ask: 'Como recebeu?',
+    notYet: 'Ainda não recebi',
+    /** As in a receipt. What isn't here, such as PayPal, has the same code as MB WAY (Portaria n.º 302/2016, annex I, 4.1.4.20.6.1). */
+    ways: { NU: 'Dinheiro', CD: 'Cartão de débito', CC: 'Cartão de crédito', OU: 'MB WAY', TB: 'Transferência' },
+    other: 'Outra',
+    part: 'Só uma parte',
+    missing: 'Diga como recebeu, ou que ainda não recebeu.',
+    which: 'Qual?',
+    howMuch: 'Quanto?',
+    howMuchBy: (how: PaymentMechanism) => `Quanto, ${SAID_BY[how]}?`,
+    partHint: 'A fatura sai pelo total. Logo a seguir, abre-se o recibo do que já recebeu.',
+    /** Before the series and the payments change by themselves. */
+    isAll: 'Isso é o total, ou mais. Se recebeu tudo, diga antes como.',
+    all: (amount: Decimal, day: Day | null) => `Recebeu ${f.euros(amount)}, ${day === null ? 'hoje' : `a ${f.day(day)}`}.`,
+    /** Of two people that answered at the same time. `null` while the amount is still to be written. */
+    onlyPart: (amount: Decimal | null) => (amount === null ? 'Só uma parte' : `Só uma parte: ${f.euros(amount)}`),
+    /**
+     * All of what a draft says of it, or two answers that aren't the same would read the same. With only one way there is no amount: it's all
+     * that there is to receive.
+     */
+    everything: ({ payments, withholdings, waives_withholding: waives }: Pick<SaveDraft, 'payments' | 'withholdings' | 'waives_withholding'>) => {
+      const ways = payments.map(({ mechanism, amount, date }) => {
+        const how = `${amount === null ? '' : `${f.euros(amount)} `}${mechanism === null ? 'sem dizer como' : SAID_BY[mechanism]}`
+        return date === null ? how : `${how}, a ${f.day(date)}`
+      })
+      const [only, ...more] = payments
+      const kept = withholdings.map(({ kind, description, amount }) =>
+        `Imposto retido: ${amount === null ? 'sem valor' : f.euros(amount)}, ${kind === null ? 'sem razão' : `${kind === 'IS' ? 'Imposto do Selo' : kind}, ${description ?? 'sem razão'}`}`)
+      return [
+        more.length === 0 && only?.amount === null ? `Tudo, ${ways.join()}` : `Tudo: ${list(ways)}`,
+        ...kept,
+        ...(waives ? [withholdings.length > 0 ? 'Dispensa de retenção no resto' : 'Dispensa de retenção'] : []),
+      ].join('\n')
+    },
+    /** The invoice was in cash accounting, and the server issues no invoice-receipts there. */
+    notCashVat: 'Esta fatura-recibo sai fora do regime de IVA de caixa: o programa ainda não as passa nesse regime. Se precisa dele, escolha «Ainda não recebi» e fale com o contabilista.',
+    adds: (amount: Decimal) => `Ao todo, têm de dar ${f.euros(amount)}.`,
+    when: 'Em que dia recebeu?',
+    otherDay: 'Recebi noutro dia',
+    /** Only the person knows it: the page loaded again, or somebody else answered that it was paid. */
+    whichSeries: 'Escolha a série desta fatura. Esta página não sabe qual era.',
+    drop: (at: number) => `Tirar a ${at}.ª maneira`,
+    keepsTax: 'O cliente reteve imposto',
+    withheld: { ask: 'O cliente reteve imposto (retenção na fonte)?', answers: { no: 'Não', yes: 'Sim', waived: 'Não, porque tenho dispensa' } },
+    /** In the review, as the paper says it. */
+    paper: {
+      paid: (day: Day, isOwedNothing: boolean) => `Pago: ${f.day(day)}.${isOwedNothing ? ' Nada a pagar.' : ''}`,
+      by: (how: PaymentMechanism) => `Recebido ${PAID_BY[how]}`,
+      /** Whoever chose it in the draft would think that it's a mistake. */
+      isMbWay: 'É assim que o papel diz MB WAY.',
+      withheld: (kind: WithholdingKind) => `Retenção na fonte de ${kind === 'IS' ? 'Imposto do Selo' : kind}`,
+      /** Before the sentence of the law, which can't change, when some tax was withheld too. */
+      rest: 'Na parte restante:',
+      /** With more laws than what fits, the paper only has the sums. */
+      askForEach: 'O valor retido por cada lei pode ser pedido a quem emitiu esta fatura-recibo.',
+      label: 'Como foi pago',
+    },
+    /** Before confirming that it's another sale. */
+    payThat: (number: string) => `Registar antes o pagamento da ${number}`,
+    noLonger: (number: string) => `A ${number} já não tem nada por receber. Volte a editar, e reveja outra vez.`,
+    /** After an invoice of which only a part came in. */
+    /** Somebody else already registered money of it. */
+    maybeThat: (many: number, amount: Decimal) => `${many === 1 ? 'Veja se é dos' : 'Veja se algum é dos'} ${f.euros(amount)} que recebeu.`,
+    itIs: 'Já está registado',
+    /** The receipts couldn't be read. */
+    cannotTell: (amount: Decimal) => `Recebeu ${f.euros(amount)}, e não conseguimos ver se já têm recibo.`,
+    /** After an answer that got lost, this page loaded again. What came in of an invoice isn't in the server. */
+    forgotten: 'Esta página recarregou, e já não sabe como recebeu. Se recebeu uma parte, registe-a depois de emitir.',
+    register: (amount: Decimal) => `Registar os ${f.euros(amount)}`,
+    registerNow: 'Se já recebeu uma parte, registe-a agora.',
+    leftToDo: (number: string, amount: Decimal) => `${number} já saiu. Falta o recibo dos ${f.euros(amount)} que recebeu.`,
+    /** Whoever cancels one, or finds out that the money never came. */
+    didNotCome: 'O dinheiro não chegou? Anule-a e passe uma fatura.',
+    cancelIt: 'Anular esta',
+    /** Of the ones that are cancelled, written in the document. */
+    neverCame: 'O dinheiro não chegou',
+    /** `null` if it came in more than one way: nobody adds them up here. */
+    ifKept: (amount: Decimal | null) => `Se ficou com ${amount === null ? 'o dinheiro' : `os ${f.euros(amount)}`}, falta passar o documento certo.`,
+    /** The new one has to say which one it corrects (Ofício-Circulado n.º 25131/2026, 66), and nobody can write it in a draft. */
+    ifCredited: (amount: Decimal | null) => `Se ficou com ${amount === null ? 'o dinheiro' : `os ${f.euros(amount)}`}, fale com o contabilista antes de passar outro documento.`,
+    noSwap: 'Uma fatura-recibo diz que já está paga, e ainda não se troca por outra num só passo. Se o cliente lhe devolveu o original, anule-a e passe outra, com o dia em que recebeu. Se não, fale com o contabilista.',
+    /** In a company without that series, where someone registers money of the same day. */
+    suggest: 'Recebe na hora? Peça uma série de faturas-recibo a quem gere este programa, e passa a fatura e o recibo de uma só vez.',
+    title: 'Emitir esta fatura-recibo de teste?',
+    next: (amount: Decimal) => `Depois de emitir, regista os ${f.euros(amount)} que já recebeu.`,
+  },
   receive: {
     title: 'Registar pagamento',
     receipts: 'Pagamentos',
@@ -1313,6 +1421,7 @@ export const pt = {
    * Everything that the screens say about tax that a customer keeps, in one place, to be read next to the law. What each
    * text has to say, and its source, is in docs/contrato.md ("Recibos") and in docs/duvidas-at.md (5.14 and 5.18 to 5.20).
    */
+  /** In a receipt and in an invoice-receipt, so these never say which. */
   withholding: {
     /** Only if less came in than what was missing. */
     ask: 'Entrou menos do que falta. O cliente descontou-lhe imposto (retenção na fonte)?',
@@ -1327,7 +1436,7 @@ export const pt = {
     waivesHint: [
       'Só para quem trabalha por conta própria ou recebe rendas, e prevê receber no ano menos do que o limite da isenção de IVA. Não serve para comissões.',
       'Também para despesas com documento, pagas a terceiros por conta deste cliente.',
-      'Se marcar, o recibo leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»',
+      'Se marcar, o documento leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»',
     ],
     /** Once it's marked, after the ones above. Here there is no «Não» to choose. */
     waivesMore: [WAIVER_LIMIT, 'Se só não houve retenção por dar menos de 25 euros, desmarque.'],
@@ -1335,13 +1444,13 @@ export const pt = {
     before: [
       'Em regra, não há retenção na venda de bens, nem em transportes, construção, alojamento ou restauração.',
       // Not in stamp duty, nor when what is withheld is final, as with many who don't live here.
-      'Em regra, se a retenção de IRS ou IRC desse menos de 25 euros, não se faz. Nesse caso, escolha «Não», e o recibo não diz nada sobre isto.',
+      'Em regra, se a retenção de IRS ou IRC desse menos de 25 euros, não se faz. Nesse caso, escolha «Não», e o documento não diz nada sobre isto.',
       // Our doubt 5.20: whether they count by invoice, by receipt or by payment.
       'Não é certo se esses 25 euros se contam em cada fatura ou no pagamento todo. Se pagou várias faturas juntas, siga o que o cliente reteve.',
     ],
     /** When there is a waiver. Código do IRS, article 101-B, numbers 1 to 3. */
     waiver: [
-      'O recibo leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»',
+      'O documento leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»',
       'Serve para despesas com documento, pagas a terceiros por conta deste cliente, e para quem prevê receber neste ano menos do que o limite do artigo 53.º do Código do IVA.',
       'Não serve para comissões por mediar contratos.',
       WAIVER_LIMIT,
@@ -1349,13 +1458,13 @@ export const pt = {
     ],
     /** The two in one receipt, also in the same invoice: expenses with a waiver, and services without it. */
     also: 'Outra parte não teve retenção, porque tenho dispensa',
-    alsoHint: 'Por exemplo, despesas na mesma fatura. O recibo leva também a frase da dispensa. Em cima, escreva só o que o cliente reteve: não tem de explicar a diferença.',
+    alsoHint: 'Por exemplo, despesas na mesma fatura. O documento leva também a frase da dispensa. Em cima, escreva só o que o cliente reteve: não tem de explicar a diferença.',
     /** Under what came in. */
     withoutIt: (outstanding: Decimal) => `Só o que entrou na conta. Com o que ficou retido, não passa de ${f.euros(outstanding)}.`,
     of: 'De que documento?',
     amount: 'Quanto ficou retido?',
     law: 'Porquê?',
-    lawHint: 'A lei vai escrita no recibo. A percentagem é a do continente, sobre o valor sem IVA, e na Madeira ou nos Açores pode ser menor. Este programa não faz a conta.',
+    lawHint: 'A lei vai escrita no documento. A percentagem é a do continente, sobre o valor sem IVA, e na Madeira ou nos Açores pode ser menor. Este programa não faz a conta.',
     /** The ones of who issues come first, by the first digit of the NIF, and the others are never hidden. */
     groups: { IRS: 'Quando quem recebe é uma pessoa (IRS)', IRC: 'Quando quem recebe é uma sociedade (IRC)', IS: 'Imposto do selo' },
     laws: {
@@ -1375,17 +1484,17 @@ export const pt = {
     item: 'Código da verba',
     itemHint: 'Só o número, como 22.2. Está na Tabela Geral do Imposto do Selo, e quem lhe reteve o imposto sabe qual é.',
     notAnItem: 'Isto não é o código de uma verba. Escreva só o número dela, com pontos, como 22.2.',
-    stampHint: 'A verba vai escrita no recibo. Este programa não faz a conta.',
+    stampHint: 'A verba vai escrita no documento. Este programa não faz a conta.',
     /** What the paper says too: the code alone means nothing. */
     reason: (kind: WithholdingKind, description: string) => (kind === 'IS' ? `verba ${description}` : description),
     /** A company that chooses a law of the IRS (docs/duvidas-at.md, 5.19). */
     notForCompanies: {
       title: 'Esta lei é para pessoas, e o NIF desta empresa parece ser de uma sociedade',
-      text: 'Em regra, ninguém retém imposto nos serviços que uma sociedade presta. Se o cliente reteve, confirme com o seu contabilista antes de emitir o recibo.',
+      text: 'Em regra, ninguém retém imposto nos serviços que uma sociedade presta. Se o cliente reteve, confirme com o seu contabilista antes de emitir.',
       sure: 'Confirmei, e é mesmo esta',
     },
     words: 'Que artigo da lei?',
-    wordsHint: 'Como deve aparecer no recibo. O contabilista do cliente sabe qual é.',
+    wordsHint: 'Como deve aparecer no documento. O contabilista do cliente sabe qual é.',
     more: 'Ficou outra parte retida, por outra razão',
     drop: (at: number) => `Tirar a ${at}.ª retenção`,
     /** In the sums before issuing, and in the receipt. */

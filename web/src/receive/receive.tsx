@@ -57,6 +57,8 @@ export type Subject = {
   hasMore: boolean
   /** The day of the server. */
   today: Day
+  /** Sold today, and paid today: one document could have said both. */
+  isOfToday: boolean
   /** Of what there was in these documents, from before everything else here was read. */
   readThen: { together: string; fingerprint: string }
   why: 'cash_vat' | 'cancelled' | 'nothing' | 'series' | null
@@ -148,6 +150,7 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
         others: more.map(owed),
         hasMore: (others?.body.next ?? null) !== null,
         today: start.body.date ?? main.date,
+        isOfToday: main.date === start.body.date,
         readThen: { together: also.join(' '), fingerprint: start.body.fingerprint },
         why,
       },
@@ -251,7 +254,12 @@ type Props = { id: string; of: string[]; series: string; subject: Subject; wasLo
 const TIME_TO_SEE = 1_500
 
 function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver }: Props) {
-  const { company, details, userCode, login, ask, askOnce, shelf, reload } = usePlaceOf()
+  const { company, details, allSeries, userCode, login, ask, askOnce, shelf, reload } = usePlaceOf()
+  /** What they said that came in of an invoice, before it went out. It's of this receipt, and of no other. */
+  const partIn = (document: string) => {
+    const it = shelf.parts.get(document)
+    return it?.receipt === id ? it : null
+  }
   const [{ before, isOld }] = useState(() => {
     const kept = shelf.payments.get(id)
     const isOld = [...of, ...(kept?.lines ?? []).map((it) => it.document)].some((it) => {
@@ -262,12 +270,15 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
   })
   // Filled in again after someone else registered it, it would be the same money twice.
   const [written, setWritten] = useState<Written>(() => (!isOld && before) || {
-    lines: start.documents.filter((it) => !isSameAmount(it.outstanding, '0')).map((it) => ({ document: it.id, received: inField(it.outstanding, 2) })),
+    lines: start.documents.filter((it) => !isSameAmount(it.outstanding, '0')).map((it) => ({ document: it.id, received: inField(partIn(it.id)?.amount ?? it.outstanding, 2) })),
     payments: [newPaid(writeDay(start.today))], withheld: null, about: '', alsoWaived: false, kept: [],
   })
   /** What the person is looking at. It only changes together with saying that it did. */
   const [subject, setSubject] = useState(start)
   const { documents, customer, others, hasMore, today } = subject
+  /** It went out for the total, and this is of what came in. */
+  const [part] = of.flatMap((document) => { const it = partIn(document); return it ? [{ document, amount: it.amount }] : [] })
+  const canSuggest = start.isOfToday && of.length === 1 && !allSeries.some((it) => it.kind === 'FR' || (it.kind === 'FT' && it.cash_vat))
   const [isTouched, setTouched] = useState(before !== undefined && !isOld)
   const write = (change: Partial<Written>) => {
     setTouched(true)
@@ -279,7 +290,7 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
     setSeen((old) => new Map([...old].filter(([it]) => same.has(it))))
   }
   // Nothing of this is anywhere else, and it goes with the page.
-  useAskBeforeLeaving(() => isTouched && shelf.payments.has(id))
+  useAskBeforeLeaving(() => (isTouched && shelf.payments.has(id)) || of.some((it) => partIn(it) !== null))
 
   /** Where they are writing right now, which isn't wrong yet. Having the cursor there isn't enough: it's where it goes to be read. */
   const [typing, setTyping] = useState<string | null>(null)
@@ -578,6 +589,7 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
     if (outcome.why === 'unavailable') setRefusal({ problem: null, text: text.unavailable })
   }
 
+  const hasReceipts = (document: string) => (receiptsOf(document) ?? []).length > 0
   const isUnsure = (document: string) => knownOf(subject, document).is === 'unsure'
   const unsure = written.lines.map((it) => it.document).filter(isUnsure)
   const trouble = unread && unsure.length > 0 ? { refusal: unread, again: () => void (answered && !check ? lookAgain() : readThese(unsure)) } : null
@@ -592,6 +604,11 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
   return (
     <main className="page narrow receive" ref={form} onInput={({ target }) => setTyping((target as HTMLElement).id || null)} onBlur={({ target }) => afterPress(() => setTyping((now) => (now === target.id ? null : now)))}>
       <Title key={unknown ? 'unknown' : 'write'}>{unknown ? text.unknown : text.title}</Title>
+      {part && !unknown && (
+        <Notice>
+          <p>{hasReceipts(part.document) ? t.received.maybeThat(receiptsOf(part.document)?.length ?? 0, part.amount) : t.received.leftToDo(nameOf(part.document), part.amount)}</p>
+        </Notice>
+      )}
       <News count={news}>
         <Doubt isGoing={phase !== 'ready'} unknown={unknown} how={(isLater) => text.unknownText(login, isLater)} reload={text.unknownOutdated}>
           {wasLost && (
@@ -690,6 +707,7 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
         {t.review.issuer} <b>{details.name}</b> · {t.companies.nif(details.nif)}
       </p>
       <p className="soft">{text.forever}</p>
+      {canSuggest && <p className="soft">{t.received.suggest}</p>}
       {isNewSum && <p role="status">{text.lookFirst}</p>}
       <p className="actions">
         <Button isOff={isBusy} onClick={onBack}>{t.common.back}</Button>

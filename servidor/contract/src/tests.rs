@@ -1813,13 +1813,30 @@ fn an_amount_in_a_text_has_a_comma() {
     let problem = FieldProblem::in_line(1, "received", FieldCode::MoreThanOutstanding);
     let problem = problem.with_value("1230.50");
     assert!(
-        problem.detail.contains("1230,50 euros"),
+        problem.detail.contains("1230,50\u{a0}euros"),
         "{}",
         problem.detail
     );
     assert_eq!(problem.value.as_deref(), Some("1230.50"));
     let day = FieldProblem::in_field("date", FieldCode::DateBeforeLast).with_value("2027.01");
     assert!(day.detail.contains("2027.01"));
+}
+
+/// At the end of a line, `10 000` and `€` would be read apart.
+#[test]
+fn an_amount_in_a_text_is_never_divided() {
+    let fields = FieldCode::ALL.iter().map(|it| it.detail(Some("10.00")));
+    for text in fields.chain(Code::ALL.iter().map(|it| it.detail().to_string())) {
+        let words: Vec<_> = text.split(' ').collect();
+        for pair in words.windows(2) {
+            let is_amount =
+                |it: &str| it.ends_with(|last: char| last.is_ascii_digit() || last == '}');
+            let goes_on = pair[1].starts_with('€')
+                || pair[1].starts_with("euros")
+                || pair[1].starts_with("000");
+            assert!(!(is_amount(pair[0]) && goes_on), "{} {}", pair[0], pair[1]);
+        }
+    }
 }
 
 /// Portaria n.º 302/2016, annex I, 4.4.4.10.1 and 4.4.4.16.1. The engine has the same lists, and

@@ -101,10 +101,9 @@ export class Saver {
   }
 
   write(written: Written): void {
-    const { is } = this.#state.saving
     const isDirty = this.#isDirty(written)
     // While someone has to choose, what they write waits with the rest.
-    const waits = is === 'conflict' || is === 'outdated'
+    const waits = this.#waits
     const saving: Saving = isDirty ? { is: 'saving' } : { is: 'saved' }
     // Both at once, or whoever is looking would see something new that says that it's saved.
     this.#set({ written, ...(!waits && (isDirty || !this.#running) && { saving }) })
@@ -132,10 +131,16 @@ export class Saver {
     return this.#running
   }
 
+  /** Someone has to choose, or to load the page again, also if everything that is written here is already saved. */
+  get #waits(): boolean {
+    const { is } = this.#state.saving
+    return is === 'conflict' || is === 'outdated'
+  }
+
   async #run(): Promise<void> {
+    if (this.#waits) return
     while (this.isDirty) {
-      const { is } = this.#state.saving
-      if (is === 'conflict' || is === 'outdated') return
+      if (this.#waits) return
       this.#set({ saving: { is: 'saving' } })
       const sent = contentOf(this.#state.written)
       const answer = await this.#requests.save(this.#state.revision, sent)
@@ -188,7 +193,7 @@ export class Saver {
       this.#set({ revision, savedAt: changed_at })
       return true
     }
-    const decided = whose(this.#read, contentOf(this.#state.written), there)
+    const decided = whose(this.#read, contentOf(this.#state.written), there, this.#state.written.received)
     const fields = FIELDS.filter((field) => decided[field] === 'both')
     if (fields.length > 0) {
       this.#settle({ is: 'conflict', theirs: answer.body, fields })
@@ -198,11 +203,11 @@ export class Saver {
     return true
   }
 
-  #adopt(draft: Draft, choice: Record<Field, 'mine' | 'theirs'>): void {
+  #adopt(draft: Draft, choice: Record<Field, 'mine' | 'theirs'>, mine = this.#state.written): void {
     const theirs = writtenFrom(draft)
     const there = contentOf(theirs)
-    const before = contentOf(this.#state.written)
-    const written = joined(this.#state.written, theirs, choice)
+    const before = contentOf(mine)
+    const written = joined(mine, theirs, choice)
     const after = contentOf(written)
     const fields = FIELDS.filter((field) => !isSameContent({ ...before, [field]: after[field] }, before))
     this.#read = there
@@ -220,11 +225,13 @@ export class Saver {
   choose(choice: Partial<Record<Field, 'mine' | 'theirs'>>): Promise<void> {
     const { saving, written } = this.#state
     if (saving.is !== 'conflict') return Promise.resolve()
-    const decided = whose(this.#read, contentOf(written), contentOf(writtenFrom(saving.theirs)))
+    const decided = whose(this.#read, contentOf(written), contentOf(writtenFrom(saving.theirs)), written.received)
     const all = Object.fromEntries(
       FIELDS.map((field) => [field, decided[field] === 'both' ? (choice[field] ?? 'mine') : decided[field]]),
     ) as Record<Field, 'mine' | 'theirs'>
-    this.#adopt(saving.theirs, all)
+    // Whoever chose what the other one says of how it was paid leaves out all that they said of it, and not only what a draft has.
+    const isLeftOut = decided.series_id === 'both' && all.series_id === 'theirs'
+    this.#adopt(saving.theirs, all, isLeftOut ? { ...written, received: null, wrongReceived: [] } : written)
     this.#set({ saving: { is: 'saving' } })
     return this.flush()
   }
@@ -248,6 +255,10 @@ export class Saver {
     // It was read before the last time that this page saved.
     if (this.#state.revision !== null && draft.revision < this.#state.revision) return
     if (draft.revision !== this.#state.revision) {
+      // Everything here is saved, but not everything that was said is in a draft.
+      const { written } = this.#state
+      const { series_id } = whose(this.#read, contentOf(written), contentOf(writtenFrom(draft)), written.received)
+      if (series_id === 'both') return this.#settle({ is: 'conflict', theirs: draft, fields: ['series_id'] })
       this.#adopt(draft, { series_id: 'theirs', date: 'theirs', customer: 'theirs', lines: 'theirs' })
       return this.#settle({ is: 'saved' })
     }

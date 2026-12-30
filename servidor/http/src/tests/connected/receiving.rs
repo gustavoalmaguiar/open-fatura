@@ -77,11 +77,15 @@ async fn whoever_has_no_name_is_shown_by_the_nif() {
         "code": null, "nif": PERSON_NIF, "name": null, "address": null, "city": null, "postal_code": null,
         "country": null, "is_taxable_person": true,
     });
-    for unknown in [json!(true), Value::Null] {
-        person["is_taxable_person"] = unknown;
+    // While nobody says which one it is, there are two ways out.
+    for (answer, code) in [
+        (json!(true), "required"),
+        (Value::Null, "name_unless_private"),
+    ] {
+        person["is_taxable_person"] = answer;
         let problem = ana.save_as(save, id, None, &person).await;
         let problem = problem.refuses(save, Code::InvalidFields);
-        assert_eq!(told(&errors(&problem)), [("required", "/name")]);
+        assert_eq!(told(&errors(&problem)), [(code, "/name")]);
     }
     person["is_taxable_person"] = json!(false);
     let got = ana.save_as(save, id, None, &person).await;

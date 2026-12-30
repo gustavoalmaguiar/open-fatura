@@ -43,12 +43,15 @@ async fn search(it: &Setup, text: &str) -> Found<SavedCustomer> {
     found.await.unwrap()
 }
 
-/// The names, and whether they only look like it.
+/// The names, and whether they only look like it. Of whoever has none, the NIF: nobody that was found can be left out.
 async fn names(it: &Setup, text: &str) -> (Vec<String>, bool) {
     let found = search(it, text).await;
     assert!(!found.approximate || found.next.is_none());
-    let names = found.items.into_iter().filter_map(|it| it.content.name);
-    (names.collect(), found.approximate)
+    let who = |it: SavedCustomer| it.content.name.or(it.content.nif).unwrap();
+    (
+        found.items.into_iter().map(who).collect(),
+        found.approximate,
+    )
 }
 
 #[tokio::test]
@@ -662,11 +665,22 @@ async fn whoever_has_no_name_is_found_by_the_nif() {
         created.await.unwrap();
     }
     let named = ["Omisso, Lda."].map(String::from).to_vec();
-    for text in ["omisso", "mis", "OMI"] {
-        assert_eq!(names(&it, text).await, (named.clone(), false), "{text}");
+    for (texts, approximate) in [
+        (["omisso", "omiss", "mis", "OMI"], false),
+        // A letter missing, two in the other order, a wrong one, and one that is there twice.
+        (["omiso", "omsiso", "omipso", "ommisso"], true),
+    ] {
+        for text in texts {
+            assert_eq!(
+                names(&it, text).await,
+                (named.clone(), approximate),
+                "{text}"
+            );
+        }
     }
-    assert_eq!(names(&it, "omiso").await, (named, true));
     for nif in &nifs {
+        // Not even with the right number, which by itself finds them.
+        assert_eq!(names(&it, &format!("omisso {nif}")).await, (vec![], false));
         for text in [nif, &nif[..8], &nif[2..]] {
             let found = search(&it, text).await;
             let of: Vec<_> = found.items.into_iter().map(|it| it.content).collect();

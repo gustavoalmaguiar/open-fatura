@@ -167,7 +167,9 @@ class Place:
         """The address where its first administrator uses the code, its identifier, and the code."""
         code = self.folder / f"code-{company['nif']}"
         said = self.command("create-company", company, "--code-file", code)
-        for kind in ["FT", "NC", "ND", "RG"]:
+        # Only one gets paid at the counter. With a series of invoice-receipts, every sale asks how it was paid.
+        kinds = ["FT", "NC", "ND", "RG", *(["FR"] if company["nif"] == NIFS[2] else [])]
+        for kind in kinds:
             series = {"company": company["nif"], "kind": kind, "code": "FORM2026"}
             self.command("create-series", series)
         where = re.search(r"http\S+/empresas/(\S+)/codigo", said)
@@ -395,6 +397,7 @@ def main():
             print(f"Em {place.address} entra-se com o NIF. A Rita trabalha em três empresas, e entra em cada uma:")
             for company in companies:
                 print(f"  {company['nif']}  {company['name']}")
+            print("Só a Padaria Modelo tem faturas-recibo, e só lá se pergunta como recebeu.")
             print()
         after = "ficam lá" if options.keep else "apagam-se ao parar"
         print(f"Os dados são inventados, estão em {place.folder} e {after}.")

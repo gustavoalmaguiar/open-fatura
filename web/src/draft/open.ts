@@ -3,6 +3,7 @@
 // the company is open, and not only while its screen is, so nothing is lost by going to another one.
 import type { Draft, DraftCheck, SaveDraft } from '../contract/types.ts'
 import { contentOf, isSameContent, isSameCustomer, type Written, type WrittenCustomer } from './content.ts'
+import { isOnlyHere } from './received.ts'
 import { Saver, type AnyAnswer, type Requests, type Snapshot } from './saver.ts'
 
 export type Checked = {
@@ -40,6 +41,10 @@ export type OpenState = Snapshot & {
   mayBeOut: boolean
   /** The descriptions that a person already said are right. */
   kept: ReadonlySet<string>
+  /** The company has a series of invoice-receipts, so someone has to say how it was paid. */
+  asksReceived: boolean
+  /** The invoice still has a series of invoice-receipts, and only the person knows which one it had before. */
+  asksSeries: boolean
 }
 
 type Step = { label: string; written: Written; group: string | null }
@@ -70,6 +75,9 @@ export class OpenDraft {
   #hasAsker = false
   #wasLooked = false
   #wasAskedBefore = false
+  #asksReceived = false
+  /** The ones of invoice-receipts. */
+  #paidSeries: readonly string[] = []
   /** What someone asked for from another page. Nobody knows what came of it either. */
   #askedBefore: SaveDraft | null = null
   /** What is still in a field, and in no line. The editor says it, because it's the only one that knows. */
@@ -123,6 +131,8 @@ export class OpenDraft {
       wasAskedBefore: this.#wasAskedBefore,
       mayBeOut: this.#going > 0 || this.#isSaved(this.#askedBefore ? [...this.#lost, this.#askedBefore] : this.#lost),
       kept: this.#kept,
+      asksReceived: this.#asksReceived,
+      asksSeries: isOnlyHere(snapshot.written.received) && this.#paidSeries.includes(snapshot.written.series_id),
     }
   }
 
@@ -170,6 +180,14 @@ export class OpenDraft {
     this.saver.write(step.written)
     this.#emit()
     return step.label
+  }
+
+  /** The screen is the one that knows the series of the company. */
+  asksHow(asksReceived: boolean, paidSeries: readonly string[]): void {
+    if (asksReceived === this.#asksReceived && paidSeries.join() === this.#paidSeries.join()) return
+    this.#asksReceived = asksReceived
+    this.#paidSeries = paidSeries
+    this.#emit()
   }
 
   dismissJoined(): void {

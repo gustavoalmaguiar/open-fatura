@@ -2416,7 +2416,7 @@ export const problems: Record<T.Code, T.Problem> = {
     "errors": [
       {
         "code": "does_not_add_up",
-        "detail": "O que recebeu destes documentos soma 579,74 euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos.",
+        "detail": "O que recebeu destes documentos soma 579,74 euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos.",
         "field": "payments",
         "line": null,
         "pointer": "/payments",
@@ -2424,7 +2424,7 @@ export const problems: Record<T.Code, T.Problem> = {
       },
       {
         "code": "more_than_outstanding",
-        "detail": "Neste documento só falta receber 591,48 euros, já com o que o cliente reteve. Baixe o valor.",
+        "detail": "Neste documento só falta receber 591,48 euros, já com o que o cliente reteve. Baixe o valor.",
         "field": "received",
         "line": 2,
         "pointer": "/lines/1/received",

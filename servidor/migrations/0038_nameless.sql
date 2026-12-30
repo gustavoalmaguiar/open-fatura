@@ -24,5 +24,4 @@ alter table customers
         simple_text(coalesce(known_name(name), '') || chr(10) || code || chr(10) || coalesce(nif, ''))
     ),
     alter column words set expression as (simple_words(coalesce(known_name(name), ''))),
-    alter column letters set expression as (without_numbers(coalesce(known_name(name), '') || chr(10) || code)),
-    alter column numbers set expression as (only_numbers(coalesce(known_name(name), '')));
+    alter column letters set expression as (without_numbers(coalesce(known_name(name), '') || chr(10) || code));
