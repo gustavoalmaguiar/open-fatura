@@ -25,6 +25,11 @@ macro_rules! codes {
             pub fn detail(self) -> &'static str {
                 match self { $(Self::$name => $detail,)* }
             }
+
+            /// Whoever runs the server has to look for this request in the log, so the person gets its number.
+            pub fn has_support_id(self) -> bool {
+                matches!(self, Self::InternalError | Self::MonthTakesTooLong)
+            }
         }
     };
 }
@@ -100,8 +105,9 @@ codes! {
     /// way (Decreto-Lei n.º 198/2012, article 3(9)).
     NothingToExport 409 "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
     /// Making the file of a whole year took more than the time there is for it. Almost always the company has many
-    /// documents. A file of each month is allowed when the size asks for it (AT, frequently asked question 2740).
-    YearTakesTooLong 409 "O ficheiro do ano inteiro demorou demais, e o programa desistiu dele. Em princípio, é por haver muitos documentos. Peça um mês de cada vez: juntos, esses ficheiros têm os mesmos documentos.",
+    /// documents. A file of each month is allowed when the size asks for it (Portaria n.º 302/2016, annex I, 1(i), and AT,
+    /// frequently asked question 2740).
+    YearTakesTooLong 409 "O ficheiro do ano inteiro demorou demais, e o programa desistiu dele. Em princípio, é por haver muitos documentos. Peça um mês de cada vez: quando é pelo tamanho, a AT aceita um ficheiro por mês. Guarde-os todos, sem os juntar num só.",
     /// Someone already made another invoice in the place of this one, or this identifier was used for something
     /// else. Read the wrong invoice again: `replaced_by` says which one it is. It's only a refusal if what was sent
     /// isn't the same.

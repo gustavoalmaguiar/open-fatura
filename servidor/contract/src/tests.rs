@@ -631,8 +631,12 @@ fn a_month_without_invoices_is_still_said_to_the_at() {
 #[test]
 fn a_file_that_takes_too_long_says_what_to_do() {
     let (year, month) = (Code::YearTakesTooLong, Code::MonthTakesTooLong);
-    assert!(year.detail().contains("um mês de cada vez"));
+    for part in ["um mês de cada vez", "a AT aceita", "sem os juntar"] {
+        assert!(year.detail().contains(part), "{part}");
+    }
     assert!(month.detail().contains("avise quem gere este programa"));
+    // The one who hears it has to find which request it was.
+    assert!(month.has_support_id() && !year.has_support_id());
     for code in [year, month] {
         // Why there is no file, instead of only that something failed.
         assert!(code.detail().contains("demorou demais"), "{code:?}");
@@ -752,11 +756,7 @@ fn every_code_has_a_valid_example() {
             Code::TooManyAttempts | Code::TryAgain | Code::SigningUnavailable
         );
         assert_eq!(it.retry_after.is_some(), waits, "{code:?}");
-        assert_eq!(
-            it.support_id.is_some(),
-            *code == Code::InternalError,
-            "{code:?}"
-        );
+        assert_eq!(it.support_id.is_some(), code.has_support_id(), "{code:?}");
     }
 }
 

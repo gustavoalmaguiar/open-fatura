@@ -280,7 +280,7 @@ pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>, limits: &Li
         }
         Err(failure) => failure,
     };
-    if problem.code == Code::InternalError {
+    if problem.code.has_support_id() {
         problem.support_id = Some(entry.id.to_string());
     }
     if !gives_up || entry.is_first_to_give_up() {

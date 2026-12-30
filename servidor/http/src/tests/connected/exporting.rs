@@ -269,6 +269,14 @@ async fn whoever_goes_away_leaves_no_file() {
     assert_eq!(exports_in_log(&server).await, 1);
 }
 
+/// Only a month sends people to whoever runs the server, who then has to find it in the log.
+fn says_its_number(problem: &Problem, line: &str) {
+    let is_month = problem.code == Code::MonthTakesTooLong;
+    assert_eq!(problem.support_id.is_some(), is_month);
+    let id = problem.support_id.as_deref().unwrap_or_default();
+    assert!(line.starts_with(id), "{id}: {line}");
+}
+
 /// Nobody waits any more, so it stops, instead of keeping the places from others.
 #[tokio::test]
 async fn a_file_that_takes_too_long_is_given_up() {
@@ -288,7 +296,7 @@ async fn a_file_that_takes_too_long_is_given_up() {
     ] {
         let before = log::WRITTEN.with_borrow(Vec::len);
         let ask = export(&server, &server.company.chefe, 2026, month);
-        server.send(&ask).await.refuses(Request::ExportSaft, code);
+        let problem = server.send(&ask).await.refuses(Request::ExportSaft, code);
         // Whoever reads the log sees it once. A busy machine can choose who says it.
         let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
         assert_eq!(written.len(), 1, "{written:?}");
@@ -297,6 +305,7 @@ async fn a_file_that_takes_too_long_is_given_up() {
             either.iter().any(|it| written[0].ends_with(it)),
             "{written:?}"
         );
+        says_its_number(&problem, &written[0]);
         // What stopped it is still there. By itself, it would only end after waiting for Postgres for 10 seconds.
         is_empty_in(&server, LONG / 4).await;
     }
@@ -323,10 +332,11 @@ async fn whoever_waits_for_a_file_says_the_same() {
         fs::write(&held, "").unwrap();
         let before = log::WRITTEN.with_borrow(Vec::len);
         let ask = export(&server, &server.company.chefe, 2026, month);
-        server.send(&ask).await.refuses(Request::ExportSaft, code);
+        let problem = server.send(&ask).await.refuses(Request::ExportSaft, code);
         assert!(held.exists(), "whoever makes it said it");
         let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
         assert!(written[0].ends_with("says how it ends"), "{written:?}");
+        says_its_number(&problem, &written[0]);
         fs::remove_file(&held).unwrap();
         is_empty_soon(&server).await;
     }

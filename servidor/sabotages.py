@@ -1865,6 +1865,7 @@ SABOTAGES = [
     ("the log says twice that a file was given up", "servidor/http/src/exports.rs", "    Failure::given_up(\"the file took", "    Failure::internal(\"the file took", ["--lib"]),
     ("a year that takes too long is only an error", "servidor/http/src/exports.rs", "Err(took_too_long().saying(too_long(month)))", "Err(took_too_long())", ["--lib"]),
     ("a month that takes too long asks for a month", "servidor/http/src/exports.rs", "        Some(_) => contract::Code::MonthTakesTooLong,", "        Some(_) => contract::Code::YearTakesTooLong,", ["--lib"]),
+    ("a month that takes too long has no number", "servidor/contract/src/problem.rs", "matches!(self, Self::InternalError | Self::MonthTakesTooLong)", "matches!(self, Self::InternalError)", ["--lib"]),
     ("whoever waits for a file only says that something failed", "servidor/http/src/app.rs", "                Some(code) => failure.saying(code),", "                Some(_) => failure,", ["--lib"]),
     ("the log says that nobody waits for a file that was given up", "servidor/http/src/app.rs", "NoResult::TooLong => Self::given_up(", "NoResult::TooLong => Self::internal(", ["--lib"]),
     ("how something ended is not in the log after someone gave up", "servidor/http/src/answer.rs", "if !gives_up || entry.is_first_to_give_up() {", "if entry.is_first_to_give_up() {", ["--lib"]),

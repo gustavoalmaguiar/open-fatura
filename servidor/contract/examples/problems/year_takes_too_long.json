@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "year_takes_too_long",
-  "detail": "O ficheiro do ano inteiro demorou demais, e o programa desistiu dele. Em princípio, é por haver muitos documentos. Peça um mês de cada vez: juntos, esses ficheiros têm os mesmos documentos.",
+  "detail": "O ficheiro do ano inteiro demorou demais, e o programa desistiu dele. Em princípio, é por haver muitos documentos. Peça um mês de cada vez: quando é pelo tamanho, a AT aceita um ficheiro por mês. Guarde-os todos, sem os juntar num só.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,
