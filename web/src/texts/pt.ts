@@ -105,7 +105,7 @@ export const pt = {
       signing_unavailable: 'O programa que assina os documentos não respondeu. Tente outra vez.',
       changed_meanwhile: 'Isto mudou entretanto. Tente outra vez.',
       receipt_changed: 'Alguma coisa mudou nestes documentos. Tente outra vez.',
-      replacement_changed: 'Alguma coisa mudou nestes documentos. Tente outra vez.',
+      replacement_changed: 'Alguma coisa mudou nestes documentos. Veja-os outra vez antes de emitir.',
       invalid_replacement: 'A fatura nova ainda não pode ser emitida. Corrija os campos assinalados.',
       second_copy_stopped: SECOND_COPY,
       invalid_request: null,
