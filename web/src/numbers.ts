@@ -88,3 +88,12 @@ export function toCents(amount: Decimal): Decimal {
 
 /** Compared as they are, without going through a number that loses cents. */
 export const isLess = (a: Decimal, b: Decimal): boolean => (units(a) ?? 0n) < (units(b) ?? 0n)
+
+/** With at most so many decimals, from half of the last one on away from zero. Only for people to read, or to know what they read. */
+export function roundedTo(amount: Decimal, places: number): Decimal {
+  const value = units(amount)
+  if (value === null) return amount
+  const step = 10n ** BigInt(PLACES - places)
+  const whole = ((value < 0n ? -value : value) + step / 2n) / step
+  return amountOf(value < 0n ? -whole * step : whole * step)
+}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { examples } from '../contract/examples.ts'
 import type { Correctable, CorrectableLine } from '../contract/types.ts'
-import { cameAfter, differenceOf, effectOf, localTime, NOTHING, priceOf, returnOf, vatOf, whysOf, type Basis } from './change.ts'
+import { cameAfter, differenceOf, effectOf, isAsItReads, localTime, NOTHING, priceOf, readable, returnOf, vatOf, whysOf, type Basis } from './change.ts'
 
 const example = examples.getCorrectable.answer as Correctable
 const line = (line_number: number, change: Partial<CorrectableLine> = {}): CorrectableLine => ({
@@ -39,6 +39,27 @@ test('the right price becomes the exact difference, for the units that are left'
   assert.deepEqual(right({ 1: 'oito' }), [{ line: 1, why: 'not_a_number' }])
   // For free is also a price.
   assert.deepEqual((right({ 1: '0' }) as unknown[])[0], 'NC')
+})
+
+test('the price that people read is enough to say that it is right', () => {
+  assert.deepEqual(readable('45.00'), { price: '45.00', isExact: true })
+  assert.deepEqual(readable('0.0823042'), { price: '0.0823', isExact: false })
+  assert.deepEqual(readable('3.3333333333'), { price: '3.3333', isExact: false })
+  // Someone wrote it, and it fits in the field.
+  assert.deepEqual(['0.154321', '0.1543210000'].map((it) => readable(it).isExact), [true, true])
+  // From half on it goes up, and less than what they read isn't nothing.
+  assert.deepEqual(readable('9.66666666'), { price: '9.6667', isExact: false })
+  assert.deepEqual(readable('0.00004'), { price: '0.00004', isExact: true })
+  const now = '0.0823042'
+  assert.deepEqual(['0.0823', '0.08230', '0.082300', '0.0824', '0.08'].map((it) => isAsItReads(now, it)), [true, false, false, false, false])
+  // Of one that shows with all of its decimals there is nothing to guess.
+  assert.equal(isAsItReads('45.00', '45'), false)
+  const few = line(1, { units_left: '31', unit_price_now: now })
+  const right = (it: CorrectableLine, price: string) => said(priceOf(invoice(it), { ...NOTHING, prices: { 1: price } }))
+  assert.equal(right(few, '0,0823'), 'nothing')
+  assert.deepEqual(right(few, '0,08'), ['NC', { lines: [{ line_number: 1, change: { less: { by: '0.0023042' } }, units: '31', description: null, tax_point_date: null }] }])
+  // Whoever wants exactly that one writes all of the decimals, however many units there are.
+  assert.deepEqual(right(few, '0,082300'), ['NC', { lines: [{ line_number: 1, change: { less: { by: '0.0000042' } }, units: '31', description: null, tax_point_date: null }] }])
 })
 
 test('the right rate says which way the note goes', () => {
