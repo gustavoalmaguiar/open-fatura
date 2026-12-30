@@ -2221,6 +2221,9 @@ SABOTAGES = [
     ("two people review the same rates twice", "servidor/migrations/0045_review_rates.sql", "create unique index audit_log_rates", "create index audit_log_rates", ["--test", "records"]),
     ("someone reviews the rates of a year that is still to come", "servidor/src/access.rs", "(2000..=this_year)", "(2000..=this_year + 1)", ["--test", "records"]),
     ("whoever only issues is asked about the rates", "servidor/src/reading.rs", "case when (current_session()).role in ('admin', 'reader')", "case when (current_session()).role is not null", ["--test", "records"]),
+    ("whoever sells without VAT is asked about the rates", "servidor/migrations/0045_review_rates.sql", " and usual_vat_category in ('RED', 'INT', 'NOR')\n", "\n", ["--test", "records"]),
+    ("nobody is asked about the intermediate rate", "servidor/migrations/0045_review_rates.sql", "in ('RED', 'INT', 'NOR')", "in ('RED', 'NOR')", ["--test", "records"]),
+    ("a stopped company is asked about the rates", "servidor/migrations/0045_review_rates.sql", "            where company_id = current_company() and closed_at is null\n", "            where false\n", ["--test", "records"]),
     ("the screens never hear of the rates", "servidor/http/src/documents.rs", "rates_to_review: company.rates_to_review,", "rates_to_review: None,", ["--lib"]),
     ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"vat_rates_to_review(timestamptz)\";", "const LAST_MADE: &str = \"check_document_sheet()\";", ["--test", "migrating"]),
     # Where a customer receives documents

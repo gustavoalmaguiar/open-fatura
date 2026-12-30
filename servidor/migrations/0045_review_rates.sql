@@ -34,8 +34,9 @@ create policy only_an_administrator_reviews on audit_log as restrictive for inse
 create unique index audit_log_rates on audit_log (company_id, (details ->> 'year'))
     where action = 'reviewed the VAT rates';
 
--- The year whose rates nobody reviewed yet, if there is any record from before it started. In the time of the company,
--- where January can start an hour later.
+-- The year whose rates nobody reviewed yet, if any record from before it started has one of them. In the time of the
+-- company, where January can start an hour later. Whoever only sells without VAT has nothing to look at, and a company
+-- that is stopped has something else to solve first.
 create function vat_rates_to_review(p_now timestamptz) returns integer language sql stable
     return (
         select this.year
@@ -49,7 +50,10 @@ create function vat_rates_to_review(p_now timestamptz) returns integer language 
                 and details ->> 'year' = this.year::text
         ) and exists (
             select from products
-            where company_id = current_company()
+            where company_id = current_company() and usual_vat_category in ('RED', 'INT', 'NOR')
                 and added_at < make_timestamptz(this.year, 1, 1, 0, 0, 0, c.time_zone)
+        ) and not exists (
+            select from integrity_failures
+            where company_id = current_company() and closed_at is null
         )
     );

@@ -260,7 +260,8 @@ pub struct Company {
     /// Documents aren't real invoices. The screens always have to say so.
     pub training: bool,
     /// The year whose VAT rates nobody looked at yet in the records of the products, such as 2027. `null` once someone
-    /// did, if every record is from this year, and always for whoever only issues. Never say which products changed: the
+    /// did, if no record from before this year has a reduced, intermediate or normal rate, while the company is stopped,
+    /// and always for whoever only issues. Never say which products changed: the
     /// program doesn't know (docs/contrato.md).
     pub rates_to_review: Option<i32>,
 }

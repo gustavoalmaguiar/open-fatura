@@ -1354,6 +1354,8 @@ async fn the_rates_are_to_review_once_a_year_starts() {
     let mut it = setup().await;
     let mut admin = it.server.connect(ADMIN).await;
     let company = it.company.clone();
+    let with_a_rate = "update products set usual_vat_category = 'NOR'";
+    company.run(&mut admin, with_a_rate).await.unwrap();
     let mut asks = async |zone: &str, added: Option<&str>, now: &str| {
         let set = match added {
             Some(added) => format!("update products set added_at = '{added}'"),
@@ -1391,6 +1393,45 @@ async fn the_rates_are_to_review_once_a_year_starts() {
     assert!(message(refused).contains("permission denied"));
 }
 
+/// Nothing to look at, so nobody is asked. The other records of the company don't matter: one is enough.
+#[tokio::test]
+async fn only_whoever_has_a_rate_is_asked_to_review_it() {
+    let mut it = setup().await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let company = &it.company;
+    let more = "update products set added_at = '2020-06-01';
+        insert into products (company_id, id, code, kind, description, unit, added_at)
+            select company_id, gen_random_uuid(), 'P9', kind, description, unit, added_at from products";
+    company.run(&mut admin, more).await.unwrap();
+    let ask = "select vat_rates_to_review('2028-01-02')";
+    for (category, reason, expected) in [
+        ("null", "null", None),
+        ("'ISE'", "'M07'", None),
+        ("'NS'", "'M99'", None),
+        ("'RED'", "null", Some(2028)),
+        ("'INT'", "null", Some(2028)),
+        ("'NOR'", "null", Some(2028)),
+    ] {
+        let set = format!(
+            "update products set usual_vat_category = {category}, usual_exemption_code = {reason} where code = 'P9'"
+        );
+        company.run(&mut admin, &set).await.unwrap();
+        let year: Option<i32> = company.get(&mut admin, ask).await;
+        assert_eq!(year, expected, "{category}");
+    }
+    // A stopped company can't do anything with it, and hears of it again afterwards.
+    let stop =
+        "insert into integrity_failures (company_id, problem) values (current_company(), 'x')";
+    company.run(&mut it.app, stop).await.unwrap();
+    assert_eq!(company.get::<Option<i32>>(&mut admin, ask).await, None);
+    let close = "update integrity_failures set closed_at = now(), report = 'x'";
+    company.run(&mut admin, close).await.unwrap();
+    assert_eq!(
+        company.get::<Option<i32>>(&mut admin, ask).await,
+        Some(2028)
+    );
+}
+
 /// The ones that were already there when this came: an update in December asks nothing about the year that is ending.
 #[tokio::test]
 async fn an_older_record_is_never_from_after_2026() {
@@ -1425,7 +1466,7 @@ async fn an_administrator_says_that_the_rates_were_reviewed() {
     };
     assert_eq!(sees(chefe).await, None, "every record is new");
     let mut admin = it.server.connect(ADMIN).await;
-    let older = "update products set added_at = '2020-06-01'";
+    let older = "update products set added_at = '2020-06-01', usual_vat_category = 'NOR'";
     company.run(&mut admin, older).await.unwrap();
     let year = "select extract(year from now() at time zone 'Europe/Lisbon')::integer";
     let year: i32 = company.get(&mut admin, year).await;

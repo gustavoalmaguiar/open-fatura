@@ -482,10 +482,11 @@ Um administrador escreve um rascunho igual ao papel, com a data dele, e à parte
 
 ## Rever as taxas, uma vez por ano
 
-`vat_rates_to_review` diz o ano cujas taxas ninguém reviu ainda, se houver alguma ficha de artigo de antes de ele começar. É só para o [aviso de janeiro](contrato.md#rever-as-taxas-de-iva-uma-vez-por-ano).
+`vat_rates_to_review` diz o ano cujas taxas ninguém reviu ainda, se alguma ficha de artigo de antes de ele começar tiver a taxa reduzida, a intermédia ou a normal. Uma empresa parada não o vê. É só para o [aviso de janeiro](contrato.md#rever-as-taxas-de-iva-uma-vez-por-ano).
 
 - **Quem reviu fica em `audit_log`**, com o ano, e uma só vez por ano. A base de dados só aceita essa linha de um administrador.
 - **`products.added_at` não é a data de criação dos artigos antigos.** Ninguém guardou essa data. Os que já existiam quando a migração 0045 correu têm o dia da atualização ou, se for depois, o fim de 2026. Assim, a primeira pergunta é sempre sobre 2027 ou depois. **Nesses, a data é a de um dia em que não aconteceu nada.** Por isso, só esta função a pode ler: nenhum ecrã, ficheiro ou documento a mostra, e um teste falha se mais alguma coisa a usar.
+- **Uma ficha sem taxa escrita não conta**, mesmo que o artigo já se tenha vendido. Nesse caso, a proposta vem da [última venda](#o-preço-e-o-iva-habituais), que também pode ter a taxa antiga.
 - **Repor uma cópia de segurança** de antes da resposta faz a pergunta voltar.
 
 ## Exportar o SAF-T

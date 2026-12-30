@@ -569,16 +569,18 @@ Em janeiro, o Orçamento do Estado pode passar produtos de uma taxa para outra. 
 | Quem pergunta, e quando | `rates_to_review` |
 |---|---|
 | Quem só emite (`member`) | Sempre `null`: não corrige fichas, e não é a ele que se pede |
-| Uma empresa sem fichas de artigos, ou em que são todas deste ano | `null` |
+| Uma empresa em que nenhuma ficha de antes deste ano tem a taxa reduzida, a intermédia ou a normal | `null`: quem só vende sem IVA não tem nada para rever |
+| Uma empresa parada | `null`, até voltar a trabalhar |
 | Um administrador, ou quem só consulta, a partir de 1 de janeiro | O ano, até alguém o rever. A hora é a da empresa: nos Açores começa uma hora depois |
 | Quem só volta em março, ou anos depois | O ano em que está, e nunca os que passaram |
 
 **O que o ecrã faz**
 
 - **Mostra-o no início, e nunca ao emitir.** Não impede nada, e fica lá até alguém responder.
-- **Diz** que as taxas de alguns produtos podem ter mudado em janeiro, que o programa não sabe quais, e que se confirmem as fichas com o contabilista. Nunca mostra uma lista de produtos suspeitos.
+- **Diz**, a um administrador: *"Em janeiro, alguns produtos podem ter mudado de taxa de IVA, e este programa não sabe quais. Confirme com o seu contabilista, e corrija as fichas dos artigos que mudaram."*
+- **Nunca mostra uma lista de produtos suspeitos**, nem diz que algum mudou.
 - **A um administrador** dá um caminho para os artigos, e um botão para dizer que já os viu. Envia `reviewRates` com **o ano que a página mostrava**, e lê a empresa outra vez. Uma página aberta desde dezembro responde pelo ano anterior, e o novo continua por rever.
-- **A quem só consulta** mostra o mesmo, sem o botão, e pede-lhe que diga ao administrador o que mudar. Deixa de o ver quando ele responder. `reviewRates` só aceita administradores: se o contabilista o pudesse dar por visto, quem corrige as fichas nunca sabia.
+- **A quem só consulta** não dá o botão, e diz: *"Em janeiro, alguns produtos podem ter mudado de taxa de IVA, e este programa não sabe quais. Veja as fichas dos artigos, e diga a um administrador da empresa quais tem de corrigir."* Deixa de o ver quando ele responder. `reviewRates` só aceita administradores: se o contabilista o pudesse dar por visto, quem corrige as fichas nunca sabia.
 
 Repetir `reviewRates` não faz mal, também depois de uma resposta perdida. Um ano que ainda não começou dá `invalid_fields`, em `/year`.
 

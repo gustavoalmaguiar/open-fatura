@@ -417,7 +417,7 @@ async fn the_rates_are_reviewed_once_a_year() {
     let (mut reader, _, _) = comes_in(&server, &code, "contabilidade").await;
     let mut ana = Browser::with(&server, &server.company.ana);
     let mut admin = server.place.postgres.connect(ADMIN).await;
-    let older = "update products set added_at = '2020-06-01'";
+    let older = "update products set added_at = '2020-06-01', usual_vat_category = 'NOR'";
     server.company.run(&mut admin, older).await.unwrap();
     let nobody = Uuid::nil();
     let year = chefe.gets(Request::GetCompany, nobody).await["rates_to_review"].clone();
