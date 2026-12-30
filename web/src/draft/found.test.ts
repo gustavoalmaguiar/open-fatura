@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { examples } from '../contract/examples.ts'
 import type { Draft, DraftCheck, FieldProblem } from '../contract/types.ts'
 import { contentOf, emptyDraft, writtenFrom, type Line } from './content.ts'
-import { at, netsOf, oddsOf, problemsOf } from './found.ts'
+import { at, netsOf, namelessOf, oddsOf, problemsOf } from './found.ts'
 import { lineText } from './line-text.ts'
 
 const example = writtenFrom(examples.getDraft.answer as Draft)
@@ -86,4 +86,14 @@ test('what was said about a record is not about the one that was corrected', () 
   assert.equal(oddsOf(state, []).length, 1)
   const corrected = { ...customer, customer: { ...customer.customer, is_taxable_person: false } }
   assert.equal(oddsOf({ ...state, written: { ...state.written, customer: corrected } }, []).length, 0)
+})
+
+test('that the customer has no name shows below them, and is not one of the things to look at', () => {
+  const about = { code: 'customer_without_name', pointer: '/customer/name', line: null, field: 'customer.name', value: null, detail: 'Este cliente só tem o NIF.' } as unknown as FieldProblem
+  const state = { checked: { ...checked, check: { ...checked.check, warnings: [about] } }, written }
+  assert.deepEqual(oddsOf(state, []), [])
+  assert.equal(namelessOf(state), 'Este cliente só tem o NIF.')
+  assert.equal(namelessOf({ ...state, checked }), null)
+  // It isn't about whoever they chose afterwards.
+  assert.equal(namelessOf({ ...state, written: { ...written, customer: { is: 'final_consumer' } } }), null)
 })

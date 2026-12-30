@@ -13,10 +13,12 @@ create table customer_emails (
     company_id uuid not null,
     customer_id uuid not null,
     revision bigint not null check (revision > 0),
-    -- Null from when someone took it away, or if it was erased later. The application says what is wrong with an address, and this only keeps out what
-    -- could add another recipient or another header to a message.
+    -- Null from when someone took it away, or if it was erased later. The application says what is wrong with an address,
+    -- and this only keeps out what could add another recipient or another header to a message, or look like an option to a
+    -- program that gets it.
     email text check (
         length(email) <= 254
+        and email !~ '^-'
         and email ~ '^[A-Za-z0-9.!#$%&''*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
     ),
     -- What the customer said, or that nobody asked. The last three are how they accepted. Who takes it back refuses.

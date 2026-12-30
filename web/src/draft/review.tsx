@@ -21,7 +21,7 @@ import { Confirm, withIt } from './confirm.tsx'
 import { contentOf } from './content.ts'
 import { customerDetails } from './customer.tsx'
 import { Doubt, Stopped, Tried, Unreadable, type Unknown } from './doubt.tsx'
-import { at, oddsOf } from './found.ts'
+import { at, namelessOf, oddsOf } from './found.ts'
 import { issueForSure, type IssueRequests, type Outcome } from './issuing.ts'
 import { useDoubts, useHistory } from './last.ts'
 import type { OpenDraft } from './open.ts'
@@ -407,7 +407,8 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
       <Paper
         label={t.review.label}
         name={isOdd(at.customer) ? <mark>{name}</mark> : name}
-        details={customer ? customerDetails(customer) : t.draft.customer.noNif}
+        details={!customer ? t.draft.customer.noNif : customer.name === null ? null : customerDetails(customer)}
+        underDetails={customer?.name === null && <p className="soft">{namelessOf({ checked, written: state.written }) ?? t.draft.customer.nameless}</p>}
         lines={lines.map((it, index) => ofDraft(it, check.lines[index] ?? null))}
         totals={check.totals}
         day={check.date}

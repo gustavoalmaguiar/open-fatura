@@ -308,6 +308,47 @@ impl Receipts {
         draft
     }
 
+    /// What is asked of each line, with all of the notes and without each of them. It has to be what reading all of the notes
+    /// says, as before `0037_fast_notes.sql`. Gives how many it asked.
+    async fn asks_as_before(&mut self, invoice: Uuid) -> i64 {
+        let compare = format!(
+            "select array[count(*), count(*) filter (
+                 where (now.returned, now.net) is distinct from (old.returned, old.net)
+                     or tax_now is distinct from tax_old
+             )] from document_lines o
+                 cross join (select id from active_notes('{invoice}') union all select null) x(without)
+                 cross join lateral credited_line('{invoice}', o.line_number, without) now
+                 cross join lateral (
+                     select coalesce(sum(l.quantity) filter (where l.units_returned), 0) as returned,
+                         coalesce(sum(line_net(l)), 0) as net
+                     from active_notes('{invoice}') n
+                         join document_lines l on l.company_id = current_company() and l.document_id = n.id
+                     where is_credit_note(n.document_number) and n.id is distinct from without
+                         and l.corrects_document_id = '{invoice}' and l.corrects_line = o.line_number
+                 ) old
+                 cross join lateral current_tax('{invoice}', o.line_number, without) tax_now
+                 cross join lateral (
+                     with corrections as (
+                         select c.document_number, (c.line).* from active_vat_corrections('{invoice}', without) c
+                         where (c.line).corrects_line = o.line_number
+                     )
+                     select t.vat_category, t.vat_percent, t.exemption_code, t.exemption_mention from (
+                         select 1 as priority, c.vat_category, c.vat_percent, c.exemption_code, c.exemption_mention
+                         from corrections c
+                         where not exists (
+                             select from corrections later where c.document_number = any(later.corrects_after)
+                         )
+                         union all
+                         select 2, o.vat_category, o.vat_percent, o.exemption_code, o.exemption_mention
+                     ) t order by t.priority limit 1
+                 ) tax_old
+             where o.company_id = current_company() and o.document_id = '{invoice}'"
+        );
+        let found: Vec<i64> = self.it.company.get(&mut self.it.app, &compare).await;
+        assert_eq!(found[1], 0, "{found:?}");
+        found[0]
+    }
+
     /// `None` if its check finds something wrong.
     async fn issue_if_right(&self, draft: Uuid) -> Option<Document> {
         let company = &self.it.company;
@@ -2707,6 +2748,7 @@ async fn whatever_came_before_a_note_the_invoice_has_what_its_check_said() {
         where (select array_agg(b order by b) from document_balance(a.id, a.receipt) b)
             is distinct from (select array_agg(b order by b) from balance_of_each(a.id, a.receipt) b)";
     let (mut notes, mut returns, mut in_both, mut cancelled) = (0, 0, 0, 0);
+    let mut answers = 0;
     let mut returns_of_paid = 0;
     for round in 0..7 {
         let invoice = match round {
@@ -2763,6 +2805,7 @@ async fn whatever_came_before_a_note_the_invoice_has_what_its_check_said() {
         }
         assert_eq!(company.get::<i64>(&mut it.it.app, differ).await, 0);
         notes += issued.len() - 1;
+        answers += it.asks_as_before(invoice.id).await;
         let last = it.it.invoice_as_read(invoice.id).await;
         let to_return = usize::from(last.to_return != "0.00");
         if invoice.document_number.starts_with("FR ") {
@@ -2774,6 +2817,7 @@ async fn whatever_came_before_a_note_the_invoice_has_what_its_check_said() {
         in_both += usize::from(last.outstanding_in_debit_notes != "0.00");
     }
     // If it stops trying them, it proves nothing.
+    assert!(answers > 60, "{answers}");
     assert!(
         notes > 20 && cancelled > 8 && returns > 0 && returns_of_paid > 0 && in_both > 0,
         "{notes} {cancelled} {returns} {returns_of_paid} {in_both}"

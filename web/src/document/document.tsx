@@ -138,7 +138,7 @@ function Shown({ document, arrival, onReload }: ShownProps) {
       <Paper
         label={text.label}
         name={customer.id === null ? t.draft.customer.final : whoIs(customer)}
-        details={customer.id === null ? null : [t.draft.customer.nif(customer.nif), address].filter(Boolean).join(' · ')}
+        details={customer.id === null || customer.name === null ? address || null : [t.draft.customer.nif(customer.nif), address].filter(Boolean).join(' · ')}
         lines={document.lines.map((it) => ofDocument(it, document.date))}
         totals={document.totals}
         day={document.date}

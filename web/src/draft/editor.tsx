@@ -18,7 +18,7 @@ import { pairs } from './compare.ts'
 import { customerName, CustomerPart } from './customer.tsx'
 import { DatePart } from './date-part.tsx'
 import { DeleteDraft } from './delete-draft.tsx'
-import { at, netsOf, problemsOf } from './found.ts'
+import { at, namelessOf, netsOf, problemsOf } from './found.ts'
 import { dayOfInvoice, useDoubts, useHistory } from './last.ts'
 import { Lines } from './lines.tsx'
 import { NewLine } from './new-line.tsx'
@@ -136,6 +136,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
     }
   }
 
+  const nameless = namelessOf(state)
   const oddities = (id: string): ReactNode => {
     const here = odds.filter((it) => it.at === id)
     const { customer } = written
@@ -202,6 +203,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
             onSearch={setSearch}
             error={errorAt(at.customer)}
             onForm={onForm(at.customer)}
+            nameless={nameless}
           >
             <div id="customer-odd">{oddities(at.customer)}</div>
           </CustomerPart>

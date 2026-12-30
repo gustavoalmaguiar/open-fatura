@@ -224,6 +224,7 @@ async fn takes_only_one_address_in_each_customer() {
         "a@exemplo.pt\r\n",
         "Nome <a@exemplo.pt>",
         "joão@exemplo.pt",
+        "-oQ@exemplo.pt",
         "a\0@exemplo.pt",
     ] {
         let result = save(&it, None, &content(Some(wrong), EmailAnswer::NotAsked)).await;
