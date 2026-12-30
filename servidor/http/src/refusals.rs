@@ -289,7 +289,8 @@ fn field(problem: FieldProblem) -> contract::FieldProblem {
     } = problem;
     let (code, field) = (field_code(code), field.unwrap_or_default());
     let list = field.split_once('.');
-    let list = list.filter(|(list, _)| matches!(*list, "payments" | "withholdings"));
+    let list =
+        list.filter(|(list, _)| matches!(*list, "payments" | "withholdings" | "registrations"));
     let problem = match line {
         Some(line) if let Some((list, field)) = list => {
             contract::FieldProblem::in_item(list, line.into(), field, code)
@@ -375,6 +376,13 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::FromACopy => FieldCode::FromACopy,
         ProblemCode::MayPayInvoice => FieldCode::MayPayInvoice,
         ProblemCode::RepeatedPayment => FieldCode::RepeatedPayment,
+        ProblemCode::NotOfThisKind => FieldCode::NotOfThisKind,
+        ProblemCode::MoreThanCapital => FieldCode::MoreThanCapital,
+        ProblemCode::MoreThanHalfCapital => FieldCode::MoreThanHalfCapital,
+        ProblemCode::CapitalChanged => FieldCode::CapitalChanged,
+        ProblemCode::RepeatedRegistration => FieldCode::RepeatedRegistration,
+        ProblemCode::TooManyRegistrations => FieldCode::TooManyRegistrations,
+        ProblemCode::UnknownRegistration => FieldCode::UnknownRegistration,
         ProblemCode::LargeSaleInCash => FieldCode::LargeSaleInCash,
         ProblemCode::FreeLine => FieldCode::FreeLine,
         ProblemCode::OnlyInInvoiceReceipts => FieldCode::OnlyInInvoiceReceipts,
@@ -532,6 +540,13 @@ mod tests {
             Is::FromACopy,
             Is::MayPayInvoice,
             Is::RepeatedPayment,
+            Is::NotOfThisKind,
+            Is::MoreThanCapital,
+            Is::MoreThanHalfCapital,
+            Is::CapitalChanged,
+            Is::RepeatedRegistration,
+            Is::TooManyRegistrations,
+            Is::UnknownRegistration,
             Is::LargeSaleInCash,
             Is::FreeLine,
             Is::OnlyInInvoiceReceipts,

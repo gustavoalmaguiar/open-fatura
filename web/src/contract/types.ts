@@ -9,6 +9,28 @@ export type AboutCode = {
 };
 
 /**
+ * The laws are in docs/contrato.md.
+ */
+export type Activity = {
+  "producer": ProducerOf
+}
+  | "private_security"
+  | "construction"
+  | "real_estate"
+  | "travel_agency"
+  | {
+  "local_lodging": string
+}
+  | "freight_forwarder"
+  | "tourist_activities"
+  | {
+  "other": string
+}
+  | {
+  "unknown": UnknownActivity
+};
+
+/**
  * Who wrote a draft.
  */
 export type Actor = {
@@ -79,6 +101,18 @@ export type ChangeCompanyEmail = {
    * Only one. `null` to take it away.
    */
   email: string | null,
+};
+
+/**
+ * By itself, so that a screen that doesn't show it never erases it.
+ */
+export type ChangeParticulars = {
+  particulars: Particulars,
+  /**
+   * Someone was asked for the equity again, and it's still this. Otherwise, the same answer as before stays as old as it
+   * was, and is refused with another capital (`capital_changed`).
+   */
+  confirms_equity: boolean,
 };
 
 export type ChangePassword = {
@@ -190,6 +224,15 @@ export type Company = {
    * Such as `Europe/Lisbon`. Documents have the local time of the company.
    */
   time_zone: string,
+  /**
+   * `ChangeParticulars` changes them.
+   */
+  particulars: Particulars,
+  /**
+   * The answer about the equity is of another balance, so ask an administrator for it again. Until then, the one from
+   * before counts.
+   */
+  equity_due: boolean,
   cash_vat: boolean,
   /**
    * Of whoever is asking.
@@ -212,6 +255,17 @@ export type CompanyEmailChange = {
    */
   at: number,
 };
+
+export type CompanyKind = "sole_trader"
+  | "limited_by_quotas"
+  | "limited_by_shares"
+  | "general_partnership"
+  | "limited_partnership"
+  | "partnership_by_shares"
+  | "individual_establishment"
+  | "cooperative"
+  | "foreign_branch"
+  | "other_entity";
 
 /**
  * What is left to correct in an invoice, after the notes that still count.
@@ -933,6 +987,14 @@ export type EmailAnswer = "not_asked"
   | "writing"
   | "contract";
 
+/**
+ * The equity of the last balance that was approved, against half of the capital.
+ */
+export type Equity = "above_half"
+  | {
+  "half_or_less": Decimal
+};
+
 export type EraseCustomerEmail = {
   /**
    * Of the change with the address, as in `ListCustomerEmails`.
@@ -1109,7 +1171,14 @@ export type FieldCode = "required"
   | "other_kind_of_note"
   | "debited_before"
   | "before_other_notes"
-  | "vat_in_price";
+  | "vat_in_price"
+  | "not_of_this_kind"
+  | "more_than_capital"
+  | "more_than_half_capital"
+  | "capital_changed"
+  | "repeated_registration"
+  | "unknown_registration"
+  | "too_many_registrations";
 
 /**
  * One thing to correct, or to look at.
@@ -1587,6 +1656,22 @@ export type NoteVatLine = {
 };
 
 /**
+ * The company of a branch, in its country. The address of the branch is the one in [`Company`].
+ */
+export type Origin = {
+  /**
+   * As it's written there, such as `S.L.`
+   */
+  kind: string,
+  /**
+   * The address of the head office, in one line, up to 200 characters.
+   */
+  seat: string,
+  registry: string,
+  number: string,
+};
+
+/**
  * An invoice or a debit note with something to receive or to give back. Cancelled ones aren't here, and
  * cancelled notes and receipts don't count.
  */
@@ -1655,6 +1740,46 @@ export type Page<T> = {
    * Goes in `after` to get the next page. What it has inside can change. `null` in the last page.
    */
   next: string | null,
+};
+
+/**
+ * What some companies and some trades have to say in what they write (docs/contrato.md). What isn't for this kind of company
+ * is `null`, and so is what nobody answered yet. No document has it yet.
+ */
+export type Particulars = {
+  /**
+   * `null` only until the first answer.
+   */
+  kind: CompanyKind | null,
+  /**
+   * The office where it's registered, such as `Porto`. The number there is the NIF. Someone who works in their own name
+   * can also have one.
+   */
+  registry: string | null,
+  /**
+   * In euros. Only of `limited_by_quotas`, `limited_by_shares`, `partnership_by_shares` and, if they want, `cooperative`.
+   */
+  capital: Decimal | null,
+  /**
+   * How much of the capital the partners already paid. `null` if it's all of it.
+   */
+  paid_in: Decimal | null,
+  /**
+   * Only of the first three. `null` while nobody knows.
+   */
+  equity: Equity | null,
+  /**
+   * Never of `sole_trader` or `other_entity`.
+   */
+  in_liquidation: boolean,
+  /**
+   * Only of a branch.
+   */
+  origin: Origin | null,
+  /**
+   * `null` while nobody answers. An empty list says that there are none, and 50 is the most.
+   */
+  registrations: Array<Registration> | null,
 };
 
 export type Payment = {
@@ -1788,6 +1913,20 @@ export type Problem = {
    */
   support_id: string | null,
 };
+
+export type ProducerOf = "packaging"
+  | "electrical_equipment"
+  | "batteries"
+  | "tyres"
+  | "oils"
+  | "vehicles"
+  | "fishing_gear"
+  | "tobacco"
+  | "plastic_cups"
+  | "wet_wipes"
+  | "balloons"
+  | "furniture"
+  | "self_care";
 
 export type Product = {
   id: string,
@@ -2113,6 +2252,14 @@ export type RedeemCode = {
  */
 export type RedeemedCode = {
   login: string,
+};
+
+/**
+ * A number that the law wants to see next to who does some trade.
+ */
+export type Registration = {
+  activity: Activity,
+  number: string,
 };
 
 /**
@@ -2663,6 +2810,14 @@ export type Totals = {
    * words of the PDF (docs/contrato.md).
    */
   settled: Settled | null,
+};
+
+/**
+ * As it is in the database.
+ */
+export type UnknownActivity = {
+  name: string,
+  of: string | null,
 };
 
 /**

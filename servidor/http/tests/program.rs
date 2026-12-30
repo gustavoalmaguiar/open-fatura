@@ -640,7 +640,7 @@ async fn a_company_is_created_with_a_command() {
     let answers = folder.join("company.json");
     let company = r#"{"nif": "599999993", "name": "Empresa de Exemplo", "address": "Rua Um",
         "city": "Lisboa", "postal_code": "1000-001", "time_zone": "Europe/Lisbon",
-        "administrator": {"user_code": "rita", "name": "Rita"}}"#;
+        "kind": "sole_trader", "administrator": {"user_code": "rita", "name": "Rita"}}"#;
     std::fs::write(&answers, company).unwrap();
     let run = |arguments: &[&str]| {
         let mut program = program();

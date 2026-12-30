@@ -1,0 +1,35 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/particulars",
+  "revision": 2,
+  "query": null,
+  "body": {
+    "particulars": {
+      "kind": "limited_by_quotas",
+      "registry": "Porto",
+      "capital": "5000.00",
+      "paid_in": "2500.00",
+      "equity": {
+        "half_or_less": "1200.00"
+      },
+      "in_liquidation": false,
+      "origin": null,
+      "registrations": [
+        {
+          "activity": {
+            "producer": "packaging"
+          },
+          "number": "PT01000000"
+        },
+        {
+          "activity": "construction",
+          "number": "12345"
+        }
+      ]
+    },
+    "confirms_equity": false
+  },
+  "status": 200,
+  "answer": {
+    "revision": 3
+  }
+}

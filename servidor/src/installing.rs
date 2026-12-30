@@ -3,11 +3,12 @@
 //! would keep the company. Everything here connects with the account `open_fatura_owner`.
 
 use crate::access::{
-    AccessError, Code, CompanyDetails, CompanyPeople, create_company, list_companies,
+    AccessError, Code, CompanyDetails, CompanyPeople, create_company_of, list_companies,
 };
 use crate::letters::is_blank;
 use crate::mode::CERTIFICATE;
-use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
+use crate::particulars::{COMPANY_KINDS, check_text};
+use crate::problem::{FieldProblem, ProblemCode, text_in, text_problem};
 use crate::receipt::RECEIPT;
 use open_fatura_motor::saft::InvoiceType;
 use open_fatura_motor::{is_likely_nif, is_series_identifier};
@@ -37,6 +38,17 @@ pub fn check_company(nif: &str, details: CompanyDetails<'_>) -> Vec<FieldProblem
     problems
 }
 
+/// The kind of company, which only its administrators change later. The field has the name of the one in
+/// [`Particulars`](crate::Particulars).
+pub fn check_kind(kind: &str) -> Option<FieldProblem> {
+    let code = match kind {
+        "" => ProblemCode::Required,
+        kind if COMPANY_KINDS.contains(&kind) => return None,
+        _ => ProblemCode::Invalid,
+    };
+    Some(FieldProblem::new(code, "kind"))
+}
+
 /// The part of a company that can change later.
 pub(crate) fn check_details(details: CompanyDetails<'_>) -> Vec<FieldProblem> {
     let mut problems = Vec::new();
@@ -47,8 +59,7 @@ pub(crate) fn check_details(details: CompanyDetails<'_>) -> Vec<FieldProblem> {
         // In the address of a customer it can be longer.
         ("postal_code", details.postal_code, 8),
     ] {
-        problems.extend(text_in(field, text, 1, longest));
-        check_letters(&mut problems, field, text);
+        check_text(&mut problems, field, text, longest);
     }
     if !TIME_ZONES.contains(&details.time_zone) {
         problems.push(FieldProblem::new(ProblemCode::Invalid, "time_zone"));
@@ -99,15 +110,19 @@ pub enum Created {
     AlreadyThere(CompanyPeople),
 }
 
-/// The same as [`create_company`], for someone who may be asking again because the first answer got lost.
-/// Also when both ask at the same time.
+/// The same as [`create_company`](crate::create_company) with a kind of company, for someone who may be asking again
+/// because the first answer got lost. Also when both ask at the same time.
 pub async fn create_company_once(
     owner: &mut PgConnection,
     nif: &str,
     details: CompanyDetails<'_>,
+    kind: &str,
     user_code: &str,
     name: &str,
 ) -> Result<Created, AccessError> {
+    if let Some(problem) = check_kind(kind) {
+        return Err(AccessError::Fields(vec![problem]));
+    }
     let mut tx = begin(owner).await?;
     // Until the end of the transaction. No other thing here uses this kind of lock.
     sqlx::query("select pg_advisory_xact_lock(hashtext('open-fatura create-company'))")
@@ -116,7 +131,8 @@ pub async fn create_company_once(
     if let Some(company) = list_companies(&mut tx).await?.pop() {
         return Ok(Created::AlreadyThere(company));
     }
-    let (company, code) = create_company(&mut tx, nif, details, user_code, name).await?;
+    let (company, code) =
+        create_company_of(&mut tx, nif, details, Some(kind), user_code, name).await?;
     tx.commit().await?;
     Ok(Created::New(company, code))
 }

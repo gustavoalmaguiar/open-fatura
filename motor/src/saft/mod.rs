@@ -1016,8 +1016,8 @@ fn tax_type(category: VatCategory) -> &'static str {
     }
 }
 
-/// The pattern in the schema: `([0-9]{9})+|([^^]+ [0-9/]+)`.
-fn is_company_id(text: &str) -> bool {
+/// The pattern of `CompanyID` in the schema: `([0-9]{9})+|([^^]+ [0-9/]+)`.
+pub fn is_company_id(text: &str) -> bool {
     let all_digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     let is_registration = text.rsplit_once(' ').is_some_and(|(office, number)| {
         !office.is_empty()

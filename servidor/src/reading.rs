@@ -7,6 +7,7 @@ use crate::document::Issued;
 use crate::integrity::{Problem, Stored};
 use crate::issue::{IssueError, Issuer, refuse};
 use crate::list::DocumentReference;
+use crate::particulars::Particulars;
 use open_fatura_motor::{Decimal, parse_decimal, to_cents};
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
@@ -31,6 +32,9 @@ pub struct CompanyCard {
     pub email_is_from_a_copy: bool,
     /// Such as `Europe/Lisbon`.
     pub time_zone: String,
+    pub particulars: Particulars,
+    /// The answer about the equity is of the balance of another year.
+    pub equity_due: bool,
     /// Some open series is in the cash accounting scheme. The company itself can't be, because it also has
     /// operations outside of it (0002_issue.sql).
     pub cash_vat: bool,
@@ -202,6 +206,9 @@ impl Access {
         let mut tx = begin_for(&self.pool, company, session).await?;
         let row = sqlx::query(
             "select revision, nif, name, address, city, postal_code, email, time_zone,
+                 kind, registry, capital::text, paid_in::text, has_low_equity, equity::text, in_liquidation,
+                 origin_kind, origin_seat, origin_registry, origin_number, registrations,
+                 coalesce(is_equity_due(equity_told_on, (now() at time zone time_zone)::date), false) as equity_due,
                  (current_session()).role,
                  exists (
                      select from series
@@ -237,6 +244,8 @@ impl Access {
                 .map(|Json(it)| it),
             email_is_from_a_copy: row.try_get("email_is_from_a_copy")?,
             time_zone: row.try_get("time_zone")?,
+            particulars: Particulars::of_row(&row)?,
+            equity_due: row.try_get("equity_due")?,
             cash_vat: row.try_get("cash_vat")?,
             role: Role::from_name(row.try_get("role")?)?,
             stopped: row.try_get("stopped")?,

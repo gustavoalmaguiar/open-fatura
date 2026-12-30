@@ -4,12 +4,12 @@
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, CHECKS, OTHER_NIF, OWNER, THIRD_NIF};
 use super::*;
-use crate::commands::{Command as Name, Ending, Options, Terminal};
+use crate::commands::{Command as Name, Ending, Options, Terminal, name_of_kind};
 use crate::config::Database;
 use crate::databases::{can_create, names, update_all};
 use crate::services::Patience;
 use open_fatura_servidor::{
-    Access, AccessError, Code as OneTime, SessionLimits, is_migrated, list_companies,
+    Access, AccessError, COMPANY_KINDS, Code as OneTime, SessionLimits, is_migrated, list_companies,
 };
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor};
@@ -121,11 +121,11 @@ impl Desk {
 }
 
 const ANSWERS: &str =
-    "599999993\nEmpresa de Exemplo\nRua Um\n1000-001\nLisboa\n\nRita\nrita\nsim\n";
+    "599999993\nEmpresa de Exemplo\nRua Um\n1000-001\nLisboa\n\n2\nRita\nrita\nsim\n";
 
 const FILE: &str = r#"{
     "nif": "599999993", "name": "Empresa de Exemplo", "address": "Rua Um", "city": "Lisboa",
-    "postal_code": "1000-001", "time_zone": "Europe/Lisbon",
+    "postal_code": "1000-001", "time_zone": "Europe/Lisbon", "kind": "limited_by_quotas",
     "administrator": {"user_code": "rita", "name": "Rita"}
 }"#;
 
@@ -165,7 +165,7 @@ async fn a_company_is_created_by_answering() {
     let mut desk = Desk::new().await;
     // Each wrong answer is asked again, and says why.
     let answers = "\n12345678\n099999993\n599999993\n\u{200b}\nEmpresa de Exemplo\nRua Um\n1000-001 Lisboa\n\
-                   1000-001\nLisboa\n4\n3\n\nRita\nrita silva\nrita\nsim\n";
+                   1000-001\nLisboa\n4\n3\n1\n\nRita\nrita silva\nrita\nsim\n";
     let (result, said) = desk.run(Name::CreateCompany, &[], answers).await;
     result.unwrap();
     for (why, times) in [
@@ -601,21 +601,54 @@ async fn nothing_is_done_without_saying_so() {
     assert_eq!(desk.companies().await, 1);
 }
 
+/// It goes on the papers of the company one day, and only whoever creates it is sure to answer.
+#[tokio::test]
+async fn whoever_creates_a_company_says_what_it_is() {
+    let mut desk = Desk::new().await;
+    let names = COMPANY_KINDS.map(name_of_kind);
+    assert!((0..10).all(|it| names[it] != COMPANY_KINDS[it]));
+    let warning = "ATENÇÃO: o nome acaba como o de uma sociedade";
+    let odd = ANSWERS.replace("Exemplo\n", "Exemplo, Lda.\n");
+    let odd = odd.replace("\n2\nRita", "\n0\n11\nlda\n1\nRita");
+    let (result, said) = desk
+        .run(Name::CreateCompany, &[], &odd.replace("sim", "não"))
+        .await;
+    assert!(result.unwrap_err().contains("Nada foi feito."));
+    assert!(said.contains(warning));
+    assert_eq!(said.matches("escreva um número de 1 a 10").count(), 3);
+    for name in names {
+        assert!(said.contains(name), "{name}");
+    }
+    let (result, said) = desk.run(Name::CreateCompany, &[], ANSWERS).await;
+    result.unwrap();
+    assert!(said.contains("Tipo             Sociedade por quotas ou unipessoal (Lda.)"));
+    assert!(!said.contains(warning));
+    let kind: String = sqlx::query_scalar("select kind from companies")
+        .fetch_one(&mut desk.postgres.connect(ADMIN).await)
+        .await
+        .unwrap();
+    assert_eq!(kind, "limited_by_quotas");
+}
+
 /// Everything that has to be corrected comes at once, and what was in the file is never repeated.
 #[tokio::test]
 async fn a_file_has_all_the_answers() {
     let mut desk = Desk::new().await;
     let bad = r#"{"nif": "segredo", "name": "Loja 😀", "city": " ", "postal_code": "1000-001 Lisboa",
-                  "time_zone": "Europe/Madrid", "administrator": {"user_code": "ã"}}"#;
+                  "time_zone": "Europe/Madrid", "kind": "lda", "administrator": {"user_code": "ã"}}"#;
     let long = "a".repeat(101);
     let long = format!(
         r#"{{"nif": "599999993", "name": "{long}", "address": "Rua Um", "city": "Porto",
-            "postal_code": "4000-001", "time_zone": "Europe/Lisbon",
+            "postal_code": "4000-001", "time_zone": "Europe/Lisbon", "kind": "sole_trader",
             "administrator": {{"user_code": "rita", "name": "{long}"}}}}"#
     );
+    let lines = FILE.replace("Empresa de Exemplo", "Empresa\\nde Exemplo");
+    let lines = lines.replace("Rua Um", "Rua\\tUm");
+    let lines = lines.replace("Lisboa\"", "Lis\u{200b}boa\"");
     let folder = Folder::new(&[
         ("bad.json", bad),
         ("long.json", &long),
+        ("lines.json", &lines),
         ("other.json", r#"{"nif": "599999993", "segredo": 1}"#),
         ("broken.json", "{\n\"nif\": segredo"),
         ("company.json", FILE),
@@ -636,12 +669,21 @@ async fn a_file_has_all_the_answers() {
         "a localidade: falta",
         "o código postal: ",
         "o fuso horário: ",
+        "o tipo de empresa: tem de ser um destes: sole_trader, limited_by_quotas, ",
         "o código de utilizador: ",
         "o nome do administrador: falta",
     ] {
         assert!(reason.contains(wrong), "{wrong}");
     }
     assert!(!reason.contains("segredo"));
+    // Each of them goes in one line of the paper, and what nobody sees doesn't go anywhere.
+    let options = ["--from", &file("lines.json"), "--yes"];
+    let (result, _) = desk.run(Name::CreateCompany, &options, "").await;
+    let reason = result.unwrap_err();
+    for wrong in ["o nome da empresa: ", "a morada: ", "a localidade: "] {
+        let wrong = format!("{wrong}tem caracteres que não se podem usar");
+        assert!(reason.contains(&wrong), "{reason}");
+    }
     // Only the name of the company goes in an invoice.
     let options = ["--from", &file("long.json"), "--yes"];
     let (result, _) = desk.run(Name::CreateCompany, &options, "").await;
@@ -969,7 +1011,7 @@ async fn a_lost_connection_says_to_ask_again() {
     // With the answers in a file, so that it's lost while the company is being created.
     let file = desk.postgres.folder().join("company.json");
     let answers = r#"{"nif": "599999993", "name": "Empresa", "address": "Rua", "city": "Lisboa",
-        "postal_code": "1000-001", "time_zone": "Europe/Lisbon",
+        "postal_code": "1000-001", "time_zone": "Europe/Lisbon", "kind": "sole_trader",
         "administrator": {"user_code": "rita", "name": "Rita"}}"#;
     fs::write(&file, answers).unwrap();
     let options = ["--from", file.to_str().unwrap(), "--yes"];

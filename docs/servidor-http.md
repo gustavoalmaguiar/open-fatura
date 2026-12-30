@@ -213,11 +213,12 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
   "city": "Lisboa",
   "postal_code": "1000-001",
   "time_zone": "Europe/Lisbon",
+  "kind": "sole_trader",
   "administrator": {"user_code": "rita", "name": "Rita Exemplo"}
 }
 ```
 
-`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem `login` e, se esse nome entrar em mais do que uma empresa, `company`: são contas diferentes, cada uma com a sua palavra-passe. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
+`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. `kind` é o tipo de empresa: `sole_trader` em nome individual, `limited_by_quotas` numa "Lda.", `limited_by_shares` numa "S.A.", `general_partnership`, `limited_partnership`, `partnership_by_shares`, `individual_establishment`, `cooperative`, `foreign_branch` ou `other_entity`. Um administrador pode mudá-lo, e é ele que preenche [o resto](contrato.md#dados-da-empresa). **Um ficheiro escrito para uma versão anterior não tem `kind`, e já não serve:** junta-o antes de correr o comando. Sem ele, nada é criado, e a resposta diz que falta o tipo de empresa. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem `login` e, se esse nome entrar em mais do que uma empresa, `company`: são contas diferentes, cada uma com a sua palavra-passe. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
 
 | Momento | Caso | O que acontece |
 |---|---|---|
