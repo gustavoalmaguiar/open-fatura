@@ -2249,6 +2249,59 @@ async fn whoever_writes_a_note_knows_what_the_invoice_has_after_it() {
     assert_eq!(checked.invoice_after, None);
 }
 
+/// Each debit note is received by itself, so the invoice says how much is missing in all of them. It's the same that anyone
+/// gets by adding up what each one says.
+#[tokio::test]
+async fn an_invoice_says_what_is_outstanding_in_its_debit_notes() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let invoice = it.at_reduced_rate().await;
+    let shown = async |document: Uuid| {
+        let shown = issuer.document(company.id, &company.ana, document).await;
+        shown.unwrap()
+    };
+    let all = async |notes: &[&Document]| {
+        let mut sum = Decimal::new(0, 2);
+        for note in notes {
+            let note = shown(note.id).await;
+            assert_eq!(note.outstanding_in_debit_notes, None);
+            sum += parse_decimal(&note.outstanding.unwrap()).unwrap();
+        }
+        let found = shown(invoice.id).await.outstanding_in_debit_notes;
+        assert_eq!(found.as_deref(), Some(&*sum.to_string()));
+        sum.to_string()
+    };
+    assert_eq!(all(&[]).await, "0.00");
+    // Two units that cost 2.00 more, and the VAT of the first line. Their amounts are added up in two ways.
+    let more = [(2, "2", "2")];
+    let more = company.note(&mut it.it.app, debit, invoice.id, &more).await;
+    let more = it.issue_note(more).await.unwrap();
+    assert_eq!(all(&[&more]).await, "4.24");
+    let vat = it.correct_vat(debit, &invoice, &[(1, "NOR", "23")]).await;
+    assert_eq!(all(&[&more, &vat]).await, "6.79");
+    // Paid in part, and then whole.
+    it.receive(&more, "1.24").await;
+    assert_eq!(all(&[&more, &vat]).await, "5.55");
+    let rest = it.receive(&vat, "2.55").await;
+    assert_eq!(all(&[&more, &vat]).await, "3.00");
+    it.cancel(&rest).await.unwrap();
+    company.cancel(&issuer, vat.id, "Engano").await.unwrap();
+    assert_eq!(all(&[&more]).await, "3.00");
+
+    // Nobody receives of these.
+    let cancelled = it.it.issue().await;
+    let credit = it.credit(&cancelled, "1").await.unwrap();
+    assert_eq!(shown(credit.id).await.outstanding_in_debit_notes, None);
+    company.cancel(&issuer, credit.id, "Engano").await.unwrap();
+    company
+        .cancel(&issuer, cancelled.id, "Engano")
+        .await
+        .unwrap();
+    assert_eq!(shown(cancelled.id).await.outstanding_in_debit_notes, None);
+}
+
 /// What the customer withheld never came in, and it's in what there is to give back. Whoever sold has to know how much.
 #[tokio::test]
 async fn says_how_much_was_withheld_of_each_document() {

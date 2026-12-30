@@ -95,6 +95,7 @@
       "outstanding": null,
       "to_return": null,
       "withheld": null,
+      "outstanding_in_debit_notes": null,
       "cancellation": null,
       "original_printed": false
     },
@@ -169,6 +170,7 @@
       "outstanding": "221.40",
       "to_return": "0.00",
       "withheld": null,
+      "outstanding_in_debit_notes": "0.00",
       "cancellation": null,
       "original_printed": false
     }

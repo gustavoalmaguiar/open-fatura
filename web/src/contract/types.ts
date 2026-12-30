@@ -386,6 +386,11 @@ export type Document = {
    */
   withheld: Decimal | null,
   /**
+   * What is still to be received in all the debit notes of this invoice, as in `InvoiceAfter`. Each one is received by
+   * itself, and isn't in `outstanding`. The screen never adds them up. `null` in a note, and in what was cancelled.
+   */
+  outstanding_in_debit_notes: Decimal | null,
+  /**
    * `null` if it still counts. Whoever shows a cancelled one has to say so.
    */
   cancellation: Cancellation | null,

@@ -234,6 +234,7 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
         outstanding,
         to_return,
         withheld,
+        outstanding_in_debit_notes,
         replaced_by,
     } = shown;
     // Every line of a note says the same about the invoice.
@@ -301,6 +302,7 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
         outstanding: outstanding.map(Decimal),
         to_return: to_return.map(Decimal),
         withheld: withheld.map(Decimal),
+        outstanding_in_debit_notes: outstanding_in_debit_notes.map(Decimal),
     })
 }
 

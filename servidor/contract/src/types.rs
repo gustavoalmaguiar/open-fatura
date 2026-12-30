@@ -1348,6 +1348,9 @@ pub struct Document {
     /// Nothing says how much of `to_return` it is, unless all of the invoice is to return.
     /// Also `null` where `to_return` is.
     pub withheld: Option<Decimal>,
+    /// What is still to be received in all the debit notes of this invoice, as in `InvoiceAfter`. Each one is received by
+    /// itself, and isn't in `outstanding`. The screen never adds them up. `null` in a note, and in what was cancelled.
+    pub outstanding_in_debit_notes: Option<Decimal>,
     /// `null` if it still counts. Whoever shows a cancelled one has to say so.
     pub cancellation: Option<Cancellation>,
     /// Someone already asked for the PDF, so the next one won't be the original.
