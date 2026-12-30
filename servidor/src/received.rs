@@ -269,7 +269,8 @@ impl Issuer {
         let mut tx = begin_for(&self.pool, company, session).await?;
         // `document_balance` for each document would take seconds in a large company. Without a correction of
         // the VAT, what is owed is only the total without the notes and the receipts, so that is enough to
-        // choose. Safe, because all of it is written here.
+        // choose. With one, all the documents that depend on each other come at once. Safe, because all of it is
+        // written here.
         let rows: Vec<(Json<OutstandingDocument>, i64)> = sqlx::query_as(AssertSqlSafe(format!(
             "with notes as materialized (
                  select l.corrects_document_id as invoice, n.id, n.gross,
@@ -297,14 +298,15 @@ impl Issuer {
              ),
              -- An invoice and the debit notes that corrected its VAT depend on each other.
              together as materialized (
-                 select invoice as id from notes where corrects_vat and not is_credit
-                 union
-                 select id from notes where corrects_vat and not is_credit
+                 select b.* from (
+                     select distinct invoice from notes where corrects_vat and not is_credit
+                 ) n cross join lateral balances_together(n.invoice) b
              ),
              chosen as materialized (
                  select d.id, d.date, d.number from documents d
                      left join credits c on c.id = d.id
                      left join receipts_of r on r.id = d.id
+                     left join together t on t.document_id = d.id
                  where d.company_id = current_company() and d.document_number ~ '^(FT|FR|ND) '
                      and ($5::uuid is null or d.customer_id = $5)
                      and (d.date, d.number, d.id) > ($1::text::date, $2, $3)
@@ -312,8 +314,8 @@ impl Issuer {
                          select from cancellations c
                          where c.company_id = current_company() and c.document_id = d.id
                      )
-                     and case when d.id in (select id from together)
-                         then (select b.{field} > 0 from document_balance(d.id) b)
+                     and case when t.document_id is not null
+                         then t.{field} > 0
                          else d.gross {sign} coalesce(c.amount, 0) + coalesce(r.amount, 0)
                              -- It was paid when it was issued.
                              + case when d.document_number ~ '^FR ' then d.gross else 0 end
@@ -351,8 +353,13 @@ impl Issuer {
                  'to_return', b.to_return::text
              ), c.number
              from chosen c
-                 join documents d on d.company_id = current_company() and d.id = c.id,
-                 document_balance(c.id) b
+                 join documents d on d.company_id = current_company() and d.id = c.id
+                 left join together t on t.document_id = c.id
+                 cross join lateral (
+                     select t.total, t.credited, t.settled, t.outstanding, t.to_return where t.document_id is not null
+                     union all
+                     select a.* from document_balance(case when t.document_id is null then c.id end) a
+                 ) b
              order by c.date, c.number, c.id"
         )))
         .bind(date)

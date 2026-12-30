@@ -29,6 +29,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 pub const ADMIN: &str = "postgres";
@@ -1279,6 +1280,74 @@ pub async fn assert_intact(server: &Server, signing: &Signing, documents: i64) {
     );
 }
 
+/// Someone who stopped in the middle of what they asked, as [`Server::hold_the_first`] says.
+pub struct Held {
+    function: &'static str,
+    owner: PgConnection,
+}
+
+impl Server {
+    /// Makes the first one that calls this function, with this parameter and this answer, stop right after it, until the
+    /// test lets go. So whatever the test does in between is between two things that they read, every time.
+    ///
+    /// The first lock says that someone already called it, and stays with their connection: whoever only reads can't
+    /// write that anywhere. The test has the second one.
+    pub async fn hold_the_first(
+        &self,
+        function: &'static str,
+        (parameter, returns): (&str, &str),
+    ) -> Held {
+        let answer = if returns == "void" {
+            ""
+        } else {
+            " answer::jsonb"
+        };
+        let change = format!(
+            "alter function {function}({parameter}) rename to {function}_now;
+             create function {function}(p_what {parameter}) returns {returns} language plpgsql volatile as $$
+             declare
+                 answer text := {function}_now(p_what)::text;
+             begin
+                 if not exists (select from pg_locks where locktype = 'advisory' and objid = 1) then
+                     perform pg_advisory_lock(1);
+                     perform pg_advisory_xact_lock(2);
+                 end if;
+                 return{answer};
+             end $$"
+        );
+        let mut owner = self.connect(OWNER).await;
+        owner.execute(AssertSqlSafe(change)).await.unwrap();
+        owner.execute("select pg_advisory_lock(2)").await.unwrap();
+        Held { function, owner }
+    }
+}
+
+impl Held {
+    /// Waits until they stop there.
+    pub async fn until_it_came<T>(mut self, asking: &JoinHandle<T>) -> Self {
+        let waits = "select exists (
+            select from pg_locks where locktype = 'advisory' and objid = 2 and not granted
+        )";
+        let start = Instant::now();
+        while !sqlx::query_scalar::<_, bool>(waits)
+            .fetch_one(&mut self.owner)
+            .await
+            .unwrap()
+        {
+            let function = self.function;
+            assert!(!asking.is_finished(), "{function}: it never stopped");
+            assert!(start.elapsed().as_secs() < 20, "{function}: it never came");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        self
+    }
+
+    pub async fn let_go(mut self) {
+        let unlock = "select pg_advisory_unlock(2)";
+        self.owner.execute(unlock).await.unwrap();
+    }
+}
+
 pub struct Setup {
     pub server: Server,
     pub signing: Signing,
@@ -1528,14 +1597,15 @@ impl Setup {
         document
     }
 
-    /// How many rows were read since the server started, without the ones that say who is asking. Those are
-    /// read more than once in each query, but they are always the same few.
-    pub async fn rows_read(&self) -> i64 {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+    /// How many rows were read since the server started, with all that the only connection of this pool read until now.
+    /// Without the ones that say who is asking: those are read more than once in each query, but they are always the same
+    /// few. The other connections may still add a few of their own.
+    pub async fn rows_read_by(&self, readers: &PgPool) -> i64 {
+        readers.execute(TELL_WHAT_IT_READ).await.unwrap();
         self.rows_counted().await
     }
 
-    /// The same, without waiting. Only what each connection already said with [`TELL_WHAT_IT_READ`], or when it ended.
+    /// The same, with what each connection already said with [`TELL_WHAT_IT_READ`], or when it ended.
     pub async fn rows_counted(&self) -> i64 {
         let mut admin = self.server.connect(ADMIN).await;
         let read = "select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::bigint

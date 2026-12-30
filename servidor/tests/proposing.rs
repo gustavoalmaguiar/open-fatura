@@ -4,13 +4,14 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, Setup, setup};
+use common::{ADMIN, APP, Company, Setup, producer, setup};
 use open_fatura_motor::{TaxRegion, VatCategory, vat_rate};
 use open_fatura_servidor::{
-    Document, IssueError, LineProposal, ProductContent, ProposalRequest, ProposalSource,
-    RecordError, SavedProduct, UsualTerms,
+    Document, IssueError, Issuer, Keys, LineProposal, ProductContent, ProposalRequest,
+    ProposalSource, RecordError, SavedProduct, UsualTerms,
 };
 use sqlx::{AssertSqlSafe, Executor};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use ProposalSource::{LastSale, Record};
@@ -1005,8 +1006,12 @@ async fn only_the_newest_documents_are_looked_at() {
     assert_eq!(price(&propose(&it).await), None);
 
     copy_documents(&it, 10_000, 30_000).await;
-    let before = it.rows_read().await;
+    let pool = it.server.pool_of(APP, 1).await;
+    let keys = Keys::from([(1, it.signing.key())]);
+    let issuer = Issuer::new(pool.clone(), keys, it.signing.program(), producer());
+    it.issuer = Arc::new(issuer.await.unwrap());
+    let before = it.rows_read_by(&pool).await;
     propose(&it).await;
-    let read = it.rows_read().await - before;
-    assert!(read < 2_000, "{read}");
+    let read = it.rows_read_by(&pool).await - before;
+    assert!((1..2_000).contains(&read), "{read}");
 }

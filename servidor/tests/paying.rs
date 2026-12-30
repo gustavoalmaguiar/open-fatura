@@ -965,12 +965,11 @@ async fn looks_for_the_same_money_only_in_the_last_ones() {
     let keys = Keys::from([(1, it.signing.key())]);
     let issuer = Issuer::new(pool.clone(), keys, it.signing.program(), producer());
     let issuer = issuer.await.unwrap();
-    let before = it.rows_read().await;
+    let before = it.rows_read_by(&pool).await;
     let checked = issuer
         .check_draft(it.company.id, &it.company.ana, draft)
         .await;
     assert_eq!(checked.unwrap().to_confirm, []);
-    pool.close().await;
-    let rows = it.rows_read().await - before;
+    let rows = it.rows_read_by(&pool).await - before;
     assert!((400..3000).contains(&rows), "{rows} rows");
 }

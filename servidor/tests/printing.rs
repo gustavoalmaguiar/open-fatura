@@ -11,7 +11,7 @@ use open_fatura_servidor::{
     Session, SessionLimits,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
-use sqlx::{AssertSqlSafe, Connection, Executor, Row};
+use sqlx::{AssertSqlSafe, Executor, Row};
 use std::fs::{self, File};
 use std::io::Write;
 use std::mem::swap;
@@ -1399,9 +1399,9 @@ async fn printing_does_not_read_the_whole_log() {
             generate_series(1, 5000) n, (values (''), (' receipt')) as each(of)";
     assert_eq!(it.it.company.run(&mut admin, log).await.unwrap(), 10_000);
     admin.execute("vacuum analyze").await.unwrap();
-    admin.close().await.unwrap();
-    let before = it.it.rows_read().await;
+    admin.execute(common::TELL_WHAT_IT_READ).await.unwrap();
     let pool = it.it.server.pool_of(common::APP, 1).await;
+    let before = it.it.rows_read_by(&pool).await;
     let keys = Keys::from([(1, it.it.signing.key())]);
     let signer = it.it.signing.program();
     let issuer = Issuer::new(pool.clone(), keys, signer, common::producer());
@@ -1413,8 +1413,7 @@ async fn printing_does_not_read_the_whole_log() {
         let printed = issuer.print_receipt(&it.program, it.request(receipt.id));
         assert_eq!(printed.await.unwrap().is_original, is_original);
     }
-    pool.close().await;
-    let rows = it.it.rows_read().await - before;
+    let rows = it.it.rows_read_by(&pool).await - before;
     assert!((1..1000).contains(&rows), "{rows} rows");
     // The database keeps it too, whoever asks.
     let again = format!(

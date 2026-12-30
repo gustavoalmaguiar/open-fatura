@@ -6,7 +6,8 @@
 mod common;
 
 use common::{
-    ADMIN, APP, Company, IssueAsSeen, NAMELESS, OWNER, PERSON_NIF, Setup, producer, setup,
+    ADMIN, APP, Company, IssueAsSeen, NAMELESS, OWNER, PERSON_NIF, Setup, TELL_WHAT_IT_READ,
+    producer, setup,
 };
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
@@ -824,9 +825,8 @@ async fn a_file_with_many_documents_and_customers() {
         // Only the documents: there are so few receipts that Postgres reads them all each time.
         let read = "select coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)
             from pg_stat_user_tables where relname = 'documents'";
-        it.rows_read().await;
+        admin.execute(TELL_WHAT_IT_READ).await.unwrap();
         let before: i64 = it.company.get(&mut admin, read).await;
-        // What a connection read is only sure to be counted once it ends.
         let pool = it.server.pool_of(APP, 1).await;
         let keys = Keys::from([(1, it.signing.key())]);
         let issuer = Issuer::new(pool.clone(), keys, it.signing.program(), producer());
@@ -838,8 +838,7 @@ async fn a_file_with_many_documents_and_customers() {
         };
         let export = issuer.await.unwrap().export_saft(request).await;
         assert_eq!(export.is_ok(), receipts > 0);
-        pool.close().await;
-        it.rows_read().await;
+        pool.execute(TELL_WHAT_IT_READ).await.unwrap();
         reads.push(it.company.get::<i64>(&mut admin, read).await - before);
     }
     assert!(reads[1] < reads[0] + 20 * 1001, "{reads:?}");
