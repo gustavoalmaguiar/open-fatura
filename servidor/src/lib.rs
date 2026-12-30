@@ -59,6 +59,7 @@ pub use draft::{
 };
 pub use emails::{
     CannotSend, CustomerEmail, EmailAnswer, EmailChange, EmailContent, ErasedBecause, Erasure,
+    is_address,
 };
 pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,

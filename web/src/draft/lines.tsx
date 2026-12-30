@@ -7,6 +7,7 @@ import type { Day, Decimal, Document, DocumentLine } from '../contract/types.ts'
 import { monthOf } from '../days.ts'
 import { isSameAmount, readNumber, withCents } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
+import { isStillThere, selectsWhole } from '../parts/focus.ts'
 import { Choice, type Group } from '../parts/choice.tsx'
 import { Menu } from '../parts/menu.tsx'
 import { t } from '../texts/index.ts'
@@ -130,13 +131,15 @@ function LineRows({ line, number, count, day, last, before, typing, errorAt, isO
             aria-labelledby={by(field)}
             aria-describedby={about(field)}
             aria-invalid={error ? true : undefined}
-            onFocus={(event) => event.target.select()}
+            {...selectsWhole}
             onChange={(event) => {
               setTyped(event.target.value)
               actions.onTyping(id(field))
               actions.change(key, { [field]: event.target.value }, t.draft.did.written(field, number), id(field))
             }}
-            onBlur={() => {
+            onBlur={({ currentTarget }) => {
+              // In another tab they are still in the middle of it, and the next digit would go after the cents.
+              if (isStillThere(currentTarget)) return
               // `40.5` is written as `40,50`, so that the person sees what was understood.
               const written = read.is === 'number' ? inField(read.value, field === 'price' ? 2 : 0) : line[field]
               if (written !== line[field]) actions.change(key, { [field]: written }, t.draft.did.written(field, number), id(field))
@@ -423,15 +426,20 @@ function Growing({ value, onChange, ...rest }: GrowingProps) {
       element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`
     }
     fit()
-    // Where it breaks depends on the width.
+    // Where it breaks depends on the width. Its height only changes in the next frame: while the sizes are being read, it's an error of the page.
     let width = element.offsetWidth
+    let next = 0
     const watch = new ResizeObserver(() => {
       if (element.offsetWidth === width) return
       width = element.offsetWidth
-      fit()
+      cancelAnimationFrame(next)
+      next = requestAnimationFrame(fit)
     })
     watch.observe(element)
-    return () => watch.disconnect()
+    return () => {
+      watch.disconnect()
+      cancelAnimationFrame(next)
+    }
   }, [value])
   return <textarea {...rest} ref={field} rows={1} value={value} onChange={(event) => onChange(event.target.value.replace(/\n/g, ' '))} />
 }

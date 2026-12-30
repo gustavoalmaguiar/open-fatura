@@ -63,6 +63,21 @@ export const signOut = (entry: string, company: string, signal?: AbortSignal) =>
   })
 
 /**
+ * Whom to talk to when the program can't help. Anyone can ask, and it answers even when a company doesn't open or
+ * when there are too many requests for anything else. Ask when the page opens, and keep it: later there may be no
+ * network. If it fails, the screens are as if there was no contact.
+ */
+export const getInstallation = (signal?: AbortSignal) =>
+  call<T.Installation>()({
+    method: 'GET',
+    address: path`/app/installation`,
+    statuses: [200],
+    fields: ['contact'],
+    errors: [],
+    signal,
+  })
+
+/**
  * Where this browser is signed in. It only looks at the cookies of this request, so it says nothing to anyone
  * else. Without any, the list is empty.
  */

@@ -103,7 +103,7 @@ const LONGEST: usize = 254;
 
 /// Whether this is a single address, as most servers take them (RFC 5321, 4.1.2). There is no name around it, nor anything
 /// between quotes. Whether someone reads it, only a message can tell.
-pub(crate) fn is_address(text: &str) -> bool {
+pub fn is_address(text: &str) -> bool {
     let Some((local, domain)) = text.rsplit_once('@') else {
         return false;
     };

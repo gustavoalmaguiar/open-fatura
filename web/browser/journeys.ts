@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { after, test } from 'node:test'
-import { address, another, close, databaseOf, first, issuedWith, lineOf, login, password, psql, signsInElsewhere, Someone } from './place.ts'
+import { address, another, close, databaseOf, first, issuedWith, lineOf, login, password, psql, signsInElsewhere, Someone, TAB } from './place.ts'
 
 after(close)
 
@@ -24,12 +24,12 @@ test('repeats the last invoice and issues it, with only the keyboard', async () 
   await someone.title('Entrar')
   await page.getByText(TEST).waitFor()
   await keyboard.type(login)
-  await keyboard.press('Tab')
+  await keyboard.press(TAB)
   await keyboard.type(password)
   await keyboard.press('Enter')
   await someone.title('Rascunhos')
   // From the title, the first Tab is the main button.
-  await keyboard.press('Tab')
+  await keyboard.press(TAB)
   await keyboard.press('Enter')
   await page.getByRole('combobox', { name: 'Para quem?' }).waitFor()
   assert.equal(await focused(someone), 'customer')
@@ -298,7 +298,7 @@ test('three mistakes are on the review, each one takes to its field, and a futur
   await page.getByRole('textbox', { name: 'Preço sem IVA' }).fill('400')
   await page.getByRole('button', { name: 'Escolher outra data' }).click()
   await page.getByLabel('Data da fatura').fill('31/12/2030')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(TAB)
   await page.locator('main').getByText(/É 10 vezes mais/).waitFor()
   await someone.looksRight('8-avisos')
   await page.getByRole('button', { name: 'Rever' }).click()

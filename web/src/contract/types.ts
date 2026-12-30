@@ -287,6 +287,23 @@ export type CompanyLines = {
 };
 
 /**
+ * Whoever runs the program, or helps the people who use it. At least one of these isn't `null`. A page shows them as
+ * text, and only makes a link of the email and of the phone.
+ */
+export type Contact = {
+  name: string | null,
+  /**
+   * Only letters, digits and `@._+-`. The link is `mailto:` and this, with `%2B` for each `+`: some programs read it
+   * as a space (RFC 6068, 5).
+   */
+  email: string | null,
+  /**
+   * Digits, with a space between some of them, and maybe a `+` first. The link is `tel:` and this without the spaces.
+   */
+  phone: string | null,
+};
+
+/**
  * What is left to correct in an invoice, after the notes that still count.
  */
 export type Correctable = {
@@ -1250,6 +1267,16 @@ export type Found<T> = {
    * comes first, and there are 10 at the most. The screen has to say so, and never chooses one by itself.
    */
   approximate: boolean,
+};
+
+/**
+ * What whoever installed the program says of it.
+ */
+export type Installation = {
+  /**
+   * `null` if nobody wrote one. Then the screens only say whoever runs the program.
+   */
+  contact: Contact | null,
 };
 
 /**

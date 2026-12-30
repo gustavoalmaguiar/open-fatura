@@ -1176,7 +1176,7 @@ async fn a_version_without_a_producer_only_shows() {
     let companies = Arc::new(companies.unwrap());
     let origin = Origin::parse(HERE).unwrap();
     let without = Server::with(limits, |work| {
-        router(origin, Screens::default(), limits, work, companies)
+        router(origin, Screens::default(), None, limits, work, companies)
     });
     let without = without.await;
     let check = ana.asking(Request::CheckDraft, draft, &Value::Null);

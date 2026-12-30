@@ -6,7 +6,7 @@ import { after, test } from 'node:test'
 import type { Locator, Route } from 'playwright-core'
 import type { Draft, DraftCheck, People } from '../src/contract/types.ts'
 import { claims, refusal, unissued } from './claims.ts'
-import { another, close, goesOnOnceOpen, hasPrice, issuedWith, lineOf, losesASale, NOT_PAID, password, SECRET, signsInElsewhere, Someone, stopsAfter, stopsOnce } from './place.ts'
+import { another, close, goesOnOnceOpen, hasPrice, issuedWith, lineOf, losesASale, NOT_PAID, password, readsCopies, SECRET, signsInElsewhere, Someone, stopsAfter, stopsOnce, TAB } from './place.ts'
 
 after(close)
 
@@ -1443,7 +1443,7 @@ test('whoever lost access can take what they wrote, and finds it there if they c
   const someone = await (await Someone.arrives()).signIn('sara', SECRET)
   await someone.title('Rascunhos')
   const { page, context } = someone
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const canRead = await readsCopies(context)
   await opens(someone, await someone.makes(await lineOf(someone, '10.00')))
   await someone.total('12,30 €')
   const { company, draft } = someone
@@ -1461,8 +1461,10 @@ test('whoever lost access can take what they wrote, and finds it there if they c
   await someone.looksRight('25-sem-acesso')
   await page.getByRole('button', { name: 'Copiar' }).click()
   await page.getByRole('button', { name: 'Copiado' }).waitFor()
-  const copied = (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\u00a0', ' ')
-  assert.match(copied, /Consumidor final\nApoio · 1 h · 12,00 € · 23%/)
+  if (canRead) {
+    const copied = (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\u00a0', ' ')
+    assert.match(copied, /Consumidor final\nApoio · 1 h · 12,00 € · 23%/)
+  }
   // It's also in the list, which no longer has the company.
   await page.getByRole('button', { name: 'Escolher outra empresa' }).click()
   await page.getByRole('heading', { name: STUCK }).waitFor()
@@ -2023,7 +2025,7 @@ test('a wrong date that is no longer in the field keeps nobody from going on', a
   await page.getByRole('textbox', { name: 'Preço sem IVA' }).fill('11')
   await date.fill('31/12/2026')
   await date.fill('nada disto')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(TAB)
   const undo = page.getByRole('button', { name: /^Desfazer/ })
   await undo.click()
   assert.equal(await date.inputValue(), '30/12/2026')
@@ -2033,7 +2035,7 @@ test('a wrong date that is no longer in the field keeps nobody from going on', a
   await page.getByRole('button', { name: 'Voltar a editar' }).click()
   // Back to the day in which it's issued, which is what was there first.
   await date.fill('nada disto')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(TAB)
   await undo.click()
   await undo.click()
   await page.getByRole('button', { name: 'Escolher outra data' }).waitFor()

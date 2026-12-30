@@ -6,7 +6,7 @@ import { after, test } from 'node:test'
 import type { Download } from 'playwright-core'
 import type { Document } from '../src/contract/types.ts'
 import { refusal } from './claims.ts'
-import { another, close, first, lineOf, password, SECRET, signsInElsewhere, signsOutElsewhere, Someone, stopsOnce } from './place.ts'
+import { another, close, first, lineOf, password, SECRET, signsInElsewhere, signsOutElsewhere, Someone, stopsOnce, TAB } from './place.ts'
 
 after(close)
 
@@ -246,12 +246,12 @@ test('with the keyboard alone', async () => {
   await opens(someone)
   await page.getByLabel(/^O mês passado/).focus()
   await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(TAB)
   await page.keyboard.press('Enter')
   await page.keyboard.press('Home')
   await page.keyboard.press('Enter')
   await page.getByText('Este mês ainda não acabou.').waitFor()
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(TAB)
   const [file] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')])
   assert.equal(file.suggestedFilename(), `TESTE-SAFT-${first.nif}-${year}-${month}.xml`)
   await someone.leaves()

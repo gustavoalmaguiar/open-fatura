@@ -56,7 +56,10 @@ Lê a configuração destas variáveis de ambiente:
   OPEN_FATURA_KEYS      A pasta com as chaves públicas, cada uma com o número da versão, como 1.txt.
   OPEN_FATURA_COMPANIES O ficheiro com o identificador de cada empresa. O create-company junta-as, e o
                         serve avisa nos registos se faltar a base de dados de alguma. Sem esta
-                        variável, ninguém dá por isso.";
+                        variável, ninguém dá por isso.
+  OPEN_FATURA_CONTACT_NAME, OPEN_FATURA_CONTACT_EMAIL e OPEN_FATURA_CONTACT_PHONE
+                        Com quem falar quando o programa não chega. São facultativas, e qualquer
+                        pessoa que abra o endereço as vê.";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args_os()

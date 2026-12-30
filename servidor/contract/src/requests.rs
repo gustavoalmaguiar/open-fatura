@@ -208,6 +208,17 @@ requests! {
         answer: [204] (),
         errors: [OtherEntry],
     }
+    /// Whom to talk to when the program can't help. Anyone can ask, and it answers even when a company doesn't open or
+    /// when there are too many requests for anything else. Ask when the page opens, and keep it: later there may be no
+    /// network. If it fails, the screens are as if there was no contact.
+    GetInstallation: Get "/app/installation" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] Installation,
+        errors: [],
+    }
     /// Where this browser is signed in. It only looks at the cookies of this request, so it says nothing to anyone
     /// else. Without any, the list is empty.
     ListSessions: Get "/app/sessions" {

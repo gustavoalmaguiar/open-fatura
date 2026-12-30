@@ -5,7 +5,7 @@ import { after, test } from 'node:test'
 import type { Route } from 'playwright-core'
 import type { Document, Receipt } from '../src/contract/types.ts'
 import { claims, refusal } from './claims.ts'
-import { close, goesOnOnceOpen, lineOf, Someone, stopsAfter } from './place.ts'
+import { close, goesOnOnceOpen, lineOf, Someone, stopsAfter, TAB } from './place.ts'
 
 after(close)
 
@@ -1171,7 +1171,7 @@ test('stamp duty is chosen by words, or by the code of another item, and the rec
   await chooses('Outra verba do imposto do selo')
   const item = page.getByLabel('Código da verba')
   await item.fill('Artigo 7.º do Código do Selo')
-  await item.press('Tab')
+  await item.press(TAB)
   await page.getByText('Isto não é o código de uma verba. Escreva só o número dela, com pontos, como 22.2.').waitFor()
   await someone.looksRight('70-selo-outra-verba')
   await issue(someone)
@@ -1256,7 +1256,7 @@ test('less than the invoice asks if the rest was tax, and nothing goes out witho
   await amount.fill('')
   await amount.pressSequentially('1000', { delay: 60 })
   assert.equal(await question.count(), 0)
-  await amount.press('Tab')
+  await amount.press(TAB)
   await question.waitFor()
   assert.equal(await question.getByRole('radio', { checked: true }).count(), 0)
   await issue(someone)
@@ -1267,10 +1267,10 @@ test('less than the invoice asks if the rest was tax, and nothing goes out witho
   await someone.looksRight('71-recebi-menos')
   // With all of it, there is nothing to answer.
   await amount.fill('1230')
-  await amount.press('Tab')
+  await amount.press(TAB)
   await question.waitFor({ state: 'detached' })
   await amount.fill('1000')
-  await amount.press('Tab')
+  await amount.press(TAB)
   await isPart(someone)
   await summary(someone).getByText('230,00\u00a0€').first().waitFor()
   await issue(someone)
@@ -1300,7 +1300,7 @@ test('what someone said about one amount is not said of another one', async () =
   await box.uncheck()
   await question.waitFor({ state: 'detached' })
   await amount.fill('980')
-  await amount.press('Tab')
+  await amount.press(TAB)
   await question.waitFor()
   assert.equal(await answered.count(), 0)
   await issue(someone)
@@ -1311,7 +1311,7 @@ test('what someone said about one amount is not said of another one', async () =
   await amount.fill('')
   await amount.pressSequentially('970', { delay: 60 })
   assert.equal(await question.count(), 1)
-  await amount.press('Tab')
+  await amount.press(TAB)
   assert.equal(await answered.count(), 0)
   // One that comes with all of its money isn't what they were asked about.
   await isPart(someone)
@@ -1353,7 +1353,7 @@ for (const how of ['the mouse', 'the cursor still there', 'Enter'] as const) {
       await page.waitForTimeout(600)
       assert.deepEqual([asked, await page.getByLabel('Quanto ficou retido?').count()], [[], 1])
       // On the button, they already left the field, and it's as with anything else that they wrote.
-      await amount.press('Tab')
+      await amount.press(TAB)
       await button.focus()
       await page.keyboard.press('Enter')
     } else if (how === 'the mouse') {
@@ -1452,7 +1452,7 @@ test('with all of the money there, nobody reads that less came in', async () => 
   await isTax(someone)
   await page.getByLabel('Quanto ficou retido?').fill('230')
   await amount.fill('1230')
-  await amount.press('Tab')
+  await amount.press(TAB)
   await page.getByText('Entrou menos do que falta').waitFor({ state: 'detached' })
   assert.equal(await page.getByLabel('Quanto ficou retido?').count(), 0)
   // Whoever says it again finds what they wrote.
@@ -1460,7 +1460,7 @@ test('with all of the money there, nobody reads that less came in', async () => 
   await isTax(someone)
   assert.equal(await page.getByLabel('Quanto ficou retido?').inputValue(), '230')
   await amount.fill('1230')
-  await amount.press('Tab')
+  await amount.press(TAB)
   await summary(someone).getByText('1\u00a0230,00\u00a0€').first().waitFor()
   await issue(someone)
   await someone.title(/^Recibo de teste RG .* emitido$/)
@@ -1527,7 +1527,7 @@ test('what was written about a payment is still there for whoever comes back', a
   assert.equal(await page.getByLabel(it.document_number).inputValue(), '12,5')
   // A day that isn't one is said, and nothing goes out.
   await page.getByLabel('Quando recebeu?').fill('31/02/2027')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(TAB)
   await page.getByText('Não percebemos esta data. Um exemplo: 27/01/2027.').waitFor()
   await issue(someone)
   assert.equal((await receiptsOf(someone, it)).length, 0)

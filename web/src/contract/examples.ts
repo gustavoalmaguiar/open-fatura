@@ -86,6 +86,20 @@ export const examples = {
     "revision": null,
     "status": 204
   } satisfies Example<null, null, null>,
+  getInstallation: {
+    "answer": {
+      "contact": {
+        "email": "apoio@exemplo.pt",
+        "name": "Apoio da Empresa de Exemplo",
+        "phone": "+351 200 000 000"
+      }
+    },
+    "body": null,
+    "path": "/app/installation",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.Installation>,
   listSessions: {
     "answer": {
       "items": [

@@ -168,10 +168,29 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF. Obrigatória |
 | `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
 | `OPEN_FATURA_COMPANIES` | O ficheiro que diz que empresas deve haver, com o identificador de cada uma. O `create-company` cria-o e junta-as, e o `serve` só o lê. É igual para os dois. Se faltar, tudo funciona, mas [ninguém dá por uma base de dados que desapareça](#uma-empresa-que-desaparece) com o programa parado |
+| `OPEN_FATURA_CONTACT_NAME`, `OPEN_FATURA_CONTACT_EMAIL` e `OPEN_FATURA_CONTACT_PHONE` | [Com quem falar](#com-quem-falar) quando o programa não chega. São facultativas, e pode haver só uma |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
 **As palavras-passe da base de dados** não entram na configuração. Ficam no ficheiro do passo 3, e `PGPASSFILE` diz onde está. [Cada comando usa a sua conta](#os-comandos-de-quem-instala). A de `open_fatura_owner` não serve ao `serve`: tira essa linha do ficheiro que ele lê, e guarda-a noutro, só para quem gere a instalação. **A ligação não é cifrada:** se o Postgres estiver noutra máquina, usa uma rede privada ou um túnel. Essa máquina também tem de ser Linux ou macOS: o Postgres em Windows recusa [uma opção](https://www.postgresql.org/docs/18/runtime-config-connection.html#GUC-CLIENT-CONNECTION-CHECK-INTERVAL) de que o programa precisa.
+
+### Com quem falar
+
+Quem se esquece da palavra-passe, ou encontra a empresa parada, lê que deve falar com quem gere o programa. Diz aqui quem é:
+
+| Variável | O que aceita |
+|---|---|
+| `OPEN_FATURA_CONTACT_NAME` | Um nome com 60 letras ou menos, e não só com sinais, como `Apoio da Empresa de Exemplo` |
+| `OPEN_FATURA_CONTACT_EMAIL` | Um só email, como `apoio@exemplo.pt`, com letras sem acentos, algarismos, ponto, `_`, `+` e `-` |
+| `OPEN_FATURA_CONTACT_PHONE` | Um só número, como `+351 200 000 000`, com algarismos e um espaço entre eles |
+
+- **Qualquer pessoa que abra o endereço o vê, sem entrar.** Usa um email e um telefone da equipa, e não os pessoais de alguém.
+- **Por isso, também qualquer pessoa te pode escrever a pedir um código.** Antes de o dares, confirma por outro meio em que confies que é mesmo quem diz ser. O nome, o NIF da empresa e a pressa não provam nada.
+- **É o mesmo para todas as empresas** desta instalação.
+- **Um valor errado, ou vazio, não deixa o programa arrancar.** Os outros comandos também o recusam. Para não haver contacto, retira a variável.
+- **Para o mudar, reinicia o programa.** O browser guarda o antigo até 5 minutos, e uma página já aberta fica com ele até ser recarregada.
+
+O programa dá-o em [`getInstallation`](contrato.md#com-quem-falar). A resposta fica feita ao arrancar, e não ocupa nenhum dos lugares dos outros pedidos nem aparece nos registos. Só precisa de uma ligação livre, como os ecrãs.
 
 ### Os comandos de quem instala
 
@@ -729,7 +748,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | Há uma sessão que ainda vale, nos pedidos que podem responder `signed_out`. Pergunta-se à base de dados antes de receber o corpo | `signed_out` |
 | A pessoa não tem de mudar primeiro a palavra-passe | `must_change_password` |
 | A pessoa tem menos de 8 pedidos ao mesmo tempo. O seguinte espera 2 segundos | `try_again` |
-| Há menos de 16 pedidos sem sessão a ser respondidos, de todos os endereços juntos | `try_again` |
+| Há menos de 16 pedidos sem sessão a ser respondidos, de todos os endereços juntos. [Com quem falar](#com-quem-falar) não conta | `try_again` |
 | Há menos de 16 sessões a ser conferidas ou fechadas. A seguinte espera 2 segundos | `try_again` |
 | A empresa tem menos de 16 pedidos a ser respondidos, 4 pessoas a entrar e 4 sessões a ser conferidas. O seguinte espera 2 segundos | `try_again` |
 | `If-Match: "3"` ou `If-None-Match: *`, e nunca os dois | `precondition_required` ou `invalid_request` |
@@ -1057,7 +1076,7 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 Todos os pedidos estão ligados. Falta ainda:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
-- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`code_for_oneself`, `company_unavailable`, `company_stopped`, `key_reused`, `key_not_proved`). Por agora, os textos só dizem "quem gere esta instalação" ou "quem gere o programa";
+- mostrar nos ecrãs [com quem falar](contrato.md#com-quem-falar). O servidor já o diz, mas os textos ainda só dizem "quem gere este programa";
 - um contacto de quem mantém o programa, que não seja público, para onde enviar a [descrição de uma empresa parada](#descrever-uma-empresa-parada);
 - quando uma empresa volta a abrir, gravar logo o que se escreveu entretanto. Por agora, só se grava ao mexer no rascunho, ao rever ou ao ir à lista;
 - avisar do mês também quando a descrição tem o número de um contrato ou de uma proposta. "Contrato n.º 11/2026 - dezembro", repetido em janeiro, não dá aviso nenhum;
