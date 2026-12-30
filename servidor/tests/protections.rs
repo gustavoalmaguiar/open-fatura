@@ -251,10 +251,27 @@ async fn only_training_series_exist() {
         let real = "insert into series (company_id, kind, code, validation_code, training)
             values ('{C}1', 'FT', 'REAL', 'AAAA3333', false)";
         refused(&mut connection, real, "series_only_for_training").await;
+        let numbered = "insert into series (company_id, kind, code, validation_code, certificate)
+            values ('{C}1', 'FT', 'REAL', 'AAAA3333', 1)";
+        let expected = match role {
+            APP => DENIED,
+            _ => "series_without_certificate",
+        };
+        refused(&mut connection, numbered, expected).await;
     }
     let mut owner = server.connect(OWNER).await;
     let change = "update series set training = false where id = '{C}3'";
     refused(&mut owner, change, "the identity of a series never changes").await;
+    // Also in a version that takes others.
+    let without = "alter table series drop constraint series_without_certificate";
+    owner.execute(without).await.unwrap();
+    let change = "update series set certificate = 1 where id = '{C}3'";
+    refused(
+        &mut owner,
+        change,
+        "the certificate of a series never changes",
+    )
+    .await;
 }
 
 /// Despacho n.º 8632/2014, 1.6.

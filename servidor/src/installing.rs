@@ -6,6 +6,7 @@ use crate::access::{
     AccessError, Code, CompanyDetails, CompanyPeople, create_company, list_companies,
 };
 use crate::letters::is_blank;
+use crate::mode::CERTIFICATE;
 use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
 use crate::receipt::RECEIPT;
 use open_fatura_motor::saft::InvoiceType;
@@ -262,11 +263,12 @@ pub async fn create_series(
         return Err(SeriesError::CodeTaken);
     }
     let id: Uuid = sqlx::query_scalar(
-        "insert into series (company_id, kind, code, validation_code, cash_vat, recovers, recovers_year)
+        "insert into series (company_id, kind, code, validation_code, cash_vat, recovers, recovers_year,
+             certificate)
          values (current_company(), $1, $2, coalesce($3, (
              -- At random, because a copy that was put back doesn't know the ones that were made after it.
              select $5 || $1 || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
-         )), $4, case when $6::smallint is not null then 'duplicates' end, $6)
+         )), $4, case when $6::smallint is not null then 'duplicates' end, $6, $7)
          returning id",
     )
     .bind(series.kind)
@@ -275,6 +277,7 @@ pub async fn create_series(
     .bind(series.cash_vat)
     .bind(FOR_TRAINING)
     .bind(series.recovers_year)
+    .bind(i32::from(CERTIFICATE))
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query(
@@ -283,7 +286,7 @@ pub async fn create_series(
              -- The check compares all of it with the series. The names are the ones of its columns.
              (select jsonb_build_object('series_id', id, 'kind', kind, 'code', code, 'training', training,
                  'validation_code', validation_code, 'cash_vat', cash_vat, 'recovers', recovers,
-                 'recovers_year', recovers_year)
+                 'recovers_year', recovers_year, 'certificate', certificate)
               from series where company_id = current_company() and id = $1)
          )",
     )
