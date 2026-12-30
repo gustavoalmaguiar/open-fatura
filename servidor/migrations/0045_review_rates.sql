@@ -26,9 +26,18 @@ create or replace function application_logs(action text) returns boolean languag
         'confirmed cash in a large sale'
     );
 
--- Only who can correct the records. If an accountant said it, the administrator would never hear of it.
+-- Only who can correct the records. If an accountant said it, the administrator would never hear of it. It says why, as
+-- `current_admin` does, for whoever loses the role after the application looked at it.
+create function may_review_rates() returns boolean language plpgsql stable as $$
+begin
+    if (current_session()).role is distinct from 'admin' then
+        raise exception 'only an administrator can do this'
+            using errcode = 'insufficient_privilege', constraint = 'needs_an_administrator';
+    end if;
+    return true;
+end $$;
 create policy only_an_administrator_reviews on audit_log as restrictive for insert to open_fatura_app
-    with check (action <> 'reviewed the VAT rates' or (select (current_session()).role) = 'admin');
+    with check (case when action = 'reviewed the VAT rates' then (select may_review_rates()) else true end);
 
 -- Once for each year, also if two of them say it at the same time.
 create unique index audit_log_rates on audit_log (company_id, (details ->> 'year'))

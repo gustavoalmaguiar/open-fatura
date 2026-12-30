@@ -408,7 +408,7 @@ async fn an_answer_about_people_that_was_lost_is_asked_again() {
     assert_eq!(chefe.people().await["invitations"], json!([]));
 }
 
-/// What someone else may know about the people of a company: nothing, not even who they are.
+/// Everyone sees what they can do something about, and one answer is for the whole company.
 #[tokio::test]
 async fn the_rates_are_reviewed_once_a_year() {
     let server = Connected::usual().await;
@@ -443,6 +443,7 @@ async fn the_rates_are_reviewed_once_a_year() {
     }
 }
 
+/// What someone else may know about the people of a company: nothing, not even who they are.
 #[tokio::test]
 async fn only_administrators_manage_a_company() {
     let server = Connected::usual().await;

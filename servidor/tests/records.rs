@@ -1393,6 +1393,47 @@ async fn the_rates_are_to_review_once_a_year_starts() {
     assert!(message(refused).contains("permission denied"));
 }
 
+/// Someone takes the role away after the application looked at it, and before anything is saved.
+#[tokio::test]
+async fn whoever_loses_the_role_half_way_reviews_nothing() {
+    let it = setup().await;
+    let access = Access::new(it.server.pool(APP).await, SessionLimits::default());
+    let access = access.await.unwrap();
+    let company = it.company.clone();
+    let mut admin = it.server.connect(ADMIN).await;
+    let hold = "begin; lock table audit_log in share mode";
+    admin.execute(sqlx::raw_sql(hold)).await.unwrap();
+    let reviewing =
+        tokio::spawn(async move { access.review_rates(company.id, &company.chefe, 2026).await });
+    let mut other = it.server.connect(ADMIN).await;
+    let waits = "select exists (select from pg_locks where relation = 'audit_log'::regclass and not granted)";
+    timeout(Duration::from_secs(20), async {
+        while !sqlx::query_scalar::<_, bool>(waits)
+            .fetch_one(&mut other)
+            .await
+            .unwrap()
+        {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let demoted = "update memberships set role = 'member' where code = 'chefe'";
+    it.as_owner(demoted).await;
+    admin.execute("rollback").await.unwrap();
+    let refused = reviewing.await.unwrap();
+    assert!(
+        matches!(refused, Err(AccessError::NotAllowed)),
+        "{refused:?}"
+    );
+    let saved = "select count(*) from audit_log where action = 'reviewed the VAT rates'";
+    let saved: i64 = sqlx::query_scalar(saved)
+        .fetch_one(&mut other)
+        .await
+        .unwrap();
+    assert_eq!(saved, 0);
+}
+
 /// Nothing to look at, so nobody is asked. The other records of the company don't matter: one is enough.
 #[tokio::test]
 async fn only_whoever_has_a_rate_is_asked_to_review_it() {
@@ -1525,19 +1566,41 @@ async fn an_administrator_says_that_the_rates_were_reviewed() {
     let log = "insert into audit_log (company_id, user_code, action, details)
         values (current_company(), session_code(), 'reviewed the VAT rates', '{\"year\": 2001}')";
     let refused = company.run(&mut it.app, log).await.unwrap_err();
-    assert!(message(refused).contains("row-level security"));
+    assert!(message(refused).contains("only an administrator can do this"));
 }
 
 /// In the older records it's a day when nothing happened. So only this question reads it, and nothing that is shown or
-/// exported.
+/// exported. `draft_json` copies the whole record, and the program drops it there: what a draft has of a product has a
+/// name for each thing.
 #[tokio::test]
 async fn nothing_else_reads_when_a_record_was_added() {
-    let it = setup().await;
+    let mut it = setup().await;
     let mut admin = it.server.connect(ADMIN).await;
-    let readers = "select coalesce(array_agg(proname::text order by proname), '{}') from pg_proc
-        where pronamespace = 'public'::regnamespace and prokind = 'f' and pg_get_functiondef(oid) ~ 'added_at'";
-    let readers: Vec<String> = it.company.get(&mut admin, readers).await;
-    assert_eq!(readers, ["vat_rates_to_review"]);
+    let functions = |what: &str| {
+        format!(
+            "select coalesce(array_agg(proname::text order by proname), '{{}}') from pg_proc
+             where pronamespace = 'public'::regnamespace and prokind = 'f' and {what}"
+        )
+    };
+    let named = functions("pg_get_functiondef(oid) ~ 'added_at'");
+    let whole = functions(
+        "(pg_get_functiondef(oid) ~* 'to_jsonb\\((\\w+)(\\.\\*)?\\)[^()]*from products \\1'
+             or prorettype = 'products'::regtype)",
+    );
+    for (readers, expected) in [(named, "vat_rates_to_review"), (whole, "draft_json")] {
+        let readers: Vec<String> = it.company.get(&mut admin, &readers).await;
+        assert_eq!(readers, [expected]);
+    }
+    let draft = it.company.draft(&mut it.app).await;
+    let session = &it.company.ana;
+    let shown = it
+        .issuer
+        .draft(it.company.id, session, draft)
+        .await
+        .unwrap();
+    let shown = serde_json::to_string(&shown).unwrap();
+    assert!(shown.contains("\"product\""), "{shown}");
+    assert!(!shown.contains("added_at"), "{shown}");
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
     for file in std::fs::read_dir(folder).unwrap() {
         let path = file.unwrap().path();

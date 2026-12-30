@@ -2216,7 +2216,7 @@ SABOTAGES = [
     ("the year of the rates starts early in the Azores", "servidor/migrations/0045_review_rates.sql", "extract(year from p_now at time zone c.time_zone)", "extract(year from p_now at time zone 'Europe/Lisbon')", ["--test", "records"]),
     ("a record of December is from January in the Azores", "servidor/migrations/0045_review_rates.sql", "1, 1, 0, 0, 0, c.time_zone)", "1, 1, 0, 0, 0, 'Europe/Lisbon')", ["--test", "records"]),
     ("an update in December asks about the year that ends", "servidor/migrations/0045_review_rates.sql", "least(now(), '2026-12-31 12:00Z'::timestamptz)", "least(now(), '2025-12-31 12:00Z'::timestamptz)", ["--test", "records"]),
-    ("an accountant hides the rates in the database", "servidor/migrations/0045_review_rates.sql", "(action <> 'reviewed the VAT rates' or (select (current_session()).role) = 'admin')", "(true)", ["--test", "records"]),
+    ("an accountant hides the rates in the database", "servidor/migrations/0045_review_rates.sql", "    with check (case when action = 'reviewed the VAT rates' then (select may_review_rates()) else true end);", "    with check (true);", ["--test", "records"]),
     ("an accountant hides the rates", "servidor/src/access.rs", "        if !is_admin {", "        if false && !is_admin {", ["--test", "records"]),
     ("two people review the same rates twice", "servidor/migrations/0045_review_rates.sql", "create unique index audit_log_rates", "create index audit_log_rates", ["--test", "records"]),
     ("someone reviews the rates of a year that is still to come", "servidor/src/access.rs", "(2000..=this_year)", "(2000..=this_year + 1)", ["--test", "records"]),
@@ -2224,6 +2224,7 @@ SABOTAGES = [
     ("whoever sells without VAT is asked about the rates", "servidor/migrations/0045_review_rates.sql", " and usual_vat_category in ('RED', 'INT', 'NOR')\n", "\n", ["--test", "records"]),
     ("nobody is asked about the intermediate rate", "servidor/migrations/0045_review_rates.sql", "in ('RED', 'INT', 'NOR')", "in ('RED', 'NOR')", ["--test", "records"]),
     ("a stopped company is asked about the rates", "servidor/migrations/0045_review_rates.sql", "            where company_id = current_company() and closed_at is null\n", "            where false\n", ["--test", "records"]),
+    ("whoever loses the role half way gets an internal error", "servidor/migrations/0045_review_rates.sql", ", constraint = 'needs_an_administrator'", "", ["--test", "records"]),
     ("the screens never hear of the rates", "servidor/http/src/documents.rs", "rates_to_review: company.rates_to_review,", "rates_to_review: None,", ["--lib"]),
     ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"vat_rates_to_review(timestamptz)\";", "const LAST_MADE: &str = \"check_document_sheet()\";", ["--test", "migrating"]),
     # Where a customer receives documents
