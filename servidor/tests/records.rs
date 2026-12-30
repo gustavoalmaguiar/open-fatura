@@ -1516,13 +1516,16 @@ async fn an_administrator_says_that_the_rates_were_reviewed() {
     assert_eq!(sees(&accountant).await, Some(year));
     assert_eq!(sees(ana).await, None);
 
-    // Whoever can't correct the records doesn't hide it from who can.
+    // Whoever can't correct the records doesn't hide it from who can. That comes first, also when the year is wrong:
+    // another one would do no good.
     for session in [&accountant, ana] {
-        let refused = access.review_rates(company.id, session, this_year).await;
-        assert!(
-            matches!(refused, Err(AccessError::NotAllowed)),
-            "{refused:?}"
-        );
+        for year in [this_year, this_year + 1] {
+            let refused = access.review_rates(company.id, session, year).await;
+            assert!(
+                matches!(refused, Err(AccessError::NotAllowed)),
+                "{year}: {refused:?}"
+            );
+        }
     }
     // Neither does a year that nobody could have seen, nor the page of last December.
     for wrong in [this_year + 1, 1999] {
