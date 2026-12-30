@@ -971,6 +971,46 @@ async fn an_identifier_is_only_of_one_receipt() {
     assert_eq!(it.count("receipts").await, 1);
 }
 
+/// It can still go, and nobody has to confirm it: a part can be the reimbursement of expenses (Código do IRS, article
+/// 101-B(1)(b)).
+#[tokio::test]
+async fn warns_of_tax_that_was_withheld_and_waived() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let company = &it.it.company;
+    for (kind, law, waives, warns) in [
+        ("IRS", "Lei", true, true),
+        ("IRC", "Lei", true, true),
+        ("IS", "22.2", true, false),
+        ("IRS", "Lei", false, false),
+    ] {
+        let mut content = withhold(it.content(&[(&invoice, "10")]), "2");
+        content.payments[0].amount = Some("8".into());
+        content.withholdings[0].kind = kind.into();
+        content.withholdings[0].description = law.into();
+        content.waives_withholding = waives;
+        let id = Uuid::now_v7();
+        let check = it
+            .it
+            .issuer
+            .check_receipt(company.id, &company.ana, id, &content);
+        let check = check.await.unwrap();
+        assert_eq!(check.withheld_and_waived, warns, "{kind} {waives}");
+        assert_eq!((check.problems, check.to_confirm), (vec![], vec![]));
+        let issued = it.issue(&content).await.unwrap();
+        it.cancel(&issued.receipt).await.unwrap();
+    }
+    // Without any tax, the words are what they always were.
+    let mut content = it.content(&[(&invoice, "10")]);
+    content.waives_withholding = true;
+    let id = Uuid::now_v7();
+    let check = it
+        .it
+        .issuer
+        .check_receipt(company.id, &company.ana, id, &content);
+    assert!(!check.await.unwrap().withheld_and_waived);
+}
+
 /// The law looks at the whole sale, and not at what comes in each time (Lei Geral Tributária, article 63-E).
 #[tokio::test]
 async fn cash_in_a_large_sale_needs_confirmation() {

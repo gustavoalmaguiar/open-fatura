@@ -17,7 +17,7 @@ use crate::issue::{
 };
 use crate::letters::{is_blank, missing_from_font};
 use crate::mode::Mode;
-use crate::paid::{has_cash, is_too_large_for_cash};
+use crate::paid::{has_cash, is_too_large_for_cash, withholds_income};
 use crate::print::new_receipt_sheet;
 use crate::problem::FieldProblem;
 use crate::received::{ReceiptTotals, ShownReceipt};
@@ -1326,6 +1326,9 @@ pub struct ReceiptCheck {
     pub to_confirm: Vec<ReceiptWarning>,
     /// The lines of `RepeatedReceipt`, from 1.
     pub repeated: Vec<u16>,
+    /// It has income tax withheld, and the words that waive it. Nobody has to confirm it: a part can be the
+    /// reimbursement of expenses (Código do IRS, article 101-B(1)(b)).
+    pub withheld_and_waived: bool,
     /// The ones that were asked for, in the same order.
     pub lines: Vec<ReceiptCheckLine>,
     /// `None` while they can't be calculated.
@@ -1366,6 +1369,7 @@ impl Issuer {
                 problems: vec![problem],
                 to_confirm: Vec::new(),
                 repeated: Vec::new(),
+                withheld_and_waived: false,
                 lines: Vec::new(),
                 totals: None,
             });
@@ -1400,7 +1404,9 @@ impl Issuer {
             settled: line.settled.map(euros),
             outstanding_after: line.outstanding.map(euros),
         };
+        let withheld = content.withholdings.iter().map(|it| &*it.kind);
         Ok(ReceiptCheck {
+            withheld_and_waived: content.waives_withholding && withholds_income(withheld),
             lines: content.lines.iter().zip(&review.lines).map(line).collect(),
             fingerprint: review.fingerprint.clone(),
             to_confirm: review.warnings(),
