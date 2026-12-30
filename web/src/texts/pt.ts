@@ -168,6 +168,8 @@ export const pt = {
       invalid_code: null,
       invalid_period: null,
       nothing_to_export: null,
+      year_takes_too_long: null,
+      month_takes_too_long: null,
       precondition_required: null,
       too_many_attempts: null,
     } satisfies Record<Code, string | null> as Record<Code, string | null>,

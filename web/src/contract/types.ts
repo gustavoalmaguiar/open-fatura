@@ -111,6 +111,7 @@ export type Code = "invalid_request"
   | "already_issued"
   | "receipt_changed"
   | "nothing_to_export"
+  | "year_takes_too_long"
   | "already_replaced"
   | "replacement_changed"
   | "draft_deleted"
@@ -129,6 +130,7 @@ export type Code = "invalid_request"
   | "try_again"
   | "company_unavailable"
   | "second_copy_stopped"
+  | "month_takes_too_long"
   | "signing_unavailable";
 
 /**
@@ -331,7 +333,8 @@ export type CustomerChoice = "missing"
 
 /**
  * Where a customer receives documents by email, and what they said about it. It's never in a document, in a list or in
- * the logs.
+ * the logs. The address does go in SAF-T, because the law wants there all that the program knows (Portaria n.º 302/2016,
+ * annex I, 1(d) and 2.2.10), and the screen says so where someone writes it.
  */
 export type CustomerEmail = {
   /**

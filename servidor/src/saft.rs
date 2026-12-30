@@ -387,8 +387,13 @@ async fn write_customers<W: Write>(
                  join documents o on o.company_id = current_company() and o.id = s.invoice
              order by s.id, o.customer_nif = '999999990', o.saved_at desc,
                  s.date desc, s.number desc
+         ), emails as (
+             -- The one that counts now. No document has it, and it goes in whether or not they accept documents there.
+             select distinct on (e.customer_id) e.customer_id, e.email from customer_emails e
+             where e.company_id = current_company()
+             order by e.customer_id, e.revision desc
          )
-         select distinct on (customer_code, customer_nif, identification) customer.*
+         select distinct on (customer_code, customer_nif, identification) customer.*, emails.email
          from (
              select customer_id, customer_code, customer_nif, customer_name, customer_address,
                  customer_city, customer_postal_code, customer_country, id as invoice
@@ -432,6 +437,7 @@ async fn write_customers<W: Write>(
                          )
                  ) as is_cancelled
              ) as about
+             left join emails on emails.customer_id = customer.customer_id
          order by customer_code, customer_nif, identification, is_cancelled,
              -- The address of an old duplicate isn't the last one of the customer.
              case when i.recovers_number is null then i.saved_at else i.date::timestamptz end desc, i.id desc";
@@ -447,6 +453,7 @@ async fn write_customers<W: Write>(
                     postal_code: row.try_get("customer_postal_code")?,
                     country: row.try_get("customer_country")?,
                 },
+                email: row.try_get("email")?,
                 self_billing: false,
             };
             let id = customer_id(row.try_get("customer_id")?, &customer);

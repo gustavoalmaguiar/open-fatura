@@ -137,6 +137,7 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 | Ainda não perguntei | `not_asked` |
 
 - **"Ainda não perguntei" não é um não.** É o que fica escolhido enquanto ninguém disser outra coisa, e o ecrã volta a perguntar antes de enviar alguma coisa. Nunca escolhe sozinho uma das três primeiras. Quando alguém muda o endereço, volta a esta.
+- **Ao pé do campo, o ecrã diz:** "Vai também no ficheiro de faturação (SAF-T), como a morada." A [lei pede-o](base-de-dados.md#o-email-do-cliente).
 - **`revision` é a do email, e não a da ficha.** Enquanto for `null`, o primeiro pedido leva `If-None-Match: *`.
 - **Gravar o mesmo não regista nada.** Carregar no botão sem mudar nada não é outro acordo, e não fica em nome de quem carregou.
 - **Com `is_from_a_copy`, não se envia nada.** O ecrã diz: "Este email vem de uma cópia de segurança. Ainda está certo, e o cliente ainda o aceita?" Se sim, grava o mesmo. É o único caso em que isso fica registado.
@@ -530,8 +531,12 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 |---|---|
 | `nothing_to_export` | O período não tem documentos nem recibos. O texto lembra que uma empresa que não passou nenhuma fatura durante um mês tem de o dizer à AT no Portal das Finanças, no prazo da tabela de cima (Decreto-Lei n.º 198/2012, artigo 3.º, n.º 9). Diz "nem noutro programa", porque quem muda de programa a meio do mês tem faturas no outro. **Um mês só com recibos dá um ficheiro, e não este erro.** O ecrã tem de lembrar o mesmo nesse caso: não houve faturas, e lemos que os recibos fora do IVA de caixa não dispensam de o dizer. Falta um sinal na resposta, que vem com os ecrãs |
 | `invalid_period` | O período não existe ou ainda não começou |
+| `year_takes_too_long` | O ano não ficou feito a tempo, quase sempre por haver muitos documentos. **O texto diz para pedir um mês de cada vez, e para guardar os ficheiros todos sem os juntar.** Repetir o ano em princípio dá o mesmo. Quando é o tamanho que o pede, valem meses completos ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alínea i), e [pergunta frequente 2740](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx)) |
+| `month_takes_too_long` | Nem um só mês ficou feito a tempo. Não há nada mais pequeno para pedir, porque cada ficheiro começa por conferir todos os documentos da empresa. O texto manda tentar mais tarde e, se voltar a acontecer, avisar quem gere o programa. Leva `support_id`, como `internal_error`, para essa pessoa encontrar o pedido nos registos |
 | `company_stopped` | Um documento foi alterado depois de emitido |
 | `no_producer` | Esta versão não diz quem a produz, e o cabeçalho ficava em branco |
+
+**Este pedido pode levar quase um minuto, e o ecrã explica porquê.** Antes de escrever o ficheiro, o servidor confere se alguma coisa foi alterada desde o primeiro documento que a empresa emitiu, mesmo quando se pede um só mês. O ecrã diz isso, e pede para não se fechar a página: o ficheiro é só para quem está à espera dele.
 
 **Pedir outra vez é sempre seguro**, também depois de uma resposta perdida. O ficheiro novo tem o que existir nesse momento: a data em que foi feito, um fim mais tarde se o período ainda corre, e os documentos que entretanto se anularam. Entregar à AT mais do que um ficheiro do mesmo período não repete documentos: ela só junta os que faltam e os que mudaram de estado. É assim que segue uma anulação feita depois da entrega ([pergunta frequente 4954](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)).
 

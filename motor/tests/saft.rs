@@ -92,6 +92,7 @@ const CUSTOMER: Customer<'static> = Customer {
     tax_id: "999999990",
     name: "Consumidor final",
     address: Address::UNKNOWN,
+    email: None,
     self_billing: false,
 };
 
