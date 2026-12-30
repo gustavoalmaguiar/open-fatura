@@ -11,6 +11,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -35,21 +36,22 @@ EVENTS = {
     "repository.yml": ["pull_request", "push"],
     "sabotage-branch.yml": ["workflow_dispatch"],
     "sabotages.yml": ["schedule", "workflow_dispatch"],
+    "screens.yml": ["pull_request", "push", "workflow_call"],
 }
 # The only `push` that there can be.
 MAIN = "    branches: [main]"
 # The names of their jobs, which can't be the ones of a job of a pull request.
 WITHOUT_A_PULL_REQUEST = {
-    "by-hand.yml": ["By hand"],
+    "by-hand.yml": ["By hand", "By hand, the screens"],
     "sabotage-branch.yml": ["Choose them", "Break them (${{ matrix.job.number }})", "Say what happened"],
     "sabotages.yml": ["One part of the sabotages"],
 }
 
 
-def verdict(needs):
-    """As the job `Tests` runs it."""
+def verdict(needs, of="verdict"):
+    """As the job `Tests` runs it, or the job `Screens`."""
     return subprocess.run(
-        [HERE / "ci_jobs.py", "verdict"],
+        [HERE / "ci_jobs.py", of],
         env={**os.environ, "NEEDS": json.dumps(needs)},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -214,6 +216,126 @@ class Workflow(unittest.TestCase):
         self.assertIn("NEEDS: ${{ toJSON(needs) }}\n        run: scripts/ci_jobs.py verdict\n", job)
 
 
+class Screens(unittest.TestCase):
+    """The journeys in a browser, in screens.yml."""
+
+    def needs(self, files='["a"]', changes="success", build="success", journeys="success"):
+        results = {"build": {"result": build, "outputs": {}}, "journeys": {"result": journeys, "outputs": {}}}
+        return {"changes": {"result": changes, "outputs": {"files": files} if files else {}}, **results}
+
+    def test_passes_if_all_passed_or_if_nothing_had_to_run(self):
+        done = verdict(self.needs(), "screens")
+        self.assertEqual((done.returncode, done.stdout), (0, "Every journey passed\n"))
+        done = verdict(self.needs("[]", build="skipped", journeys="skipped"), "screens")
+        self.assertEqual((done.returncode, done.stdout), (0, "Nothing that changed can break a screen\n"))
+
+    def test_fails_if_one_did_not_pass_or_was_skipped_for_another_reason(self):
+        for name in ["changes", "build", "journeys"]:
+            for result in ["failure", "cancelled", "skipped", "", None, "new"]:
+                with self.subTest(name=name, result=result):
+                    done = verdict(self.needs(**{name: result}), "screens")
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn(f"{name}: {result}", done.stdout)
+        # When the first one fails, GitHub skips the others.
+        for needs in [
+            self.needs(None, changes="failure", build="skipped", journeys="skipped"),
+            self.needs(None, build="skipped", journeys="skipped"),
+            self.needs("[]", changes="failure", build="skipped", journeys="skipped"),
+            self.needs("[]"),
+            {**self.needs(), "new": {"result": "success"}},
+            {name: job for name, job in self.needs().items() if name != "journeys"},
+            {},
+        ]:
+            with self.subTest(needs):
+                self.assertEqual(verdict(needs, "screens").returncode, 1)
+
+    def test_every_file_of_journeys_runs_here_and_in_a_computer(self):
+        browser = HERE.parent / "web" / "browser"
+        everything = {file.stem for file in browser.glob("*.ts") if not file.name.endswith(".test.ts")}
+        self.assertEqual(everything - set(ci_jobs.journeys()), set(ci_jobs.SHARED))
+        self.assertEqual(sorted(ci_jobs.journeys()), sorted(set(ci_jobs.journeys())))
+        commands = json.loads((HERE.parent / "web" / "package.json").read_text())["scripts"]
+        asked = {name: re.findall(r"browser/([\w-]+)\.ts", commands[name]) for name in ["journey", "first-invoice"]}
+        self.assertEqual(asked["first-invoice"], ci_jobs.EMPTY)
+        self.assertEqual(sorted(asked["journey"] + ci_jobs.EMPTY), sorted(ci_jobs.journeys()))
+
+    def test_runs_all_of_them_unless_nothing_can_break_a_screen(self):
+        every = ci_jobs.journeys()
+        for event in ["pull_request", "push"]:
+            for files, expected in [
+                (["docs/contrato.md", "README.md", "LICENSE", ".github/workflows/motor.yml"], []),
+                (["docs/contrato.md", "web/src/list.tsx"], every),
+                (["servidor/src/issue.rs"], every),
+                (["Cargo.lock"], every),
+                ([".github/workflows/screens.yml"], every),
+                # Nobody knows yet what this is, or a text there may be for the program.
+                (["a-new-folder/file"], every),
+                (["servidor/http/README.md"], every),
+                # Nobody knows what changed.
+                ([], every),
+                (None, every),
+            ]:
+                with self.subTest(event, files=files), mock.patch.object(ci_jobs, "changed", return_value=files):
+                    self.assertEqual(ci_jobs.journeys_to_run(event), expected)
+        # By hand, the commit before is only the last one of the branch.
+        with mock.patch.object(ci_jobs, "changed", return_value=["README.md"]):
+            self.assertEqual(ci_jobs.journeys_to_run("workflow_dispatch"), every)
+
+    def test_what_changed_is_what_the_merge_brought(self):
+        with TemporaryDirectory() as folder:
+            config = {"user.name": "T", "user.email": "t@example.com", "commit.gpgsign": "false"}
+            options = [part for name, value in config.items() for part in ("-c", f"{name}={value}")]
+
+            def git(*arguments):
+                subprocess.run(["git", "-C", folder, *options, *arguments], check=True, stdout=subprocess.DEVNULL)
+
+            def commit(name):
+                Path(folder, name).write_text(name)
+                git("add", "-A")
+                git("commit", "-q", "-m", name)
+
+            git("init", "-q", "-b", "main")
+            commit("first")
+            with mock.patch.object(ci_jobs, "ROOT", Path(folder)):
+                # There is nothing before it.
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertIsNone(ci_jobs.changed())
+                git("switch", "-q", "-c", "topic")
+                commit("one")
+                commit("é dois")
+                git("switch", "-q", "main")
+                commit("of someone else")
+                git("merge", "-q", "--no-ff", "--no-edit", "topic")
+                self.assertEqual(ci_jobs.changed(), ["one", "é dois"])
+
+    def test_the_program_runs_one_file_with_a_server_of_its_own(self):
+        with mock.patch.object(ci_jobs.subprocess, "run") as run:
+            run.return_value.returncode = 7
+            self.assertEqual(ci_jobs.main(["journey", "companies"]), 7)
+            self.assertEqual(ci_jobs.main(["journey", "first-invoice"]), 7)
+            # One that isn't there would pass without running anything.
+            self.assertEqual(ci_jobs.main(["journey", "nothing"]), ci_jobs.__doc__)
+        node = ["node", "--test", "--test-concurrency=1", "--test-reporter=spec"]
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list],
+            [
+                ["scripts/try-screens.py", "--built", "--", *node, "web/browser/companies.ts"],
+                ["scripts/try-screens.py", "--built", "--empty", "--", *node, "web/browser/first-invoice.ts"],
+            ],
+        )
+
+    def test_nothing_hides_a_failure(self):
+        text = WORKFLOWS["screens.yml"]
+        self.assertNotIn("continue-on-error", text)
+        # The first one says if there is anything to run, and the others wait for it. The last one always looks.
+        conditions = re.findall(r"(?m)^ +(?:- )?if:.*", text)
+        self.assertEqual(conditions, ["    if: needs.changes.outputs.files != '[]'", "      - if: failure()", "    if: always()"])
+        last = text.split("\n  screens:\n")[1]
+        self.assertIn("    name: Screens\n    if: always()\n    needs: [changes, build, journeys]\n", last)
+        self.assertIn("NEEDS: ${{ toJSON(needs) }}\n        run: scripts/ci_jobs.py screens\n", last)
+        self.assertIn("          # With the commit before, to see what changed.\n          fetch-depth: 2\n", text)
+
+
 class Events(unittest.TestCase):
     """What can start each workflow. A pull request is tested already merged with `main`, and a branch isn't, but the
     checks of both are on the same commit."""
@@ -266,7 +388,11 @@ class Events(unittest.TestCase):
 
     def test_by_hand_runs_the_same_with_other_names(self):
         jobs = self.section(WORKFLOWS["by-hand.yml"], "jobs")
-        self.assertEqual(jobs, {"motor": "    name: By hand\n    uses: ./.github/workflows/motor.yml"})
+        expected = {
+            "motor": "    name: By hand\n    uses: ./.github/workflows/motor.yml",
+            "screens": "    name: By hand, the screens\n    uses: ./.github/workflows/screens.yml",
+        }
+        self.assertEqual(jobs, expected)
 
 
 if __name__ == "__main__":

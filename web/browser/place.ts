@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { afterEach } from 'node:test'
 import type { Document, Draft, Receipt, ReceiptCheck } from '../src/contract/types.ts'
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from 'playwright-core'
 import { claims, NOBODY_KNOWS, unissued, watch, type Memory } from './claims.ts'
@@ -34,6 +35,8 @@ export const home = (company: Company): string => `/empresas/${company.id}`
 
 /** Where to leave a picture of each screen. Without it, there are none. */
 const pictures = process.env.OPEN_FATURA_PICTURES
+/** Where to leave a picture of each page that was open when a journey failed. Without it, there are none. */
+const failed = process.env.OPEN_FATURA_FAILED
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')
 
 let browser: Browser | undefined
@@ -47,6 +50,17 @@ export async function open(): Promise<Browser> {
 export async function close(): Promise<void> {
   await browser?.close()
 }
+
+afterEach(async (journey) => {
+  if (!('passed' in journey) || journey.passed || !browser) return
+  const name = journey.name.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 80)
+  for (const [number, page] of browser.contexts().flatMap((it) => it.pages()).entries()) {
+    // The journey already says why it failed, and a page that doesn't answer has nothing to add.
+    if (failed) await page.screenshot({ path: join(failed, `${name}-${number + 1}.png`), timeout: 5_000 }).catch(() => {})
+  }
+  // What it left open would go on asking the server while the next ones run, and be in their pictures.
+  await Promise.all(browser.contexts().map((it) => it.close()))
+})
 
 type Size = 'desk' | 'phone'
 type Look = 'light' | 'dark'
