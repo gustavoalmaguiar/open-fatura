@@ -115,9 +115,11 @@ test('when nobody knows if it was issued, the screen says so until there is a do
   await someone.looksRight('10-sem-resposta')
   // Asking again without an answer says that it was done.
   await page.clock.runFor(2_000)
+  // It's of when they asked. The last answer comes a minute later, and by then it could have gone out.
+  await page.clock.setSystemTime(new Date('2026-12-30T10:15:55Z'))
   await again.click()
   await nobodyAnswers()
-  await page.getByText(/^Às \d\d:\d\d voltámos a perguntar, e ainda não o encontrámos\.$/).waitFor()
+  await page.getByText('Às 10:15 voltámos a perguntar, e ainda não o encontrámos.', { exact: true }).waitFor()
 
   // It may be out, so nobody writes in it before someone looks. Without an answer that's all there is to say.
   await page.getByRole('button', { name: 'Voltar a editar' }).click()

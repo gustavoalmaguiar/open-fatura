@@ -70,22 +70,16 @@ pub struct ShownDocument {
     pub replaced_by: Option<DocumentReference>,
 }
 
-/// What is owed of the document `d`, and what there is to give back. The credit notes and the receipts that
-/// still count are already in it. Nothing for what was cancelled, because nobody pays it, and a list would
-/// read the notes of each one for nothing. As a `where`, Postgres would only look at that afterwards.
-pub(crate) const OWED: &str = "
-    select b.outstanding::text as outstanding, b.to_return::text as to_return
-    from document_balance(case when (
-        select c.document_id from cancellations c
-        where c.company_id = current_company() and c.document_id = d.id
-    ) is null then d.id end) as b";
-
-/// The same of the document `d`, and what is outstanding in the debit notes of an invoice: of the ones that corrected its
-/// VAT, and of the ones that charge more. `total` is what the invoice is worth with all of its notes.
+/// What is owed of the document `d`, and what there is to give back. The credit notes and the receipts that still count are
+/// already in it. Nothing for what was cancelled, because nobody pays it. As a `where`, Postgres would only look at that
+/// after reading the notes.
+///
+/// Also what is outstanding in the debit notes of an invoice: of the ones that corrected its VAT, and of the ones that
+/// charge more. `total` is what the invoice is worth with all of its notes.
 ///
 /// `document_balance` reads all of the notes, so it's only asked once. What it leaves in the debit notes that corrected the
 /// VAT is what stays of all of them together, without what is of the invoice.
-const OWED_WITH_NOTES: &str = "
+const OWED: &str = "
     select b.outstanding, b.to_return, d.gross + n.debited - n.credited as total,
         d.gross + n.of_vat - n.credited - b.settled - b.outstanding + b.to_return as of_vat, n.of_prices
     from document_balance(case when (
@@ -147,7 +141,7 @@ impl InvoiceAfter {
         let (amounts, withheld): (Vec<String>, _) = sqlx::query_as(AssertSqlSafe(format!(
             "select array[owed.total, owed.outstanding, owed.to_return, owed.of_vat, owed.of_prices]::text[],
                  {WITHHELD}
-             from documents d cross join lateral ({OWED_WITH_NOTES}) as owed
+             from documents d cross join lateral ({OWED}) as owed
              where d.company_id = current_company() and d.id = $1"
         )))
         .bind(invoice)
@@ -294,7 +288,7 @@ impl Issuer {
                  owed.outstanding::text as outstanding, owed.to_return::text as to_return,
                  (owed.of_vat + owed.of_prices)::text as in_debit_notes, {WITHHELD} as withheld,
                  r.id as new_id, r.document_number as new_number
-             from documents d left join lateral ({OWED_WITH_NOTES}) as owed on true
+             from documents d left join lateral ({OWED}) as owed on true
                  left join lateral active_replacement(d.id) r on true
              where d.company_id = current_company() and d.id = $1"
         )))

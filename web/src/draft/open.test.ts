@@ -160,6 +160,22 @@ test('it is on its way until the last request has an answer, and not only the ne
   assert.deepEqual([draft.state.isAsking, draft.state.isIssued], [false, true])
 })
 
+test('what someone asked for from another page is in doubt until something else is saved', async () => {
+  const draft = new OpenDraft(example.id, server(), withLines(1))
+  await draft.settle()
+  assert.equal(draft.state.mayBeOut, false)
+  draft.setAskedBefore()
+  // Not finding it now isn't knowing that it never goes out.
+  draft.setLooked()
+  assert.deepEqual([draft.state.mayBeOut, draft.state.wasLost], [true, false])
+  draft.write(withLines(2))
+  await draft.settle()
+  assert.equal(draft.state.mayBeOut, false)
+  draft.write(withLines(1))
+  await draft.settle()
+  assert.equal(draft.state.mayBeOut, true)
+})
+
 test('what had no answer may still go out for as long as that is what is saved', async () => {
   const draft = new OpenDraft(example.id, server(), withLines(1))
   await draft.settle()

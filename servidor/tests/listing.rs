@@ -4,12 +4,12 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, IssueAsSeen, producer, setup};
+use common::{ADMIN, APP, Company, IssueAsSeen, TELL_WHAT_IT_READ, producer, setup};
 use open_fatura_servidor::{
     IssueError, Issuer, Keys, ReceiptContent, ReceiptContentLine, ReceiptContentPayment,
     ReceiptRequest,
 };
-use sqlx::{Connection, Executor};
+use sqlx::Executor;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -377,11 +377,10 @@ async fn pages_read_the_same_in_a_company_with_thousands_of_rows() {
     // After some calls, Postgres can plan without looking at the parameters.
     let generic = "alter role open_fatura_app set plan_cache_mode = force_generic_plan";
     admin.execute(generic).await.unwrap();
-    // The server counts what each connection read when it closes.
-    admin.close().await.unwrap();
-    let before = it.rows_read().await;
+    admin.execute(TELL_WHAT_IT_READ).await.unwrap();
 
     let pool = it.server.pool_of(APP, 1).await;
+    let before = it.rows_read_by(&pool).await;
     let keys = Keys::from([(1, it.signing.key())]);
     let issuer = Issuer::new(pool.clone(), keys, it.signing.program(), producer())
         .await
@@ -410,8 +409,6 @@ async fn pages_read_the_same_in_a_company_with_thousands_of_rows() {
         .await
         .unwrap();
     assert_eq!(page.items[0].id, Uuid::from_u128(2499));
-    pool.close().await;
-    let rows = it.rows_read().await - before;
-    // The other connections may still add a few of their own.
+    let rows = it.rows_read_by(&pool).await - before;
     assert!((1..1000).contains(&rows), "{rows} rows");
 }

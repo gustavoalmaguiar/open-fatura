@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import type { Correctable, Customer, Document, DraftCheck } from '../src/contract/types.ts'
 import { refusal } from './claims.ts'
-import { another, close, first, password, SECRET, signsOutElsewhere, Someone } from './place.ts'
+import { another, close, first, goesOnOnceOpen, password, SECRET, signsOutElsewhere, Someone, stopsAfter } from './place.ts'
 
 after(close)
 
@@ -63,13 +63,13 @@ async function begins(someone: Someone, it: Document): Promise<void> {
 }
 async function chooses(someone: Someone, to: Customer, label = 'Quem é o cliente certo?'): Promise<void> {
   const { page } = someone
+  // Every journey asks the same server. With the first of two, the journey goes on with the record of another one. The list still
+  // changes while it's searched, so it's the server that says how many there are.
+  const { items } = (await someone.ask<{ items: Customer[] }>('GET', `${app}/customers?q=${encodeURIComponent(to.name)}`)).body
+  assert.deepEqual(items.map((it) => it.name), [to.name], `Someone else is also found with "${to.name}", and only one is of this journey. Give this one a name that no other has.`)
   await page.getByRole('combobox', { name: label }).fill(to.name)
-  const found = page.getByRole('option', { name: new RegExp(`^${to.name}`) })
-  await found.first().waitFor()
-  // Every journey asks the same server. With the first of two, the journey goes on with the record of another one.
-  const many = await found.count()
-  assert.equal(many, 1, `${many} customers begin with "${to.name}", and only one is of this journey. Give this one a name that no other has.`)
-  await found.click()
+  // It's marked once the list is of what was written, and only if there is no other.
+  await page.getByRole('option', { name: new RegExp(`^${to.name}`), selected: true }).click()
 }
 /** The first press on a button that is new in the page can be of the one before, and it doesn't count. */
 const presses = async (someone: Someone, name: string) => {
@@ -663,5 +663,51 @@ test('the cents that the other notes left are said, and someone accepts them', a
   const { body } = await someone.ask<Correctable>('GET', `${app}/documents/${it.id}/correctable`)
   assert.equal(body.credited, true)
   assert.equal((await reads(someone, id)).lines[0]?.quantity.replace(/\.?0+$/, ''), '2')
+  await someone.leaves()
+})
+
+test('if the company stops while nobody knows if both went out, it says to look before issuing anywhere else', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const [wrong, right] = [await customer(someone, 'Tecelagem Trocada'), await customer(someone, 'Tecelagem Certa')]
+  const it = await invoice(someone, wrong)
+  await begins(someone, it)
+  await page.getByLabel('Não, a fatura era para outro').check()
+  await chooses(someone, right)
+  await page.getByRole('button', { name: 'Rever' }).click()
+  await someone.title('Emitir estes dois documentos de teste?')
+  await stopsAfter(someone, '**/replacements/*/issue')
+  await presses(someone, ISSUE)
+  await page.getByRole('heading', { level: 1, name: 'Não sabemos se os dois documentos foram emitidos' }).waitFor({ timeout: 40_000 })
+  await page.getByRole('heading', { name: 'Não sabemos se os dois documentos saíram. Não fature outra vez antes de o confirmar.' }).waitFor()
+  assert.equal(await page.getByText('Portal das Finanças').count(), 1)
+  assert.equal(await page.getByRole('button', { name: 'Emitir', exact: true }).count(), 0)
+  await someone.looksRight('b7-parada-sem-se-saber')
+  // The same for whoever loads the page again, when nothing here remembers it.
+  await page.route(`**${app}/documents/${it.id}`, async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), replaced_by: null } })
+  })
+  await page.reload()
+  await someone.title('Nesta empresa não se pode emitir')
+  await page.getByRole('heading', { name: 'Não sabemos se os dois documentos saíram.' }).waitFor()
+  await page.unroute(`**${app}/documents/${it.id}`)
+  // And they did.
+  await page.getByRole('link', { name: `Ver ${it.document_number}` }).click()
+  await page.getByText(`No lugar de ${it.document_number} saiu a`).waitFor()
+  await someone.leaves()
+})
+
+test('whoever was issuing both when the company stopped goes on there once it is open again', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const [wrong, right] = [await customer(someone, 'Tecelão Trocado'), await customer(someone, 'Tecelão Certo')]
+  await begins(someone, await invoice(someone, wrong))
+  await page.getByLabel('Não, a fatura era para outro').check()
+  await chooses(someone, right)
+  await page.getByRole('button', { name: 'Rever' }).click()
+  await someone.title('Emitir estes dois documentos de teste?')
+  await goesOnOnceOpen(someone, '**/replacements/*/issue', ISSUE)
+  await someone.title(/emitido$/)
   await someone.leaves()
 })

@@ -36,6 +36,8 @@ export type OpenState = Snapshot & {
   wasLooked: boolean
   /** The address said that someone had asked to issue it, and since then nobody looked. */
   wasAskedBefore: boolean
+  /** Someone asked to issue what is saved, here or before, and it can still go out: also after the company stopped. */
+  mayBeOut: boolean
   /** The descriptions that a person already said are right. */
   kept: ReadonlySet<string>
 }
@@ -68,6 +70,8 @@ export class OpenDraft {
   #hasAsker = false
   #wasLooked = false
   #wasAskedBefore = false
+  /** What someone asked for from another page. Nobody knows what came of it either. */
+  #askedBefore: SaveDraft | null = null
   /** What is still in a field, and in no line. The editor says it, because it's the only one that knows. */
   loose: readonly string[] = []
   #kept: ReadonlySet<string> = new Set()
@@ -111,14 +115,19 @@ export class OpenDraft {
       checkFailures: this.#checkFailures,
       undo: this.#steps.at(-1)?.label ?? null,
       wasTried: this.#wasTried,
-      wasLost: this.#lost.some((it) => isSameContent(it, this.saver.saved)),
+      wasLost: this.#isSaved(this.#lost),
       isAsking: this.#going > 0,
       isIssued: this.#isIssued,
       hasAsker: this.#hasAsker,
       wasLooked: this.#wasLooked,
       wasAskedBefore: this.#wasAskedBefore,
+      mayBeOut: this.#going > 0 || this.#isSaved(this.#askedBefore ? [...this.#lost, this.#askedBefore] : this.#lost),
       kept: this.#kept,
     }
+  }
+
+  #isSaved(asked: readonly SaveDraft[]): boolean {
+    return asked.some((it) => isSameContent(it, this.saver.saved))
   }
 
   #emit(): void {
@@ -261,6 +270,7 @@ export class OpenDraft {
   setAskedBefore(): void {
     if (this.#wasAskedBefore) return
     this.#wasAskedBefore = true
+    this.#askedBefore = this.saver.saved
     this.#emit()
   }
 

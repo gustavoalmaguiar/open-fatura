@@ -26,6 +26,7 @@ export function Home() {
   })
   // One that is saved, or stops being saved, while this is here changes what both lists have.
   const stuck = useSyncExternalStore(shelf.subscribe, () => shelf.stuckOnes)
+  const { isUnsure } = shelf
   const lastStuck = useRef(stuck)
   const { reload } = drafts
   useEffect(() => {
@@ -103,6 +104,11 @@ export function Home() {
       </div>
       {details.stopped && (
         <Notice look="bad" title={t.company.stopped}>
+          {isUnsure && (
+            <p>
+              <b>{t.company.stoppedUnsure}</b>
+            </p>
+          )}
           <p>{t.company.stoppedText}</p>
         </Notice>
       )}
@@ -147,7 +153,7 @@ function DraftRow({ draft, isUnsaved }: { draft: DraftSummary; isUnsaved: boolea
   const { company, details, shelf } = usePlaceOf()
   const { changed_at: at } = draft
   const open = shelf.get(draft.id)?.state
-  const wasLost = open !== undefined && (open.wasLost || open.isAsking)
+  const wasLost = open?.mayBeOut ?? false
   const who = draft.changed_by?.name ?? null
   const day = at === null ? null : dayOf(at, details.time_zone)
   const isToday = day !== null && day === dayOf(Date.now() / 1000, details.time_zone)

@@ -1426,8 +1426,16 @@ async fn an_invoice_receipt_answers_how_it_was_paid() {
         .await;
     let checked = checked.answers(Request::CheckDraft);
     assert_eq!(checked["to_confirm"], json!(["repeated_payment"]));
-    let warning = &checked["warnings"][0];
-    assert_eq!(warning["pointer"], "/payments");
+    let warnings = checked["warnings"].as_array().unwrap();
+    let place = |code: &str| {
+        let found = warnings.iter().find(|it| it["code"] == code);
+        found.map(|it| it["pointer"].clone()).unwrap()
+    };
+    // This one only says it, and nobody has to confirm it.
+    assert_eq!(place("withheld_and_waived"), "/waives_withholding");
+    assert_eq!(place("repeated_payment"), "/payments");
+    let warning = warnings.iter().find(|it| it["code"] == "repeated_payment");
+    let warning = warning.unwrap();
     let detail = warning["detail"].as_str().unwrap();
     assert!(detail.contains("FR R/1, às "), "{detail}");
     let mut seen = json!({"fingerprint": checked["fingerprint"], "confirmed": []});

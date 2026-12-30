@@ -199,8 +199,8 @@ pub enum ProblemCode {
     /// the place of one that was cancelled.
     PaidEarlier,
     /// Only a warning: something was withheld, and the invoice-receipt also has the words that waive it. Both are right only
-    /// if a part is the reimbursement of expenses (Código do IRS, article 101-B(1)(b)): whoever expects to earn little in
-    /// the year has everything waived (101-B(1)(a)).
+    /// if a part has another rule (Código do IRS, article 101-B(1)): the reimbursement of expenses can be waived by itself,
+    /// and commissions for closing contracts never are.
     WithheldAndWaived,
     /// Receipts in the cash accounting scheme aren't supported yet.
     CashVatReceipt,

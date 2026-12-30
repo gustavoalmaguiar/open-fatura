@@ -304,7 +304,7 @@ field_codes! {
     /// Someone has to confirm it, in each payment. It was due on the day in which it was paid (Código do IVA, article 36(1)(c)).
     PaidEarlier "Vendeu e recebeu antes da data deste documento. Confirme as datas. A fatura devia ter saído no dia em que recebeu. Se só está atrasada, emita-a na mesma. Se está a passar outra no lugar de uma que anulou, ficam as datas verdadeiras.",
     /// Only a warning, and nobody has to confirm it (Código do IRS, article 101-B(1) and (2)).
-    WithheldAndWaived "Tem retenção e também a dispensa. Só combinam se uma parte for o reembolso de despesas. Se a dispensa é porque prevê ganhar pouco este ano, vale para tudo: tire uma das duas. Na dúvida, fale com o contabilista.",
+    WithheldAndWaived "Tem retenção e também a dispensa. Só combinam se uma parte for reembolso de despesas ou comissões. Na dúvida, fale com o contabilista.",
     /// Someone has to confirm it. `value` is the number of the invoice or of the debit note that the customer owes.
     MayPayInvoice "Este cliente tem por receber {}, com este mesmo valor. Se é esse dinheiro, não emita outra: registe o pagamento dessa, ou a venda fica faturada duas vezes.",
     /// Someone has to confirm it. `value` is the number of the other document and the time when it was saved, as in
@@ -336,7 +336,7 @@ field_codes! {
     ReceiptsStay "Esta fatura já tem recibos, e o programa ainda não sabe passar o que foi pago para a fatura nova. Não anule um recibo do que recebeu, nem credite a fatura sem passar a nova. Fale com o contabilista.",
     /// The invoice to replace is an invoice-receipt. Whoever credits it can't say in the draft of the new one which one it
     /// corrects, and it has to (Ofício-Circulado n.º 25131/2026, 66), so nobody is told to.
-    InvoiceReceiptStays "Esta fatura-recibo diz que já está paga, e o programa ainda não sabe passar isso para outra. Se o cliente lhe devolveu o original, anule-a e emita outra. Se não recebeu o dinheiro, a nova é uma fatura, e não uma fatura-recibo. Se o original não voltou, fale com o contabilista.",
+    InvoiceReceiptStays "Esta fatura-recibo diz que já está paga, e o programa ainda não sabe passar isso para outra. Se o cliente lhe devolveu o original, anule-a e emita outra, com o dia em que recebeu. Se não recebeu o dinheiro, a nova é uma fatura, e não uma fatura-recibo. Se o original não voltou, fale com o contabilista.",
     /// `value` is the number of the one that is in its place.
     Replaced "Esta fatura já tem outra no lugar dela, a {}. Se essa também tiver um erro, corrija essa.",
     /// Nothing of what the invoice says about the customer would change.

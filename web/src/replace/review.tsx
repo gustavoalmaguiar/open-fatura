@@ -2,7 +2,7 @@
 // Both documents before they go out, or only the invoice if the note already did. There is nothing to write here. They go out
 // together or none does, and asking again gives the same two.
 import { useEffect, useState } from 'react'
-import { usePlaceOf } from '../company/place.tsx'
+import { isOfStopped, saysStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import type { DocumentCustomer, FieldProblem, Problem, ReplacementCheck, ReplacementContent, Warning } from '../contract/types.ts'
 import { exemptionReasons } from '../contract/tax.ts'
@@ -12,14 +12,14 @@ import { useForSure } from '../correct/sure.ts'
 import { Paper, type PaperLine } from '../document/paper.tsx'
 import { Confirm, withIt } from '../draft/confirm.tsx'
 import { customerDetails } from '../draft/customer.tsx'
-import { Doubt, OnceKnown, Tried } from '../draft/doubt.tsx'
+import { Doubt, OnceKnown, Stopped, Tried } from '../draft/doubt.tsx'
 import { howItWentOut } from '../draft/reviewed.ts'
 import { Button } from '../parts/button.tsx'
 import { isSecondHalf } from '../parts/echo.ts'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { useTurn } from '../parts/turn.ts'
-import { go } from '../route.ts'
+import { addressOf, go } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { isUndone, type Answers } from './content.ts'
 import type { Wrong } from './replace.tsx'
@@ -63,6 +63,10 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
   const both = last === null
   const fingerprint = check?.fingerprint ?? null
   useEffect(() => setConfirmed(new Set()), [fingerprint])
+  useOnceOpen(isOfStopped(refusal) || saysStopped(check), () => {
+    if (isOfStopped(refusal)) setRefusal(null)
+    if (saysStopped(check)) void onReload()
+  })
   const toConfirm = [...new Set([...(check?.to_confirm ?? []), ...found.map((it) => it.code as Warning)])].filter((it) => it !== ALREADY_SAID)
   const detailsOf = (code: Warning) => [...(check?.warnings ?? []), ...found].filter((it) => it.code === code).map((it) => it.detail)
   const mustSee = hasChanged && !hasSeen
@@ -135,7 +139,7 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
 
   const isBusy = phase !== 'ready' || isReading || !isCurrent
   const problems = check?.problems ?? []
-  const isStopped = details.stopped || refusal?.problem?.code === 'company_stopped'
+  const isStopped = details.stopped || isOfStopped(refusal) || isOfStopped(unknown)
   const canIssue = check !== null && problems.length === 0 && !hasUnanswered && !isStopped
   // The ones that the documents have, and never what a search had found of them.
   const nameOf = (it: DocumentCustomer | null) => (it === null ? '' : it.id === null ? t.draft.customer.final : it.name)
@@ -222,7 +226,9 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
           ))}
         </>
       )}
-      {isStopped && <p className="error">{t.company.stoppedText}</p>}
+      {isStopped && phase === 'ready' && (
+        <Stopped mayBeOut={unknown !== null || wasLost} what="both" see={{ to: addressOf({ at: 'document', company, id }), label: t.review.stoppedBut.see(number) }} />
+      )}
       {mustConfirm && missing && <p className="error">{t.review.confirmFirst}</p>}
       {phase === 'silence' && <p role="status">{text.silence}</p>}
       <OnceKnown isGoing={isBusy} unknown={unknown}>{refusal && !isStopped && <Refused {...refusal} isAside={wasLost} />}</OnceKnown>

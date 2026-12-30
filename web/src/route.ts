@@ -10,8 +10,8 @@ export type Route =
   /** A code only works in the company that gave it. */
   | { at: 'code'; company: string }
   | { at: 'company'; company: string }
-  /** `isNew` until it's saved for the first time. */
-  | { at: 'draft'; company: string; id: string; isNew: boolean }
+  /** `isNew` until it's saved for the first time. `wasLost` as in `review`, for as long as it can still go out. */
+  | { at: 'draft'; company: string; id: string; isNew: boolean; wasLost?: boolean }
   /** `wasLost` after the answer to issuing got lost, so that whoever loads the page again knows that someone tried. */
   | { at: 'review'; company: string; id: string; wasLost: boolean }
   | { at: 'document'; company: string; id: string }
@@ -86,7 +86,7 @@ export function readRoute(address: string): Route {
   const [codeOf] = of(CODE) ?? []
   if (codeOf) return { at: 'code', company: codeOf }
   const draft = of(DRAFT)
-  if (draft) return { at: 'draft', company: draft[0], id: draft[1], isNew: marks.has('novo') }
+  if (draft) return { at: 'draft', company: draft[0], id: draft[1], isNew: marks.has('novo'), ...(marks.has('sem-resposta') && { wasLost: true }) }
   const review = of(REVIEW)
   if (review) return { at: 'review', company: review[0], id: review[1], wasLost: marks.has('sem-resposta') }
   const correct = of(CORRECT)
@@ -143,7 +143,7 @@ export function addressOf(route: Exclude<Route, { at: 'nowhere' }>): string {
     case 'code':
       return `${company}/codigo`
     case 'draft':
-      return `${company}/rascunhos/${route.id}${route.isNew ? '?novo' : ''}`
+      return `${company}/rascunhos/${route.id}${route.isNew ? '?novo' : route.wasLost ? '?sem-resposta' : ''}`
     case 'review':
       return `${company}/rascunhos/${route.id}/rever${route.wasLost ? '?sem-resposta' : ''}`
     case 'document':

@@ -2,7 +2,7 @@
 // The last look before issuing. What is here is what the server has, and issuing sends its fingerprint: if
 // anything changes in between, nothing is issued, and the person sees what changed.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useOpen, usePlaceOf } from '../company/place.tsx'
+import { isOfStopped, useOnceOpen, useOpen, usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import type { DocumentLine, DraftLine, FieldProblem, Problem, Warning } from '../contract/types.ts'
 import { ofDraft, Paper, type Part } from '../document/paper.tsx'
@@ -13,13 +13,13 @@ import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { say } from '../parts/say.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { useTurn, type Still } from '../parts/turn.ts'
-import { go, goBackTo } from '../route.ts'
+import { addressOf, go, goBackTo } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { pairs } from './compare.ts'
 import { Confirm, withIt } from './confirm.tsx'
 import { contentOf } from './content.ts'
 import { customerDetails } from './customer.tsx'
-import { Doubt, Tried, Unreadable, type Unknown } from './doubt.tsx'
+import { Doubt, Stopped, Tried, Unreadable, type Unknown } from './doubt.tsx'
 import { at, oddsOf } from './found.ts'
 import { issueForSure, type IssueRequests, type Outcome } from './issuing.ts'
 import { useDoubts, useHistory } from './last.ts'
@@ -74,6 +74,10 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
   /** What only issuing found. */
   const [toConfirmToo, setToConfirmToo] = useState<FieldProblem[]>([])
   const [mustConfirm, setMustConfirm] = useState(false)
+  useOnceOpen(isOfStopped(refusal) || isOfStopped(unknown), () => {
+    if (isOfStopped(refusal)) setRefusal(null)
+    if (isOfStopped(unknown)) setUnknown({ is: 'unknown', problem: null, outdated: false })
+  })
   const reading = useTurn()
   const issuing = useTurn()
   /** Of the request that is going now. */
@@ -202,7 +206,8 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
     return false
   }
 
-  const settle = async (outcome: Outcome, still: Still) => {
+  /** `hour` is of when it was asked: with a slow answer it could have gone out in the meantime. */
+  const settle = async (outcome: Outcome, still: Still, hour: string) => {
     if (outcome.is === 'issued') {
       const { document } = outcome
       const how = howItWentOut(reviewed, document, userCode)
@@ -217,7 +222,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
     if (!still()) return
     if (outcome.is === 'unknown') {
       setLost(true, still)
-      const again = unknown ? t.review.stillUnknown(t.hour(Date.now() / 1000, details.time_zone)) : null
+      const again = unknown ? t.review.stillUnknown(hour) : null
       setStillUnknown(again)
       setUnknown(outcome)
       say(again)
@@ -225,7 +230,8 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
       if (outcome.problem && (await deal(outcome.problem, still))) return
       return setPhase('ready')
     }
-    setLost(false, still)
+    // A refusal of this request says nothing about one that someone asked for before.
+    setLost(draft.state.mayBeOut, still)
     if (outcome.is === 'not_asked') {
       // Whoever comes back finds everything as it was.
       if (outcome.why === 'silent') setRefusal({ problem: null })
@@ -287,6 +293,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
       return document.getElementById(`confirm-${left[0]}`)?.focus()
     }
     const wasLost = draft.state.wasLost
+    const hour = t.hour(Date.now() / 1000, details.time_zone)
     setRefusal(null)
     setStillUnknown(null)
     setPhase('issuing')
@@ -296,7 +303,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
     leaving.current = new AbortController()
     draft.setAsker(true)
     const outcome = await issueForSure(requestsOf(leaving.current.signal), wasLost)
-    await settle(outcome, still)
+    await settle(outcome, still, hour)
     // Whoever left already said it, and another screen may be asking by now.
     if (still()) draft.setAsker(false)
   }
@@ -332,6 +339,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
   }
   const name = customer?.name ?? t.draft.customer.final
   const isBusy = phase !== 'ready'
+  const isStopped = details.stopped || isOfStopped(refusal) || isOfStopped(unknown)
 
   return (
     <main
@@ -359,7 +367,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
                 text={(isOver) => t.review.wasTried(login, isOver, t.review.issue)}
               />
             )}
-            {refusal && <Refused {...refusal} />}
+            {refusal && !isStopped && <Refused {...refusal} />}
           </Doubt>
           {changes && (
             <Notice title={t.review.changed}>
@@ -476,7 +484,9 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
             {t.review.confirmFirst}
           </p>
         )}
-        {details.stopped && <p className="error">{t.company.stoppedText}</p>}
+        {isStopped && !isBusy && (
+          <Stopped mayBeOut={unknown !== null || state.mayBeOut} what="invoice" see={{ draft: id }} />
+        )}
         {phase === 'silence' && <p role="status">{t.review.silence}</p>}
         {/* Here, and not in the notice at the top: it's where the person is looking when they ask again. */}
         {stillUnknown && <p>{stillUnknown}</p>}
@@ -484,7 +494,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
           <Button onClick={() => edit()} isOff={isBusy}>
             {t.review.back}
           </Button>
-          {!details.stopped && !unknown?.outdated && (
+          {!isStopped && !unknown?.outdated && (
             <Button
               look="main"
               className={left.length > 0 ? 'faded' : undefined}

@@ -149,7 +149,7 @@ Uma fatura-recibo (`FR`) é uma fatura que diz que já foi paga. Emite-se como a
 - não há nenhuma em IVA de caixa;
 - depois de gravada, não aceita mais nenhum.
 
-**O resumo guarda como se pagou, e a assinatura não.** A assinatura só cobre o total. Por isso a verificação volta a somar: se alguém trocar um pagamento e refizer o resumo, o total deixa de bater certo e a empresa pára. Fora da soma, nada o mostra a quem refizer também o resumo: o meio de pagamento, o dia, a lei, ou uma parte que passe do que se recebeu para o que se reteve. É o mesmo que num recibo, e só a assinatura do programa o podia impedir. Os documentos de antes não têm nada disto no resumo, que fica igual.
+**O resumo guarda como se pagou, e a assinatura não.** A assinatura só cobre o total. Por isso a verificação volta a somar: se alguém trocar um pagamento e refizer o resumo, o total deixa de bater certo e a empresa pára. Fora da soma, nada o mostra a quem refizer também o resumo: o meio de pagamento, o dia, a lei, o imposto (IRS, IRC ou Selo), a frase da dispensa, ou uma parte que passe do que se recebeu para o que se reteve. É o mesmo que num recibo, e só a assinatura do programa o podia impedir. Os documentos de antes não têm nada disto no resumo, que fica igual.
 
 **Pede quatro confirmações**, que ficam em `audit_log`:
 
@@ -168,7 +168,7 @@ A segunda e a terceira são escolha nossa, e veem só os últimos 200 documentos
 
 **No SAF-T** vão `Payment` e `WithholdingTax`, e o total não muda. Uma anulada sai igual, só com o estado `A` ([pergunta 2798](fontes-da-lei.md)). No código QR, o que se reteve vai no campo `P`.
 
-**Retenção e dispensa na mesma fatura-recibo** só combinam se uma parte for o reembolso de despesas (Código do IRS, artigo 101.º-B, n.º 1, alínea b)). A dispensa de quem prevê ganhar pouco (alínea a)) vale para tudo. O programa avisa (`withheld_and_waived`), não impede, e o papel põe "Na parte restante:" antes da frase da lei. Um recibo ainda não faz nenhuma das duas coisas.
+**Retenção e dispensa na mesma fatura-recibo** só combinam se uma parte tiver outra regra ([Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 1). O reembolso de despesas dispensa-se sozinho (alínea b)), e as comissões pela intermediação de contratos nunca se dispensam (alínea a)). O programa avisa (`withheld_and_waived`), não impede, e o papel põe "Na parte restante:" antes da frase da lei. Um recibo ainda não faz nenhuma das duas coisas.
 
 **No papel** lê-se "Pago" e o dia, e "Nada a pagar". Com retenção não se escreve a segunda parte, porque o cliente ainda tem de entregar ao Estado o que reteve. Nunca diz "Este documento não serve de fatura", que é só dos recibos.
 
@@ -352,6 +352,8 @@ Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volt
 - **`Issuer::list_outstanding`** lista o que falta receber ou, em separado, o que há a devolver, do mais antigo para o mais recente. A página seguinte continua no mesmo sítio, mesmo que a última fatura tenha sido paga entretanto. Uma fatura em IVA de caixa também aparece, embora ainda não se possa receber. **Falta receber quer dizer que não há recibo:** o programa não sabe do dinheiro que entrou sem se ter passado um.
 
 Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
+
+O que falta numa fatura com o IVA corrigido depende das notas de débito dela, e o contrário também. `balances_together` faz a conta de todas de uma vez, e `document_balance` tira de lá a do documento que se pede. Quem precisa de várias da mesma fatura, como as listas, pede-as juntas: uma de cada vez, cada uma volta a ler todas as notas, e uma fatura com 500 demorava mais de dois minutos. O teste `an_invoice_with_many_notes_is_read_once` conta o que se lê.
 
 **Cada retenção diz de que documento é** (`receipt_withholdings.document_id`), porque isso já não se pode acrescentar depois de emitido. A linha guarda o que se liquida, com o retido, e o que entrou é a diferença. Um documento pode ter várias retenções, de leis diferentes. A base de dados recusa uma de um documento que não está no recibo, ou que passe o que ele liquida. **O código da verba do imposto do selo só o programa o confere:** quem emitir por SQL direto consegue pôr lá outro texto, com até 60 caracteres. A `0028_withheld_lines.sql` recusa uma base de dados que já tenha retenções sem isto: só as pode haver em formação, e o resumo do recibo não deixa acrescentar nada. `open-fatura migrate` diz então o que fazer. Os recibos sem retenção ficam com o mesmo resumo, e uma base de dados que só tenha desses atualiza-se.
 

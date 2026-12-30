@@ -9,9 +9,9 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { afterEach } from 'node:test'
-import type { Document, Draft, Receipt, ReceiptCheck } from '../src/contract/types.ts'
+import type { Document, Draft, Receipt, ReceiptCheck, Withholding } from '../src/contract/types.ts'
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from 'playwright-core'
-import { claims, NOBODY_KNOWS, unissued, watch, type Memory } from './claims.ts'
+import { claims, NOBODY_KNOWS, refusal, unissued, watch, type Memory } from './claims.ts'
 
 const given = process.env.OPEN_FATURA_TRY
 if (!given) throw new Error('run it with: scripts/try-screens.py -- pnpm --dir web journey')
@@ -175,12 +175,12 @@ export class Someone {
   }
 
   /** A receipt of everything in these documents, or of `received` in each one, as if someone else had already registered it. */
-  async pays(documents: Document[], received?: string): Promise<Receipt> {
+  async pays(documents: Document[], received?: string, withholdings: Withholding[] = []): Promise<Receipt> {
     const id = randomUUID()
     const payment = { mechanism: 'TB', date: documents[0]?.date }
     const body = {
       series_id: await this.series('RG'), date: null, lines: documents.map((it) => ({ document_id: it.id, received: received ?? it.totals.gross })),
-      payments: [{ ...payment, amount: null }], withholdings: [], waives_withholding: false, seen: null, confirmed: [],
+      payments: [{ ...payment, amount: null }], withholdings, waives_withholding: false, seen: null, confirmed: [],
     }
     const { body: check } = await this.ask<ReceiptCheck>('POST', `${this.company}/receipts/${id}/check`, body)
     const issued = await this.ask<Receipt>('POST', `${this.company}/receipts/${id}/issue`, {
@@ -360,4 +360,65 @@ export async function hasPrice(someone: Someone, path: string, price: number): P
     assert.ok(Date.now() < until, `it's still ${now}`)
     await someone.page.waitForTimeout(100)
   }
+}
+
+/**
+ * The company stops right when someone issues, and the first request is refused. It gives what opens it again. Without `isRead`, it was
+ * already open when the page went to see.
+ */
+export async function stopsOnce({ page, company }: Someone, path: string, isRead = true): Promise<() => Promise<void>> {
+  let [isStopped, wasRefused] = [isRead, false]
+  await page.route(`**${company}`, async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), stopped: isStopped && wasRefused } })
+  })
+  await page.route(path, (route) => {
+    if (wasRefused) return route.continue()
+    wasRefused = true
+    return route.fulfill(refusal('company_stopped'))
+  })
+  return async () => {
+    isStopped = false
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  }
+}
+/** What every page says of a stopped company. */
+const STOPPED = 'é preciso um relatório técnico para continuar'
+
+/** They press, hear that it stopped, and once it's open again they press the same button. */
+export async function goesOnOnceOpen(someone: Someone, path: string, button: string): Promise<void> {
+  const { page } = someone
+  const opens = await stopsOnce(someone, path)
+  const it = page.getByRole('button', { name: button, exact: true })
+  await page.waitForTimeout(1_600)
+  await it.click()
+  await page.getByText(STOPPED).waitFor()
+  assert.equal(await it.count(), 0)
+  // The refusal already says that it stopped, and the page may still be reading the company. Whoever comes back to the tab before it
+  // knows has to come back once more.
+  for (let tries = 0; tries < 30 && (await page.getByText(STOPPED).count()) > 0; tries += 1) {
+    await opens()
+    await page.waitForTimeout(200)
+  }
+  assert.equal(await page.getByText(STOPPED).count(), 0)
+  // Pressing in the same place right after the page changed isn't a decision.
+  await page.waitForTimeout(1_600)
+  await it.click()
+}
+
+/** It gets there, unless `isThere` is `false`, and nobody hears of it. From then on the company issues nothing, and what would prove it isn't heard either. */
+export async function stopsAfter({ page, company }: Someone, path: string, isThere = true): Promise<void> {
+  let asked = 0
+  await page.route(path, async (route) => {
+    asked += 1
+    if (asked > 1) return route.fulfill(refusal('company_stopped'))
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)
+    await page.route(new RegExp(`/(documents|receipts)/${id}$`), (other) => other.abort())
+    if (isThere) await route.fetch()
+    await route.abort()
+  })
+  await page.route(`**${company}`, async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), stopped: asked > 0 } })
+  })
 }

@@ -5,13 +5,17 @@
 // answer got lost, so what the server wrote isn't shown: only what helps to go on, in words of the screens.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { PATIENCE } from '../call.ts'
+import { usePlaceOf } from '../company/place.tsx'
+import { getDocument } from '../contract/requests.ts'
 import type * as requests from '../contract/requests.ts'
 import type { Code } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
+import { Link } from '../parts/link.tsx'
 import { MayBeOut } from '../parts/may-be-out.tsx'
-import { Notice, Support, type Refusal } from '../parts/problem.tsx'
+import { Notice, problemText, Support, type Refusal } from '../parts/problem.tsx'
 import { say } from '../parts/say.tsx'
 import { useTurn } from '../parts/turn.ts'
+import { go } from '../route.ts'
 import { t } from '../texts/index.ts'
 import type { AskedCode, CodeOf, Outcome } from './issuing.ts'
 
@@ -87,6 +91,70 @@ export function Doubt({ isGoing, unknown, how, reload = t.review.unknownOutdated
         </p>
       )}
     </Notice>
+  )
+}
+
+/**
+ * Why there is no button, once the company stopped. What it says also tells where else to issue, so whoever may already have
+ * issued this one first reads that they have to look, and where. Everything can still be read there.
+ */
+export function Stopped({ mayBeOut, what, see }: { mayBeOut: boolean; what: 'invoice' | 'note' | 'both' | 'receipt'; see: { to: string; label: string } | { draft: string } }) {
+  // Nobody makes a note or a receipt of these anywhere else.
+  const isOnlyHere = what === 'note' || what === 'receipt'
+  if (!mayBeOut) return <p className="error">{isOnlyHere ? t.company.stoppedOnly : t.company.stoppedText}</p>
+  return (
+    <Notice isUrgent title={t.review.stoppedBut[what]}>
+      {'draft' in see ? (
+        <AskIfOut id={see.draft} />
+      ) : (
+        <p>
+          <Link className="link" to={see.to}>
+            {see.label}
+          </Link>
+        </p>
+      )}
+      {'to' in see && <p>{t.review.stoppedBut.look}</p>}
+      {!isOnlyHere && <p>{'draft' in see ? t.review.stoppedBut.thenAsked : t.review.stoppedBut.then}</p>}
+      <p>{t.company.stoppedOnly}</p>
+    </Notice>
+  )
+}
+
+/** The list doesn't have it if it didn't go out, so this asks for it. It can go out later, so whoever hears that it didn't asks again. */
+function AskIfOut({ id }: { id: string }) {
+  const { company, ask, details, shelf } = usePlaceOf()
+  const [isAsking, setAsking] = useState(false)
+  const [said, setSaid] = useState<string | null>(null)
+  const [failure, setFailure] = useState<Refusal | null>(null)
+  const turn = useTurn()
+  const look = async () => {
+    if (isAsking) return
+    setAsking(true)
+    setFailure(null)
+    // Of when it was asked: with a slow answer it could have gone out in the meantime.
+    const hour = t.hour(Date.now() / 1000, details.time_zone)
+    const still = turn.begin()
+    const answer = await ask((entry) => getDocument(entry, company, id))
+    if (answer.ok) {
+      return void still(() => {
+        shelf.drop(id)
+        shelf.arrival = { id, how: 'already_issued' }
+        go({ at: 'document', company, id }, 'replace')
+      })
+    }
+    setAsking(false)
+    if (answer.problem?.code !== 'not_found') return setFailure(answer)
+    setSaid(t.review.stoppedBut.notYet(hour))
+  }
+  return (
+    <>
+      <p className="actions">
+        <Button working={isAsking && t.review.stoppedBut.asking} onClick={() => void look()}>
+          {t.review.stoppedBut.ask}
+        </Button>
+      </p>
+      {failure ? <p className="error">{problemText(failure)}</p> : <p role="status">{said ?? t.review.stoppedBut.askLater}</p>}
+    </>
   )
 }
 

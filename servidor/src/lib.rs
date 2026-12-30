@@ -101,7 +101,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 35] = [
+const MIGRATIONS: [(i64, &str, &str); 36] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -220,7 +220,12 @@ const MIGRATIONS: [(i64, &str, &str); 35] = [
         "invoice receipts",
         include_str!("../migrations/0034_invoice_receipts.sql"),
     ),
-    (91, "cash", include_str!("../migrations/0091_cash.sql")),
+    (
+        35,
+        "balances",
+        include_str!("../migrations/0035_balances.sql"),
+    ),
+    (37, "cash", include_str!("../migrations/0037_cash.sql")),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and

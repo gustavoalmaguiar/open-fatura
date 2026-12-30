@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The company of the address: its data, its series, and the drafts that are open. Every screen inside a company
 // gets this, and none of them knows that others exist.
-import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as requests from '../contract/requests.ts'
-import type { Company, Series } from '../contract/types.ts'
+import type { Company, Problem, Series } from '../contract/types.ts'
 import type { OpenDraft, OpenState } from '../draft/open.ts'
 import { useLoaded } from '../parts/loaded.ts'
 import { MayBeOut } from '../parts/may-be-out.tsx'
 import { Refused } from '../parts/problem.tsx'
 import { Loading } from '../parts/title.tsx'
+import { useRoute, visits } from '../route.ts'
 import { useMember, type Member } from '../session/session.tsx'
 import { Frame } from './frame.tsx'
 import { Shelf } from './shelf.ts'
@@ -47,6 +48,18 @@ export function CompanyGate({ children }: { children: ReactNode }) {
   })
 
   const { body } = loaded
+  // Nobody here hears that it's open again. It's asked when they change to another screen or come back to the tab, and only while
+  // it's stopped: then the screens send people to issue somewhere else.
+  const isStopped = body?.details.stopped ?? false
+  useRoute()
+  const screen = visits('screen')
+  const last = useRef(screen)
+  useEffect(() => {
+    if (last.current === screen) return
+    last.current = screen
+    if (isStopped) void reload()
+  }, [screen, isStopped, reload])
+  useReadOnReturn(isStopped, reload)
   const place = useMemo<Place | null>(
     () =>
       body && {
@@ -70,6 +83,48 @@ export function CompanyGate({ children }: { children: ReactNode }) {
   return (
     <main className="page">{loaded.is === 'failed' ? <Refused {...loaded.refusal} onRetry={reload}><MayBeOut /></Refused> : <Loading />}</main>
   )
+}
+
+/** Reads the company each time that they come back to the tab, for as long as someone has to know if it's open. */
+function useReadOnReturn(isNeeded: boolean, reload: () => void): void {
+  useEffect(() => {
+    if (!isNeeded) return
+    const read = () => {
+      if (document.visibilityState === 'visible') reload()
+    }
+    document.addEventListener('visibilitychange', read)
+    return () => document.removeEventListener('visibilitychange', read)
+  }, [isNeeded, reload])
+}
+
+/**
+ * A page can hear that the company is stopped when the company itself doesn't say it: from a refusal, if reading it after that failed,
+ * or from a check. Then it's this page that asks when they come back to the tab.
+ */
+export function useAskIfOpen(hasHeard: boolean): void {
+  const { details, reload } = usePlaceOf()
+  useReadOnReturn(hasHeard && !details.stopped, reload)
+}
+
+/** What the server said because the company was stopped. */
+export const isOfStopped = (said: { problem?: Problem | null } | null | undefined): boolean => said?.problem?.code === 'company_stopped'
+export const saysStopped = (check: { problems: readonly { code: string }[] } | null | undefined): boolean => check?.problems.some((it) => it.code === 'company_stopped') ?? false
+
+/**
+ * Each time that the company is read again and is open. What was refused because it was stopped isn't true any more, and it can be
+ * open even before the first time that it's read. `hasHeard` while the page still shows it.
+ */
+export function useOnceOpen(hasHeard: boolean, then: () => void): void {
+  const { details } = usePlaceOf()
+  useAskIfOpen(hasHeard)
+  const latest = useRef(then)
+  latest.current = then
+  const last = useRef(details)
+  useEffect(() => {
+    if (last.current === details) return
+    last.current = details
+    if (!details.stopped) latest.current()
+  }, [details])
 }
 
 export function useOpen(draft: OpenDraft): OpenState {

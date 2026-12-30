@@ -6,7 +6,7 @@ import { after, test } from 'node:test'
 import type { Download } from 'playwright-core'
 import type { Document } from '../src/contract/types.ts'
 import { refusal } from './claims.ts'
-import { another, close, first, lineOf, password, SECRET, signsInElsewhere, signsOutElsewhere, Someone } from './place.ts'
+import { another, close, first, lineOf, password, SECRET, signsInElsewhere, signsOutElsewhere, Someone, stopsOnce } from './place.ts'
 
 after(close)
 
@@ -220,7 +220,7 @@ test('an invoice that was changed never looks as if the network failed', async (
   const someone = await Someone.signedIn({ size: 'phone' })
   const { page } = someone
   await opens(someone)
-  await page.route('**/saft', (route) => route.fulfill(refusal('company_stopped')))
+  const isOpen = await stopsOnce(someone, '**/saft')
   await page.getByRole('button', { name: MAKE }).click()
   await page.getByRole('alert').getByRole('heading', { name: 'Este ficheiro não se pode fazer' }).waitFor()
   await page.getByText('Avise já quem lhe instalou ou aloja este programa, e o contabilista, por causa dos prazos.').waitFor()
@@ -228,6 +228,14 @@ test('an invoice that was changed never looks as if the network failed', async (
   // Nothing there says to try again, or lets anyone do it.
   assert.equal(await page.getByRole('button', { name: MAKE }).count(), 0)
   assert.equal(await page.getByText(/outra vez/).count(), 0)
+  // Once it's open again, nobody has to load the page.
+  const button = page.getByRole('button', { name: MAKE })
+  // The page may still be reading the company, and whoever comes back to the tab before it knows has to come back once more.
+  for (let tries = 0; tries < 30 && (await button.count()) === 0; tries += 1) {
+    await isOpen()
+    await page.waitForTimeout(200)
+  }
+  assert.equal(await button.count(), 1)
   await someone.leaves()
 })
 
