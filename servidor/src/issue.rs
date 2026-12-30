@@ -10,6 +10,7 @@ use crate::print::PrintingError;
 use crate::problem::FieldProblem;
 use crate::reading::ShownDocument;
 use crate::receipt::sum;
+use crate::records::lacks_name;
 use crate::recover::{Original, OriginalError, log_original};
 use crate::rows::Rows;
 use crate::saft::{is_generated, product, with_invoice};
@@ -1242,6 +1243,10 @@ impl Series {
         }
         if draft.customer_missing {
             return Err(IssueError::CustomerMissing);
+        }
+        // A note has the customer of its invoice, as it was.
+        if !is_note && draft.customer.as_ref().is_some_and(lacks_name) {
+            return Err(SaftError::InvalidField("CompanyName").into());
         }
         draft.check_vat_note(&self.kind)?;
         let unknown = draft

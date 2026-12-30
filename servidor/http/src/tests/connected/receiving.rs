@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Receipts, and what is still to be received. The cases are in docs/servidor-http.md.
 
-use super::drafting::{alone, know_key, told};
+use super::drafting::{alone, everything, know_key, sale, told};
 use super::*;
 
 /// The invoices are of 129.17.
@@ -62,6 +62,96 @@ async fn listed(browser: &Browser<'_>, request: Request, search: &str) -> Value 
 
 fn errors(problem: &Problem) -> Value {
     json!(problem.errors)
+}
+
+/// Someone who asked for their NIF in the invoice and said nothing else. Every place that says who it is has the NIF, and
+/// none has the word that goes to SAF-T.
+#[tokio::test]
+async fn whoever_has_no_name_is_shown_by_the_nif() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let credit = server.company.add_series(&mut it.it.app, "NC", "N").await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let (save, id) = (Request::SaveCustomer, Uuid::now_v7());
+    let mut person = json!({
+        "code": null, "nif": PERSON_NIF, "name": null, "address": null, "city": null, "postal_code": null,
+        "country": null, "is_taxable_person": true,
+    });
+    // While nobody says which one it is, there are two ways out.
+    for (answer, code) in [
+        (json!(true), "required"),
+        (Value::Null, "name_unless_private"),
+    ] {
+        person["is_taxable_person"] = answer;
+        let problem = ana.save_as(save, id, None, &person).await;
+        let problem = problem.refuses(save, Code::InvalidFields);
+        assert_eq!(told(&errors(&problem)), [(code, "/name")]);
+    }
+    person["is_taxable_person"] = json!(false);
+    let got = ana.save_as(save, id, None, &person).await;
+    let saved = got.answers(save);
+    assert_eq!(got.status, 201);
+    assert_eq!(
+        told(&saved["warnings"]),
+        [("customer_without_name", "/name")]
+    );
+    let search = format!("q={PERSON_NIF}");
+    let found = listed(&ana, Request::ListCustomers, &search).await;
+    assert_eq!(found, json!([saved["customer"]]));
+
+    let shows = |place: &str, name: &Value, nif: &Value| {
+        assert_eq!((name, nif), (&Value::Null, &json!(PERSON_NIF)), "{place}");
+    };
+    let in_list = |place: &str, items: &Value| {
+        shows(place, &items[0]["customer_name"], &items[0]["customer_nif"]);
+    };
+    let in_page = |place: &str, page: &Value| {
+        shows(place, &page["customer"]["name"], &page["customer"]["nif"]);
+    };
+    in_page("record", &saved);
+    let (invoice, mut body) = (Uuid::now_v7(), sale(&server.company));
+    body["customer"] = json!({"record": id});
+    assert_eq!(ana.save(invoice, None, &body).await.status, 201);
+    in_page("draft", &ana.gets(Request::GetDraft, invoice).await);
+    in_list(
+        "drafts",
+        &listed(&ana, Request::ListDrafts, "limit=5").await,
+    );
+    let check = ana.gets(Request::CheckDraft, invoice).await;
+    let warned = [("customer_without_name", "/customer/name")];
+    assert_eq!(told(&check["warnings"]), warned);
+    assert_eq!([&check["problems"], &check["to_confirm"]], [&json!([]); 2]);
+    let seen = ana.seen(invoice).await;
+    in_page(
+        "issued",
+        &ana.issue(invoice, &seen).await.answers(Request::IssueDraft),
+    );
+    in_page("document", &ana.gets(Request::GetDocument, invoice).await);
+    in_list(
+        "documents",
+        &listed(&ana, Request::ListDocuments, "limit=5").await,
+    );
+    in_list(
+        "outstanding",
+        &listed(&ana, Request::ListOutstanding, "limit=5").await,
+    );
+
+    let receipt = Uuid::now_v7();
+    let got = issue(&mut ana, receipt, it.body(&[(invoice, "4.60")], "4.60")).await;
+    in_page("receipt", &got.answers(Request::IssueReceipt));
+    in_list(
+        "receipts",
+        &listed(&ana, Request::ListReceipts, "limit=5").await,
+    );
+    let body = everything(credit, invoice);
+    let note = Uuid::now_v7();
+    let got = ana.save_as(Request::SaveNote, note, None, &body).await;
+    assert_eq!(got.status, 201);
+    in_page("note", &ana.gets(Request::GetDraft, note).await);
+    in_list(
+        "draft of a note",
+        &listed(&ana, Request::ListDrafts, "limit=5").await,
+    );
 }
 
 /// Everything that someone does with a receipt, until it's cancelled.

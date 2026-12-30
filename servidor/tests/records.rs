@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, OWNER, Setup, setup};
+use common::{ADMIN, APP, Company, NAMELESS, OWNER, PERSON_NIF, Setup, message, setup};
 use open_fatura_servidor::{
     CustomerContent, FieldProblem, Found, IssueError, ProductContent, RecordError, SavedCustomer,
     SavedProduct, UsualTerms,
@@ -21,7 +21,7 @@ fn customer(code: &str) -> CustomerContent {
     CustomerContent {
         code: Some(code.into()),
         nif: Some("599999993".into()),
-        name: "Cliente de Exemplo".into(),
+        name: Some("Cliente de Exemplo".into()),
         address: Some("Rua Um".into()),
         city: Some("Porto".into()),
         postal_code: Some("4000-001".into()),
@@ -220,7 +220,7 @@ async fn the_server_chooses_the_codes_that_nobody_wrote() {
     // The answer got lost.
     assert_eq!(create(&it, id, &nameless).await.unwrap(), first);
     let other = CustomerContent {
-        name: "Outro".into(),
+        name: Some("Outro".into()),
         ..nameless.clone()
     };
     let result = create(&it, id, &other).await;
@@ -251,8 +251,8 @@ async fn the_server_chooses_the_codes_that_nobody_wrote() {
     // Changing something else leaves it as it is.
     let changed = change(&it, id, &other).await.unwrap();
     assert_eq!(
-        (code(&changed).as_str(), changed.content.name),
-        ("1", "Outro".into())
+        (code(&changed).as_str(), changed.content.name.as_deref()),
+        ("1", Some("Outro"))
     );
 
     // Many at the same time never get the same one.
@@ -384,7 +384,7 @@ async fn a_field_that_is_missing_stays_as_it_was() {
     };
     let older = read(serde_json::json!({ "code": "C2", "name": "Dois" }));
     let saved = change(&it, id, &older).await.unwrap();
-    assert_eq!(saved.content.name, "Dois");
+    assert_eq!(saved.content.name.as_deref(), Some("Dois"));
     assert_eq!(is_person(&saved), false);
     // Someone else may already have written it when the answer gets lost.
     assert_eq!(create(&it, id, &older).await.unwrap(), saved);
@@ -401,7 +401,7 @@ async fn refuses_customers_that_no_document_could_have() {
     let empty = CustomerContent {
         code: Some(String::new()),
         nif: Some(String::new()),
-        name: String::new(),
+        name: Some(String::new()),
         address: Some(String::new()),
         city: Some(String::new()),
         postal_code: Some(String::new()),
@@ -411,7 +411,7 @@ async fn refuses_customers_that_no_document_could_have() {
     let long = CustomerContent {
         code: Some("é".repeat(31)),
         nif: Some("5".repeat(31)),
-        name: "é".repeat(101),
+        name: Some("é".repeat(101)),
         address: Some("é".repeat(211)),
         city: Some("é".repeat(51)),
         postal_code: Some("0".repeat(21)),
@@ -460,7 +460,7 @@ async fn refuses_customers_that_no_document_could_have() {
             ("invalid_characters", "nif"),
         ),
         (
-            with(|it| it.name = "a\0b".into()),
+            with(|it| it.name = Some("a\0b".into())),
             ("invalid_characters", "name"),
         ),
         (
@@ -482,7 +482,7 @@ async fn refuses_customers_that_no_document_could_have() {
     let odd = CustomerContent {
         code: Some("é".repeat(30)),
         nif: Some("ESX-1234567/L".into()),
-        name: "ł".repeat(100),
+        name: Some("ł".repeat(100)),
         address: Some("\t\n☀".repeat(70)),
         city: Some("é".repeat(50)),
         postal_code: Some("0".repeat(20)),
@@ -499,7 +499,7 @@ async fn refuses_letters_that_no_pdf_could_show() {
     let id = Uuid::now_v7();
     let odd = CustomerContent {
         nif: Some("5😀".into()),
-        name: "Ana 😀 北 😀".into(),
+        name: Some("Ana 😀 北 😀".into()),
         address: Some("\u{200b}".into()),
         city: Some("  ".into()),
         postal_code: Some("1000\u{7f}".into()),
@@ -551,7 +551,7 @@ async fn refuses_a_nif_with_characters_that_nobody_sees() {
         // The database would only say the first one.
         let odd = CustomerContent {
             nif: Some(nif.into()),
-            name: "a".repeat(101),
+            name: Some("a".repeat(101)),
             ..customer("C2")
         };
         let result = create(&it, Uuid::now_v7(), &odd).await;
@@ -627,7 +627,7 @@ async fn an_old_record_can_still_change() {
     it.tamper(set).await;
     let nameless = CustomerContent {
         nif: None,
-        name: "Loja 😀".into(),
+        name: Some("Loja 😀".into()),
         address: Some("Rua Nova".into()),
         ..customer("C1")
     };
@@ -648,11 +648,11 @@ async fn an_old_record_can_still_change() {
     };
     assert_eq!(problems(change(&it, id, &odd).await), name);
     let renamed = CustomerContent {
-        name: "Loja Nova".into(),
+        name: Some("Loja Nova".into()),
         ..odd
     };
     let saved = change(&it, id, &renamed).await.unwrap();
-    assert_eq!(saved.content.name, "Loja Nova");
+    assert_eq!(saved.content.name.as_deref(), Some("Loja Nova"));
 }
 
 /// None of these is certainly wrong, so none is refused.
@@ -733,6 +733,141 @@ async fn warns_about_customers_that_may_be_wrong() {
     assert_eq!(told(&saved.warnings), [mistake]);
 }
 
+/// Someone who asked for their NIF in the invoice, and said nothing else.
+fn nameless() -> CustomerContent {
+    CustomerContent {
+        code: None,
+        nif: Some(PERSON_NIF.into()),
+        name: None,
+        address: None,
+        city: None,
+        postal_code: None,
+        country: None,
+        is_taxable_person: Some(Some(false)),
+    }
+}
+
+/// Código do IVA, article 36(5)(a) and (16): the name is only mandatory for a taxable person.
+#[tokio::test]
+async fn whoever_is_not_a_taxable_person_can_have_only_a_nif() {
+    let it = setup().await;
+    let id = Uuid::now_v7();
+    let without_name = ("customer_without_name", "name");
+    let saved = create(&it, id, &nameless()).await.unwrap();
+    let as_saved = CustomerContent {
+        code: Some("1".into()),
+        ..nameless()
+    };
+    assert_eq!(saved.content, as_saved);
+    // Nobody filled in something that SAF-T has to have (Despacho n.º 8632/2014, 3.4.1).
+    assert_eq!(told(&saved.warnings), [without_name]);
+    // Whoever writes what documents have says the same.
+    let written = CustomerContent {
+        name: Some("Omisso".into()),
+        ..nameless()
+    };
+    assert_eq!(create(&it, id, &written).await.unwrap(), saved);
+    // The NIF is all there is, so a mistake in it counts even without the country.
+    let mistaken = CustomerContent {
+        nif: Some("123456788".into()),
+        ..nameless()
+    };
+    let other = create(&it, Uuid::now_v7(), &mistaken).await.unwrap();
+    let mistake = ("nif_check_digit", "nif");
+    assert_eq!(told(&other.warnings), [mistake, without_name]);
+
+    let without = |change: fn(&mut CustomerContent)| {
+        let mut content = nameless();
+        change(&mut content);
+        content
+    };
+    for content in [
+        without(|it| it.nif = None),
+        without(|it| it.nif = Some("999999990".into())),
+        // A company, someone with a business, and nobody knows, who hears of both ways out.
+        without(|it| it.is_taxable_person = Some(Some(true))),
+        without(|it| it.is_taxable_person = Some(None)),
+        without(|it| it.is_taxable_person = None),
+        without(|it| it.name = Some(String::new())),
+        without(|it| {
+            it.name = Some("Omisso".into());
+            it.nif = None;
+        }),
+    ] {
+        let new = create(&it, Uuid::now_v7(), &content).await;
+        let nobody_knows = content.is_taxable_person.flatten().is_none() && content.name.is_none();
+        let code = if nobody_knows {
+            "name_unless_private"
+        } else {
+            "required"
+        };
+        let refused = [(code, "name")];
+        assert_eq!(problems(new), refused, "{content:?}");
+        assert_eq!(
+            problems(change(&it, id, &content).await),
+            refused,
+            "{content:?}"
+        );
+    }
+    // Then they say the name, and it can go away again.
+    let named = CustomerContent {
+        name: Some("Pessoa de Exemplo".into()),
+        ..nameless()
+    };
+    let saved = change(&it, id, &named).await.unwrap();
+    assert_eq!(
+        (told(&saved.warnings), saved.content.name),
+        (vec![], named.name)
+    );
+    let saved = change(&it, id, &nameless()).await.unwrap();
+    assert_eq!(saved.content, as_saved);
+}
+
+/// Despacho n.º 8632/2014, 3.3.3 and 3.3.4: with a NIF, the name can always change, and the NIF never does.
+#[tokio::test]
+async fn the_name_can_come_after_the_first_invoice() {
+    let mut it = setup().await;
+    let id = it.company.customer;
+    it.company.run(&mut it.app, NAMELESS).await.unwrap();
+    let invoice = it.issue().await;
+    assert_eq!(invoice.customer_name, "Omisso");
+    let without_nif = CustomerContent {
+        nif: None,
+        name: Some("Pessoa de Exemplo".into()),
+        ..nameless()
+    };
+    let refused = change(&it, id, &without_nif).await;
+    assert_eq!(problems(refused), [("has_documents", "nif")]);
+    let named = CustomerContent {
+        nif: Some(PERSON_NIF.into()),
+        ..without_nif
+    };
+    let saved = change(&it, id, &named).await.unwrap();
+    assert_eq!(saved.content.name.as_deref(), Some("Pessoa de Exemplo"));
+    let company = &it.company;
+    let shown = it.issuer.document(company.id, &company.ana, invoice.id);
+    assert_eq!(shown.await.unwrap().issued.document, invoice);
+}
+
+/// The application can write in the table without going through any of this.
+#[tokio::test]
+async fn the_database_keeps_a_name_for_whoever_needs_it() {
+    let mut it = setup().await;
+    it.company.run(&mut it.app, NAMELESS).await.unwrap();
+    for wrong in [
+        "nif = null",
+        "nif = '999999990'",
+        "is_taxable_person = true",
+        "is_taxable_person = null",
+    ] {
+        let sql = format!("update customers set {wrong}");
+        let refused = it.company.run(&mut it.app, &sql).await.unwrap_err();
+        assert!(message(refused).contains("customers_have_name"), "{wrong}");
+        let named = format!("update customers set {wrong}, name = 'Com Nome'; rollback");
+        it.company.run(&mut it.app, &named).await.unwrap();
+    }
+}
+
 /// Despacho n.º 8632/2014, 3.3.3 and 3.3.4.
 #[tokio::test]
 async fn says_what_a_document_locked_in_a_customer() {
@@ -747,7 +882,7 @@ async fn says_what_a_document_locked_in_a_customer() {
     assert!(!it.issue().await.customer_nif.is_empty());
 
     let renamed = CustomerContent {
-        name: "Outro".into(),
+        name: Some("Outro".into()),
         ..nameless.clone()
     };
     let locked = |field| [("has_documents", field)];
@@ -830,7 +965,7 @@ async fn an_old_revision_comes_before_what_is_wrong() {
     };
     change_from(&it, id, 1, &moved).await.unwrap();
     let wrong = CustomerContent {
-        name: String::new(),
+        name: Some(String::new()),
         ..customer("C1")
     };
     let result = change_from(&it, id, 1, &wrong).await;
@@ -1023,7 +1158,7 @@ async fn pages_of(it: &Setup, search: Option<&str>, limit: u16) -> Vec<String> {
             .await;
         let page = page.unwrap();
         assert!(page.items.len() <= limit.into());
-        names.extend(page.items.into_iter().map(|it| it.content.name));
+        names.extend(page.items.into_iter().map(|it| it.content.name.unwrap()));
         after = page.next;
         if after.is_none() {
             return names;
@@ -1048,7 +1183,7 @@ async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
     for (number, name) in (2..).zip(names) {
         let content = CustomerContent {
             nif: (name == "Zulmira").then(|| "501234567".into()),
-            name: name.into(),
+            name: Some(name.into()),
             ..customer(&format!("Loja{number}"))
         };
         create(&it, Uuid::now_v7(), &content).await.unwrap();

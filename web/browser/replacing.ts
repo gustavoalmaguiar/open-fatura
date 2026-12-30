@@ -448,6 +448,33 @@ test('a final consumer who asked for the NIF later is the same person', async ()
   await someone.leaves()
 })
 
+test('whoever only gave the NIF gets the right invoice, and the page says that the name is missing', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  // Its last digit is wrong, so it's of nobody. Other journeys look for the right one, and expect no record with it.
+  const nif = '123456787'
+  const body = { code: null, nif, name: null, address: null, city: null, postal_code: null, country: null, is_taxable_person: false }
+  const saved = await someone.ask('PUT', `${app}/customers/${randomUUID()}`, body, { 'If-None-Match': '*' })
+  assert.ok(saved.status < 300, JSON.stringify(saved.body))
+  const it = await invoice(someone, await customer(someone, 'Papelaria Engano'))
+  await begins(someone, it)
+  await page.getByLabel('Não, a fatura era para outro').check()
+  await page.getByRole('combobox', { name: 'Quem é o cliente certo?' }).fill(nif)
+  await page.getByRole('option', { name: /^NIF 123 ?456 ?787/, selected: true }).click()
+  await page.getByRole('button', { name: 'Rever' }).click()
+  await someone.title('Emitir estes dois documentos de teste?')
+  const paper = page.getByRole('region', { name: 'A fatura nova' })
+  await paper.getByText('Este cliente só tem o NIF, sem nome.').waitFor()
+  assert.equal((await paper.textContent())?.match(/123 ?456 ?787/g)?.length, 1)
+  await someone.looksRight('so-o-nif')
+  const id = newOf(someone)
+  await presses(someone, ISSUE)
+  await someone.title(/emitido$/)
+  const now = await reads(someone, id)
+  assert.deepEqual([now.customer.name, now.customer.nif], [null, nif])
+  await someone.leaves()
+})
+
 test('with the keyboard alone', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone

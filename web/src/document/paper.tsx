@@ -49,6 +49,8 @@ type Props = {
   label: string
   name: ReactNode
   details: string | null
+  /** What there is to say of who it's for. */
+  underDetails?: ReactNode
   lines: PaperLine[]
   totals: Totals | null
   day: Day
@@ -75,6 +77,7 @@ export function Paper(props: Props) {
           )}
         </p>
         {details && <p className="soft">{details}</p>}
+        {props.underDetails}
       </div>
       <ul>
         {lines.map((line, index) => (
