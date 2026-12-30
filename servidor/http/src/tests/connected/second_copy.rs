@@ -30,6 +30,13 @@ async fn connections(admin: &mut PgConnection) -> (i64, i64) {
     sqlx::query_as(count).fetch_one(admin).await.unwrap()
 }
 
+/// How many of ours wait for what another connection has.
+async fn at_the_lock(admin: &mut PgConnection) -> i64 {
+    let count = "select count(*) from pg_stat_activity
+        where usename = 'open_fatura_app' and wait_event_type = 'Lock'";
+    sqlx::query_scalar(count).fetch_one(admin).await.unwrap()
+}
+
 /// Some were already saving when it stopped, and wait until it comes back. The others hear why at once, and whoever only
 /// looks goes on. Nothing is lost, and no number is used twice.
 #[tokio::test]
@@ -64,12 +71,32 @@ async fn looking_goes_on_when_the_other_machine_stops() {
             read_all(&mut connection).await.remove(0).status
         });
     }
-    sleep(5 * SHORT).await;
+    // One connection is left for whoever looks, so the other three requests wait for their turn. After some time instead, a
+    // slow computer would stop the machine before anyone got there.
+    let limit = Instant::now() + 3 * LONG;
+    loop {
+        let there = at_the_lock(&mut admin).await;
+        if there >= 3 {
+            break;
+        }
+        assert!(
+            Instant::now() < limit,
+            "only {there} of the 3 got to the lock"
+        );
+        sleep(SHORT / 10).await;
+    }
     drop(receiver);
     holding.execute("rollback").await.unwrap();
     let limit = Instant::now() + LONG;
-    while connections(&mut admin).await.1 < 3 {
-        assert!(Instant::now() < limit, "nobody waits");
+    loop {
+        let (_, stuck) = connections(&mut admin).await;
+        if stuck >= 3 {
+            break;
+        }
+        assert!(
+            Instant::now() < limit,
+            "only {stuck} of the 3 wait for the other machine"
+        );
         sleep(SHORT).await;
     }
 
