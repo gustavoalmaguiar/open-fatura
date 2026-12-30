@@ -2331,6 +2331,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  year_takes_too_long: {
+    "code": "year_takes_too_long",
+    "detail": "O ficheiro do ano inteiro demorou demais, e o programa desistiu dele. Em princípio, é por haver muitos documentos. Peça um mês de cada vez: quando é pelo tamanho, a AT aceita um ficheiro por mês. Guarde-os todos, sem os juntar num só.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   already_replaced: {
     "code": "already_replaced",
     "detail": "Já saiu uma fatura no lugar desta. Abra-a antes de continuar.",
@@ -2591,6 +2600,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "retry_after": null,
     "status": 503,
     "support_id": null,
+    "to_confirm": []
+  },
+  month_takes_too_long: {
+    "code": "month_takes_too_long",
+    "detail": "O ficheiro deste mês demorou demais, e o programa desistiu dele. Tente outra vez mais tarde. Se voltar a acontecer, avise quem gere este programa: a empresa pode já ter documentos demais para este servidor.",
+    "errors": [],
+    "retry_after": null,
+    "status": 503,
+    "support_id": "01980000-0000-7000-d000-000000000001",
     "to_confirm": []
   },
   signing_unavailable: {

@@ -575,6 +575,9 @@ fn write_customer<W: Write>(xml: &mut Xml<W>, customer: &Customer<'_>) -> Result
     xml.text("CustomerTaxID", customer.tax_id, 30)?;
     xml.text("CompanyName", customer.name, 100)?;
     write_address(xml, "BillingAddress", &customer.address, 20, true)?;
+    if let Some(email) = customer.email {
+        xml.text("Email", email, 254)?;
+    }
     xml.flag("SelfBillingIndicator", customer.self_billing)?;
     xml.tag("</Customer>\n")
 }

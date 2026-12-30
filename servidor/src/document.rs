@@ -494,6 +494,8 @@ impl Document {
                 postal_code: &self.customer_postal_code,
                 country: &self.customer_country,
             },
+            // It isn't in any document. The file gets it from the record.
+            email: None,
             self_billing: false,
         }
     }

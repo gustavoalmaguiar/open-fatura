@@ -12,6 +12,7 @@ import { Refused, type Refusal } from '../parts/problem.tsx'
 import { say } from '../parts/say.tsx'
 import { Search, type Option } from '../parts/search.tsx'
 import { useTurn } from '../parts/turn.ts'
+import { WithPostalCode } from '../parts/postal-code.tsx'
 import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { NO_NIF, type WrittenCustomer } from './content.ts'
@@ -250,7 +251,7 @@ export function CustomerPart({ label = t.draft.customer.label, customer, onChoos
       {isChosen && search === null && (
         <p className="details soft" id="customer-details">
           {/* The server says the same with more words, once it checked the invoice. */}
-          <span>{!record ? t.draft.customer.noNif : (record.name === null && warning) || customerDetails(record)}</span>
+          <span>{!record ? t.draft.customer.noNif : (record.name === null && warning) || <WithPostalCode text={customerDetails(record)} />}</span>
           {record && (
             <Button look="link" onClick={() => openForm({ is: 'edit', customer: record })}>
               {record.nif && record.address ? t.draft.customer.correct : t.draft.customer.complete}
