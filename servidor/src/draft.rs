@@ -33,7 +33,34 @@ pub struct Draft {
     /// The invoice that a credit or debit note corrects. `None` in an invoice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corrects: Option<DraftCorrection>,
+    /// The invoice that was wrong, in the one that takes its place. Nobody saves such a draft: it only exists while
+    /// the two documents are issued.
+    #[serde(skip)]
+    pub replaces: Option<Replaced>,
     pub lines: Vec<DraftLine>,
+}
+
+/// The invoice that another one replaces, and the credit note that took what was left of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaced {
+    pub id: Uuid,
+    pub document_number: String,
+    pub date: String,
+    pub note: Uuid,
+    /// The notes before that one that only undid the invoice.
+    pub undone: Vec<Uuid>,
+    /// Of the first invoice of this sale, if the wrong one had already taken the place of another.
+    pub first_date: String,
+    /// What each line of the new invoice copies from the one of the wrong invoice. The record of the product may have
+    /// changed since then.
+    pub lines: Vec<ReplacedLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacedLine {
+    pub product: DraftProduct,
+    /// As it was printed in the invoice, or in the note that corrected its VAT.
+    pub exemption_mention: Option<String>,
 }
 
 /// The invoice of a note, and what other notes already took from it.
@@ -375,11 +402,21 @@ impl Draft {
         }))
     }
 
+    /// The invoice that its lines come from, if someone already issued them.
+    pub(crate) fn copied_from(&self) -> Option<Uuid> {
+        let replaced = self.replaces.as_ref().map(|it| it.id);
+        self.corrects.as_ref().map(|it| it.id).or(replaced)
+    }
+
     /// The lines of a document with this date.
     pub(crate) fn document_lines(&self, date: &str) -> Result<Vec<DocumentLine>, SaftError> {
         (1..)
             .zip(&self.lines)
             .map(|(line_number, line)| {
+                let copied = self
+                    .replaces
+                    .as_ref()
+                    .and_then(|it| it.lines.get(usize::from(line_number).checked_sub(1)?));
                 let required = |value: &Option<String>, field| {
                     value.clone().ok_or(SaftError::InvalidField(field))
                 };
@@ -392,6 +429,7 @@ impl Draft {
                 let exemption_mention = match corrects {
                     // As it was printed in the invoice, or in the note that corrected its VAT.
                     Some((_, original)) if vat.is_none() => original.exemption_mention.clone(),
+                    None if copied.is_some() => copied.and_then(|it| it.exemption_mention.clone()),
                     _ => exemption_code
                         .as_deref()
                         .and_then(ExemptionReason::from_code)
@@ -473,6 +511,7 @@ mod tests {
             customer: None,
             customer_missing: false,
             corrects: None,
+            replaces: None,
             lines: vec![line],
         };
         assert_eq!(

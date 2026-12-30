@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "already_replaced",
+  "detail": "Já saiu uma fatura no lugar desta. Abra-a antes de continuar.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

@@ -62,8 +62,14 @@ fn content(asked: &Asked) -> Result<Written, Failure> {
         Warning::FutureDate => Some(ReceiptWarning::FutureDate),
         Warning::ClockBehind => Some(ReceiptWarning::ClockBehind),
         Warning::RepeatedReceipt => Some(ReceiptWarning::RepeatedReceipt),
-        // Only invoices have it.
-        Warning::UnusualVatRate | Warning::FromACopy => None,
+        // Only invoices have them.
+        Warning::UnusualVatRate
+        | Warning::FromACopy
+        | Warning::SaleStands
+        | Warning::CentsDiffer
+        | Warning::LessThanInvoice
+        | Warning::UnitsNotReturned
+        | Warning::VatCorrectedSince => None,
     });
     Ok((content, seen, confirmed.collect()))
 }

@@ -67,6 +67,10 @@ impl From<Warning> for FieldProblem {
 /// It's never a refusal: our list may be missing a regional budget, and that can't stop someone from
 /// invoicing.
 pub(crate) fn unusual_rates(draft: &Draft, date: &str) -> Vec<FieldProblem> {
+    // An invoice in the place of another has the lines of that one, and nobody can change them here.
+    if draft.replaces.is_some() {
+        return Vec::new();
+    }
     let invoice = draft.corrects.as_ref();
     let date = invoice.map_or(date, |it| it.date.as_str());
     let usual = |line: &DraftLine| {
@@ -153,6 +157,10 @@ fn what_fits(line: &DraftLine, date: &str) -> Option<(Option<&'static str>, Stri
 /// and 16(2)(b)), and the program can't charge that yet. A bonus isn't: it's out of the taxable value
 /// (article 16(6)(b)). Nobody tells us which of them it is.
 pub(crate) fn free_lines(draft: &Draft) -> Vec<FieldProblem> {
+    // The same.
+    if draft.replaces.is_some() {
+        return Vec::new();
+    }
     if draft.corrects.is_some() {
         return Vec::new();
     }

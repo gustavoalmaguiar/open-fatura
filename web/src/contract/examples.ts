@@ -957,6 +957,8 @@ export const examples = {
       ],
       "original_printed": false,
       "outstanding": "591.48",
+      "replaced_by": null,
+      "replaces": null,
       "series_id": "01980000-0000-7000-9000-000000000001",
       "system_entry_date": "2026-12-28T10:15:30",
       "to_return": "0.00",
@@ -1123,6 +1125,8 @@ export const examples = {
       ],
       "original_printed": true,
       "outstanding": null,
+      "replaced_by": null,
+      "replaces": null,
       "series_id": "01980000-0000-7000-9000-000000000002",
       "system_entry_date": "2026-12-28T10:15:30",
       "to_return": null,
@@ -1223,6 +1227,258 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.Correctable>,
+  checkReplacement: {
+    "answer": {
+      "date": "2026-12-28",
+      "earlier_notes": [],
+      "fingerprint": "c3a1e07b5d2948f6b0e4d7a9135c8f2e6b7d0a4c9e1f3852d6a8b0c7e5f41239",
+      "invoice": {
+        "gross": "221.40",
+        "lines_add_up": true,
+        "net": "180.00",
+        "settled": null,
+        "taxes": [
+          {
+            "base": "180.00",
+            "tax_region": "PT",
+            "vat": "41.40",
+            "vat_category": "NOR",
+            "vat_percent": "23"
+          }
+        ],
+        "totals_add_up": true,
+        "vat": "41.40"
+      },
+      "lines": [
+        {
+          "description": "Hora de consultoria",
+          "discount_percent": "0",
+          "exemption_code": null,
+          "net": "180.00",
+          "quantity": "4",
+          "tax_point_date": "2026-12-18",
+          "tax_region": "PT",
+          "unit": "h",
+          "unit_price": "45.00",
+          "vat_category": "NOR",
+          "vat_percent": "23"
+        }
+      ],
+      "note": {
+        "gross": "221.40",
+        "lines_add_up": true,
+        "net": "180.00",
+        "settled": null,
+        "taxes": [
+          {
+            "base": "180.00",
+            "tax_region": "PT",
+            "vat": "41.40",
+            "vat_category": "NOR",
+            "vat_percent": "23"
+          }
+        ],
+        "totals_add_up": true,
+        "vat": "41.40"
+      },
+      "problems": [],
+      "to_confirm": [],
+      "warnings": []
+    },
+    "body": {
+      "customer": {
+        "record": "01980000-0000-7000-b000-000000000001"
+      },
+      "invoice_id": "01980000-0000-7000-a000-00000000000a",
+      "note": {
+        "new": {
+          "id": "01980000-0000-7000-a000-00000000000c",
+          "reason": "Faltava o NIF do cliente",
+          "series_id": "01980000-0000-7000-9000-000000000002"
+        }
+      },
+      "series_id": "01980000-0000-7000-9000-000000000001",
+      "undone_notes": []
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/replacements/01980000-0000-7000-a000-00000000000b/check",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.ReplacementContent, T.ReplacementCheck>,
+  issueReplacement: {
+    "answer": {
+      "id": "01980000-0000-7000-a000-00000000000b",
+      "invoice": {
+        "atcud": "ABCD1234-8",
+        "cancellation": null,
+        "cash_vat": false,
+        "corrects": null,
+        "customer": {
+          "address": "Rua Inventada, 1",
+          "city": "Lisboa",
+          "country": "PT",
+          "id": "01980000-0000-7000-b000-000000000001",
+          "name": "Cliente de Exemplo, Lda.",
+          "nif": "599999993",
+          "postal_code": "1000-001"
+        },
+        "date": "2026-12-28",
+        "document_number": "FT FORMACAO/8",
+        "id": "01980000-0000-7000-a000-00000000000b",
+        "kind": "FT",
+        "lines": [
+          {
+            "amounts": {
+              "corrected_vat": null,
+              "net": "180.00"
+            },
+            "corrects_line": null,
+            "description": "Hora de consultoria",
+            "discount_percent": "0",
+            "exemption_code": null,
+            "exemption_mention": null,
+            "product_code": "HORA",
+            "product_id": "01980000-0000-7000-c000-000000000001",
+            "quantity": "4",
+            "tax_point_date": "2026-12-18",
+            "tax_region": "PT",
+            "unit": "h",
+            "unit_price": "45.00",
+            "units_returned": null,
+            "vat_category": "NOR",
+            "vat_correction": null,
+            "vat_percent": "23"
+          }
+        ],
+        "original_printed": false,
+        "outstanding": "221.40",
+        "replaced_by": null,
+        "replaces": {
+          "date": "2026-12-20",
+          "document_number": "FT FORMACAO/4",
+          "id": "01980000-0000-7000-a000-00000000000a"
+        },
+        "series_id": "01980000-0000-7000-9000-000000000001",
+        "system_entry_date": "2026-12-28T10:20:41",
+        "to_return": "0.00",
+        "totals": {
+          "gross": "221.40",
+          "lines_add_up": true,
+          "net": "180.00",
+          "settled": null,
+          "taxes": [
+            {
+              "base": "180.00",
+              "tax_region": "PT",
+              "vat": "41.40",
+              "vat_category": "NOR",
+              "vat_percent": "23"
+            }
+          ],
+          "totals_add_up": true,
+          "vat": "41.40"
+        },
+        "training": true,
+        "user_code": "ana"
+      },
+      "note": {
+        "atcud": "EFGH5678-3",
+        "cancellation": null,
+        "cash_vat": false,
+        "corrects": {
+          "document_number": "FT FORMACAO/4",
+          "id": "01980000-0000-7000-a000-00000000000a",
+          "reason": "Faltava o NIF do cliente"
+        },
+        "customer": {
+          "address": null,
+          "city": null,
+          "country": null,
+          "id": null,
+          "name": "Consumidor final",
+          "nif": "999999990",
+          "postal_code": null
+        },
+        "date": "2026-12-28",
+        "document_number": "NC FORMACAO/3",
+        "id": "01980000-0000-7000-a000-00000000000c",
+        "kind": "NC",
+        "lines": [
+          {
+            "amounts": {
+              "corrected_vat": null,
+              "net": "180.00"
+            },
+            "corrects_line": 1,
+            "description": "Hora de consultoria",
+            "discount_percent": "0",
+            "exemption_code": null,
+            "exemption_mention": null,
+            "product_code": "HORA",
+            "product_id": "01980000-0000-7000-c000-000000000001",
+            "quantity": "4",
+            "tax_point_date": "2026-12-18",
+            "tax_region": "PT",
+            "unit": "h",
+            "unit_price": "45.00",
+            "units_returned": true,
+            "vat_category": "NOR",
+            "vat_correction": null,
+            "vat_percent": "23"
+          }
+        ],
+        "original_printed": false,
+        "outstanding": null,
+        "replaced_by": null,
+        "replaces": null,
+        "series_id": "01980000-0000-7000-9000-000000000002",
+        "system_entry_date": "2026-12-28T10:20:41",
+        "to_return": null,
+        "totals": {
+          "gross": "221.40",
+          "lines_add_up": true,
+          "net": "180.00",
+          "settled": null,
+          "taxes": [
+            {
+              "base": "180.00",
+              "tax_region": "PT",
+              "vat": "41.40",
+              "vat_category": "NOR",
+              "vat_percent": "23"
+            }
+          ],
+          "totals_add_up": true,
+          "vat": "41.40"
+        },
+        "training": true,
+        "user_code": "ana"
+      }
+    },
+    "body": {
+      "confirmed": [],
+      "content": {
+        "customer": {
+          "record": "01980000-0000-7000-b000-000000000001"
+        },
+        "invoice_id": "01980000-0000-7000-a000-00000000000a",
+        "note": {
+          "new": {
+            "id": "01980000-0000-7000-a000-00000000000c",
+            "reason": "Faltava o NIF do cliente",
+            "series_id": "01980000-0000-7000-9000-000000000002"
+          }
+        },
+        "series_id": "01980000-0000-7000-9000-000000000001",
+        "undone_notes": []
+      },
+      "fingerprint": "c3a1e07b5d2948f6b0e4d7a9135c8f2e6b7d0a4c9e1f3852d6a8b0c7e5f41239"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/replacements/01980000-0000-7000-a000-00000000000b/issue",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.IssueReplacement, T.IssuedReplacement>,
   cancelDocument: {
     "answer": {
       "reason": "Cliente errado",
@@ -1913,6 +2169,24 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  already_replaced: {
+    "code": "already_replaced",
+    "detail": "Já saiu uma fatura no lugar desta. Abra-a antes de continuar.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  replacement_changed: {
+    "code": "replacement_changed",
+    "detail": "Alguma coisa mudou desde que reviu: a fatura, as notas, a ficha do cliente ou o dia. Nada foi emitido. Reveja antes de continuar.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   draft_deleted: {
     "code": "draft_deleted",
     "detail": "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
@@ -2017,6 +2291,40 @@ export const problems: Record<T.Code, T.Problem> = {
         "field": "withholdings.description",
         "line": 1,
         "pointer": "/withholdings/0/description",
+        "value": null
+      }
+    ],
+    "retry_after": null,
+    "status": 422,
+    "support_id": null,
+    "to_confirm": []
+  },
+  invalid_replacement: {
+    "code": "invalid_replacement",
+    "detail": "A fatura nova ainda não pode ser emitida, e nada saiu. Corrija os campos assinalados.",
+    "errors": [
+      {
+        "code": "receipts_stay",
+        "detail": "Esta fatura já tem recibos, e o programa ainda não sabe passar o que foi pago para a fatura nova. Não anule um recibo do que recebeu, nem credite a fatura sem passar a nova. Fale com o contabilista.",
+        "field": "invoice_id",
+        "line": null,
+        "pointer": "/invoice_id",
+        "value": null
+      },
+      {
+        "code": "series_closed",
+        "detail": "A série está fechada. Escolha outra.",
+        "field": "note.new.series_id",
+        "line": null,
+        "pointer": "/note/new/series_id",
+        "value": null
+      },
+      {
+        "code": "required",
+        "detail": "Falta preencher.",
+        "field": "customer",
+        "line": null,
+        "pointer": "/customer",
         "value": null
       }
     ],

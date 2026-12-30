@@ -49,6 +49,21 @@ pub struct Document {
     pub customer_city: String,
     pub customer_postal_code: String,
     pub customer_country: String,
+    /// The invoice that was wrong, in the one that was issued in its place. Other documents don't have these four,
+    /// and neither does their hash.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_document_id: Option<Uuid>,
+    /// As it was printed, such as `FT A/1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_document_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_document_date: Option<String>,
+    /// The credit note that took what was left of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_note_id: Option<Uuid>,
+    /// The credit notes before that one that only undid the wrong invoice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_undone_notes: Option<Vec<Uuid>>,
     pub taxes: Vec<DocumentTax>,
     pub net: String,
     pub vat: String,
@@ -407,6 +422,12 @@ pub(crate) fn kind_of(document_number: &str) -> Option<InvoiceType> {
 }
 
 impl Document {
+    /// The number and the date of the invoice that was wrong, in the one that was issued in its place.
+    pub(crate) fn replaced(&self) -> Option<(&str, &str)> {
+        let number = self.replaces_document_number.as_deref()?;
+        Some((number, self.replaces_document_date.as_deref()?))
+    }
+
     pub(crate) fn kind(&self) -> Option<InvoiceType> {
         kind_of(&self.document_number)
     }
@@ -785,6 +806,11 @@ mod tests {
             customer_city: text("Desconhecido"),
             customer_postal_code: text("Desconhecido"),
             customer_country: text("Desconhecido"),
+            replaces_document_id: None,
+            replaces_document_number: None,
+            replaces_document_date: None,
+            replaces_note_id: None,
+            replaces_undone_notes: None,
             taxes: vec![DocumentTax {
                 tax_region: text("PT"),
                 vat_category: text("NOR"),
@@ -805,6 +831,25 @@ mod tests {
             document.hash(),
             "1084fea586970994557a67792384d8298e603e3002305d366939c0cf8ca38efa"
         );
+
+        // An invoice in the place of another has four more fields, and says which one it corrects.
+        let new = Document {
+            replaces_document_id: Some(Uuid::from_u128(6)),
+            replaces_document_number: Some(text("FT A/0")),
+            replaces_document_date: Some(text("2026-03-01")),
+            replaces_note_id: Some(Uuid::from_u128(7)),
+            ..document.clone()
+        };
+        assert_eq!(
+            new.hash(),
+            "f794720bc679c3d67443f1bcdb73242bf2296d01cfd9add7674a15c8319792eb"
+        );
+        let corrected = (
+            "Corrige a fatura".to_string(),
+            "FT A/0, de 2026-03-01".to_string(),
+        );
+        assert_eq!(crate::print::details(&new), [corrected]);
+        assert_eq!(crate::print::details(&document), []);
 
         // A note has five more fields in each line.
         let mut note = document;

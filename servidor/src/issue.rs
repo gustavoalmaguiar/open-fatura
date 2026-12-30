@@ -64,6 +64,9 @@ pub enum IssueError {
     HasReceipts,
     /// Later notes over the same invoice count with this one. They have to be cancelled first.
     HasLaterNotes,
+    /// The invoice with this number came after this credit note, in the place of the one that was wrong. The sale
+    /// would have two invoices without the note.
+    HasReplacement(String),
     /// Someone has to confirm all of these. Ask again with them in `confirmed`.
     NeedsConfirmation {
         warnings: Vec<DocumentWarning>,
@@ -155,6 +158,8 @@ pub enum CorrectionError {
     /// What a final consumer paid already had the VAT that is missing, unless the price was agreed or
     /// announced without it (Ofício-Circulado n.º 25131/2026, points 59 to 61).
     VatInPrice,
+    /// The invoice has another in its place, and that one is what counts.
+    Replaced,
 }
 
 impl CorrectionError {
@@ -177,6 +182,7 @@ impl CorrectionError {
             "correction_in_right_note" => Self::OtherKindOfNote,
             "correction_before_debits" => Self::DebitedBefore,
             "correction_in_order" => Self::BeforeOtherNotes,
+            "correction_of_current" => Self::Replaced,
             _ => return None,
         })
     }
@@ -204,6 +210,7 @@ impl CorrectionError {
             Self::DebitedBefore => "debited_before",
             Self::BeforeOtherNotes => "before_other_notes",
             Self::VatInPrice => "vat_in_price",
+            Self::Replaced => "replaced",
         }
     }
 }
@@ -231,6 +238,7 @@ impl fmt::Display for CorrectionError {
             Self::DebitedBefore => "the line has a debit note that has to be cancelled first",
             Self::BeforeOtherNotes => "the note is older than others that it counts with",
             Self::VatInPrice => "what a final consumer paid already had the VAT",
+            Self::Replaced => "the invoice has another in its place",
         })
     }
 }
@@ -257,6 +265,7 @@ impl fmt::Display for IssueError {
             Self::HasCorrections => f.write_str("the document has notes that still count"),
             Self::HasReceipts => f.write_str("the document has receipts that still count"),
             Self::HasLaterNotes => f.write_str("there are later notes that count with this one"),
+            Self::HasReplacement(number) => write!(f, "{number} came after this note"),
             Self::NeedsConfirmation { .. } => {
                 f.write_str("the date, the clock or a VAT rate needs confirmation")
             }
@@ -475,6 +484,32 @@ impl Issuer {
         if content.fingerprint() != request.seen {
             return Err(IssueError::DraftChanged);
         }
+        let (tx, document) = self
+            .issue_in(tx, company, draft, &content, request.confirmed)
+            .await?;
+        let document = match document {
+            Ok(document) => document,
+            Err(problem) => return Err(refuse(tx, company, problem).await?),
+        };
+        tx.commit().await?;
+        Ok(Issued {
+            document,
+            cancellation: None,
+        })
+    }
+
+    /// The same, for a draft that whoever asked already saw. Nothing is issued until the end of the transaction.
+    ///
+    /// If the last document of the series was changed, that is what it gives. [`refuse`] saves what is in the
+    /// transaction, so whoever already did something in it has to undo that first.
+    pub(crate) async fn issue_in(
+        &self,
+        mut tx: Transaction<'static, Postgres>,
+        company: Uuid,
+        draft: Uuid,
+        content: &Draft,
+        confirmed: &[DocumentWarning],
+    ) -> Result<(Transaction<'static, Postgres>, Result<Document, Problem>), IssueError> {
         if !self.producer.is_known() {
             return Err(IssueError::NoProducer);
         }
@@ -504,7 +539,7 @@ impl Issuer {
         }
         let last = match series.check_last(&self.keys) {
             Ok(last) => last,
-            Err(problem) => return Err(refuse(tx, company, problem).await?),
+            Err(problem) => return Ok((tx, Err(problem))),
         };
         let (mut document, warnings) = self
             .compose(
@@ -513,14 +548,14 @@ impl Issuer {
                 last.as_ref(),
                 company,
                 draft,
-                &content,
+                content,
                 &lines,
                 &totals,
             )
             .await?;
         let mut warnings = warnings;
         warnings.extend(from_a_copy(&mut tx, draft).await?);
-        confirm(&warnings, request.confirmed)?;
+        confirm(&warnings, confirmed)?;
 
         let fields = SignedFields {
             date: &document.date,
@@ -553,11 +588,7 @@ impl Issuer {
             .execute(&mut *tx)
             .await?;
         }
-        tx.commit().await?;
-        Ok(Issued {
-            document,
-            cancellation: None,
-        })
+        Ok((tx, Ok(document)))
     }
 
     /// The next document of a series, still without a signature, if it can be issued. Saying what is
@@ -577,10 +608,12 @@ impl Issuer {
         let (document, mut warnings) =
             series.next(last, company, draft, content, totals, &self.producer)?;
         warnings.extend(unusual_rates(content, &document.date));
+        let first_date = content.replaces.as_ref().map(|it| it.first_date.as_str());
         let invoice_date = content.corrects.as_ref().map(|it| it.date.as_str());
+        let invoice_date = invoice_date.or(first_date);
         check(&document, invoice_date, lines, totals)?;
-        let copied = match &content.corrects {
-            Some(invoice) => descriptions(tx, invoice.id).await?,
+        let copied = match content.copied_from() {
+            Some(invoice) => descriptions(tx, invoice).await?,
             None => Vec::new(),
         };
         let missing = unprintable(&document, &copied);
@@ -627,8 +660,8 @@ impl Issuer {
         }
     }
 
-    /// Whether an invoice and the notes that say they correct it are intact. What's left to correct
-    /// comes from them. Only [`Checker::verify`](crate::Checker::verify) finds a note that was moved to
+    /// Whether an invoice, the notes that say they correct it and the ones that say they take its place are intact. What's
+    /// left to correct comes from them. Only [`Checker::verify`](crate::Checker::verify) finds a note that was moved to
     /// another invoice.
     pub(crate) async fn check_related(
         &self,
@@ -636,12 +669,22 @@ impl Issuer {
         invoice: Uuid,
     ) -> Result<Result<(), Problem>, sqlx::Error> {
         let related = sqlx::query(
-            "select id, issued_json(id) as stored from (
-                 select $1 as id
-                 union
-                 select document_id from document_lines
+            "select id, issued_json(id) as stored, bool_or(replaces) as replaces from (
+                 select $1 as id, false as replaces
+                 union all
+                 select document_id, false from document_lines
                  where company_id = current_company() and corrects_document_id = $1
-             ) as related",
+                 union all
+                 select id, false from documents
+                 where company_id = current_company() and replaces_document_id = $1
+                 union all
+                 select case when pg_input_is_valid(details ->> 'replacement', 'uuid')
+                     then (details ->> 'replacement')::uuid end, true
+                 from audit_log
+                 where company_id = current_company() and document_id = $1
+                     and action = 'replaced an invoice'
+             ) as related
+             group by id",
         )
         .bind(invoice)
         .fetch(tx);
@@ -649,12 +692,21 @@ impl Issuer {
         let mut result = Ok(());
         while let Some(row) = related.next().await? {
             let stored: Option<Json<Stored>> = row.try_get("stored")?;
+            let replaces: bool = row.try_get("replaces")?;
+            // Nothing else writes what isn't one in the log.
+            let id: Option<Uuid> = row.try_get("id")?;
+            let id = id.map_or("?".into(), |it| it.to_string());
             let checked = match stored {
-                Some(Json(stored)) => stored.check(&self.keys).map(drop),
-                None => {
-                    let id: Uuid = row.try_get("id")?;
-                    Err(Problem::Changed(format!("the document {id} is gone")))
-                }
+                Some(Json(stored)) => stored.check(&self.keys).and_then(|it| {
+                    // The log says that it takes the place of this one.
+                    match it.document.replaces_document_id {
+                        found if replaces && found != Some(invoice) => Err(Problem::Changed(
+                            format!("the document {id} replaces another"),
+                        )),
+                        _ => Ok(()),
+                    }
+                }),
+                None => Err(Problem::Changed(format!("the document {id} is gone"))),
             };
             match checked {
                 Ok(()) => {}
@@ -1103,6 +1155,7 @@ impl Series {
             .map_err(|_| SaftError::InvalidField("ATCUD"))?;
         let lines = draft.document_lines(date)?;
         let customer = draft.customer.as_ref();
+        let replaces = draft.replaces.as_ref();
         let unknown = Address::UNKNOWN;
         let copy = |field: fn(&DraftCustomer) -> &String, otherwise: &str| {
             customer.map_or(otherwise.to_string(), |customer| field(customer).clone())
@@ -1135,6 +1188,13 @@ impl Series {
             customer_city: copy(|customer| &customer.city, unknown.city),
             customer_postal_code: copy(|customer| &customer.postal_code, unknown.postal_code),
             customer_country: copy(|customer| &customer.country, unknown.country),
+            replaces_document_id: replaces.map(|it| it.id),
+            replaces_document_number: replaces.map(|it| it.document_number.clone()),
+            replaces_document_date: replaces.map(|it| it.date.clone()),
+            replaces_note_id: replaces.map(|it| it.note),
+            replaces_undone_notes: replaces
+                .map(|it| it.undone.clone())
+                .filter(|it| !it.is_empty()),
             taxes: DocumentTax::all(totals),
             net: totals.net.to_string(),
             vat: totals.vat.to_string(),
@@ -1184,7 +1244,8 @@ fn check(
         let exemption = line.exemption_code.as_deref();
         let reason = exemption.and_then(ExemptionReason::from_code);
         let used_on = match (line.corrects_line, &line.charged_vat_percent) {
-            (None, _) => Some(document.date.as_str()),
+            // In the place of another, it was already in the first one.
+            (None, _) => invoice_date.or(Some(document.date.as_str())),
             (Some(_), Some(_)) => invoice_date,
             (Some(_), None) => None,
         };

@@ -275,6 +275,57 @@ fn a_credit_note_goes_to_debit_and_refers_to_the_invoice() {
     assert_eq!(values(&xml, "TotalDebit"), ["100.00"]);
 }
 
+/// Despacho n.º 8632/2014, 1.3. A note can't say it, because it corrects its invoice (1.4).
+#[test]
+fn an_invoice_says_which_document_it_comes_from() {
+    let line = line("1", "100", "0", VatCategory::Normal);
+    let document_totals = totals(std::slice::from_ref(&line)).unwrap();
+    let export = |kind, number, references: &[Reference<'_>]| {
+        let lines = [InvoiceLine {
+            references,
+            ..invoice_line(&line)
+        }];
+        write(&[Invoice {
+            kind,
+            ..invoice(number, &lines, &document_totals)
+        }])
+    };
+    let origin = |number, date| Reference::Origin { number, date };
+    let right = [origin("FT B/9", "2026-01-02")];
+    let file = export(InvoiceType::Invoice, "FT A/1", &right).unwrap();
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let xml = windows_1252(&file);
+    assert_eq!(values(&xml, "OriginatingON"), ["FT B/9"]);
+    assert_eq!(values(&xml, "OrderDate"), ["2026-01-02"]);
+    assert_eq!(values(&xml, "Reference"), Vec::<&str>::new());
+    for (kind, number, references, field) in [
+        (
+            InvoiceType::Invoice,
+            "FT A/1",
+            origin("", "2026-01-02"),
+            "OriginatingON",
+        ),
+        (
+            InvoiceType::Invoice,
+            "FT A/1",
+            origin("FT B/9", "ontem"),
+            "OrderDate",
+        ),
+        (
+            InvoiceType::CreditNote,
+            "NC A/1",
+            right[0],
+            "OrderReferences",
+        ),
+    ] {
+        let result = export(kind, number, &[references]);
+        assert!(
+            matches!(result, Err(SaftError::InvalidField(name)) if name == field),
+            "{field}"
+        );
+    }
+}
+
 #[test]
 fn cancelled_documents_count_but_do_not_add_up() {
     let line = line("1", "100", "0", VatCategory::Normal);

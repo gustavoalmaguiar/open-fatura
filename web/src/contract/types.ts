@@ -109,12 +109,15 @@ export type Code = "invalid_request"
   | "already_issued"
   | "receipt_changed"
   | "nothing_to_export"
+  | "already_replaced"
+  | "replacement_changed"
   | "draft_deleted"
   | "draft_issued"
   | "changed_meanwhile"
   | "too_large"
   | "invalid_draft"
   | "invalid_receipt"
+  | "invalid_replacement"
   | "invalid_fields"
   | "invalid_period"
   | "invalid_code"
@@ -351,6 +354,14 @@ export type Document = {
    * What a note corrects. `null` in an invoice.
    */
   corrects: DocumentCorrection | null,
+  /**
+   * The invoice that was wrong, in the one that was issued in its place. The PDF says it too.
+   */
+  replaces: ReplacedInvoice | null,
+  /**
+   * The invoice that is in the place of this one, if it still counts.
+   */
+  replaced_by: DocumentReference | null,
   lines: Array<DocumentLine>,
   totals: Totals,
   /**
@@ -703,6 +714,30 @@ export type DraftSummary = {
 };
 
 /**
+ * What the screen shows of a note when it asks if it was real.
+ */
+export type EarlierNote = {
+  id: string,
+  /**
+   * Such as `NC A/3`.
+   */
+  document_number: string,
+  date: Day,
+  /**
+   * The total, with VAT.
+   */
+  gross: Decimal,
+  /**
+   * What someone wrote in it. It can have personal data, so it's only for whoever can see the note.
+   */
+  reason: string,
+  /**
+   * What it says that came back. If it's in `undone_notes`, the screen asks if it really didn't.
+   */
+  returned: Array<ReturnedUnits>,
+};
+
+/**
  * A whole year, or one of its months. Nobody can leave out anything else (Portaria n.º 302/2016, annex I, 1(c)
  * and 1(i), and Despacho n.º 8632/2014, 2.6.4). A period that isn't over yet goes until today.
  */
@@ -800,6 +835,20 @@ export type FieldCode = "required"
   | "original_was_printed"
   | "has_notes"
   | "has_later_notes"
+  | "has_replacement"
+  | "receipts_stay"
+  | "replaced"
+  | "same_customer"
+  | "value_without_units"
+  | "debit_notes_of_other"
+  | "not_the_last_note"
+  | "note_in_future"
+  | "sale_stands"
+  | "cents_differ"
+  | "less_than_invoice"
+  | "units_not_returned"
+  | "vat_corrected_since"
+  | "not_the_same_amount"
   | "debit_notes_stay"
   | "base_moves"
   | "vat_does_not_fit"
@@ -847,9 +896,10 @@ export type FieldProblem = {
   /**
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
-   * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`,
-   * the numbers of the notes in `debit_notes_stay`, how much in `base_moves` and `vat_does_not_fit`,
-   * what would go in the field in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+   * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, how much in `base_moves`,
+   * `vat_does_not_fit`, `cents_differ` and `less_than_invoice`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
+   * numbers of the notes in `debit_notes_stay` and `debit_notes_of_other`, what would go in the field in
+   * `unusual_vat_rate` and the date of the document in `before_document` and `note_in_future`. In `locked_nif` and `locked_name`, the
    * characters that the PDF can't write, if any: the text doesn't say them.
    */
   value: string | null,
@@ -912,6 +962,33 @@ export type IssueDraft = {
    * The warnings that the person saw and accepted.
    */
   confirmed: Array<Warning>,
+};
+
+export type IssueReplacement = {
+  content: ReplacementContent,
+  /**
+   * Of what the person saw.
+   */
+  fingerprint: string,
+  /**
+   * The warnings that the person saw and accepted.
+   */
+  confirmed: Array<Warning>,
+};
+
+export type IssuedReplacement = {
+  /**
+   * Of the new invoice, the one that the screen chose.
+   */
+  id: string,
+  /**
+   * To send to the customer of the wrong invoice.
+   */
+  note: Document,
+  /**
+   * To send to the right customer.
+   */
+  invoice: Document,
 };
 
 /**
@@ -1763,6 +1840,145 @@ export type RedeemedCode = {
   login: string,
 };
 
+/**
+ * The invoice that was wrong.
+ */
+export type ReplacedInvoice = {
+  id: string,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+  date: Day,
+};
+
+/**
+ * What would be issued now. Nothing is saved.
+ */
+export type ReplacementCheck = {
+  /**
+   * Of the two documents that would be issued. It changes with the invoice, its notes, the record of the
+   * customer and the day.
+   */
+  fingerprint: string,
+  /**
+   * Of both documents. It's always today, and each line keeps its own date of delivery.
+   */
+  date: Day,
+  /**
+   * Everything that keeps them from being issued.
+   */
+  problems: Array<FieldProblem>,
+  /**
+   * What is allowed, but may be a mistake. The ones to confirm are here too, with their place.
+   */
+  warnings: Array<FieldProblem>,
+  /**
+   * The ones that whoever issues has to confirm.
+   */
+  to_confirm: Array<Warning>,
+  /**
+   * The credit notes over the wrong invoice before the one that took the rest, from the first to the last. They may
+   * have been real, or may have only undone the invoice.
+   */
+  earlier_notes: Array<EarlierNote>,
+  /**
+   * Of the new invoice, copied from the wrong one, with the units that didn't come back. Empty while they can't be
+   * worked out.
+   */
+  lines: Array<ReplacementLine>,
+  /**
+   * Of the credit note, also when it was already issued. `null` while they can't be calculated.
+   */
+  note: Totals | null,
+  /**
+   * Of the new invoice. They are the ones of the note, except for `cents_differ`.
+   */
+  invoice: Totals | null,
+};
+
+/**
+ * The new invoice has the same lines, with the same date of delivery, for the right customer. Only the customer
+ * changes: a wrong date or description still can't be corrected here, and the screen says so.
+ *
+ * This way is only for when the customer kept the original, so it can't be cancelled. The AT accepts it for
+ * now, until Directive (EU) 2025/516 is in place, and says no date (Ofício-Circulado n.º 25131/2026, points 65
+ * and 66).
+ */
+export type ReplacementContent = {
+  /**
+   * The one that is wrong.
+   */
+  invoice_id: string,
+  /**
+   * Of the new invoice. The screen suggests the one of the wrong invoice, if it's still open.
+   */
+  series_id: string,
+  /**
+   * The right one.
+   */
+  customer: CustomerChoice,
+  note: ReplacementNote,
+  /**
+   * The ones of `earlier_notes` that only undid the wrong invoice. The sale is what it was before them. The program can't
+   * know, so the screen asks about each one. The others were a return or a lower price.
+   */
+  undone_notes: Array<string>,
+};
+
+export type ReplacementLine = {
+  description: string,
+  unit: string,
+  quantity: Decimal,
+  /**
+   * Without VAT.
+   */
+  unit_price: Decimal,
+  discount_percent: Decimal,
+  tax_region: string,
+  vat_category: VatCategory,
+  vat_percent: Decimal,
+  exemption_code: string | null,
+  /**
+   * When the goods were delivered or the service was done, as in the wrong invoice. The new one has to say it
+   * (point 66).
+   */
+  tax_point_date: Day,
+  /**
+   * As in `LineAmounts`.
+   */
+  net: Decimal,
+};
+
+export type ReplacementNewNote = {
+  /**
+   * The screen chooses it, as it chooses the one of the new invoice, and never changes it.
+   */
+  id: string,
+  series_id: string,
+  /**
+   * Up to 50 characters, such as "Faltava o NIF do cliente". The customer reads it.
+   */
+  reason: string,
+};
+
+/**
+ * The credit note for everything that is left of the wrong invoice. It always comes first (point 65). The AT only speaks
+ * of one note for the whole invoice, and that several can do it between them is our reading.
+ */
+export type ReplacementNote = {
+  "new": ReplacementNewNote
+}
+  | {
+  "issued": string
+};
+
+export type ReturnedUnits = {
+  description: string,
+  unit: string,
+  quantity: Decimal,
+};
+
 export type Role = "admin"
   | "member"
   | "reader";
@@ -2163,7 +2379,12 @@ export type Warning = "future_date"
   | "clock_behind"
   | "unusual_vat_rate"
   | "from_a_copy"
-  | "repeated_receipt";
+  | "repeated_receipt"
+  | "sale_stands"
+  | "cents_differ"
+  | "less_than_invoice"
+  | "units_not_returned"
+  | "vat_corrected_since";
 
 /**
  * Tax that the customer kept, to hand it over to the state. One document can have several, such as when it has two

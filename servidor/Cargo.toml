@@ -23,7 +23,7 @@ sha2 = { version = "=0.11.3", default-features = false }
 sqlx = { version = "=0.9.1", default-features = false, features = ["json", "migrate", "postgres", "runtime-tokio", "uuid"] }
 tokio = { version = "=1.55.0", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 unicode-normalization = "=0.1.26"
-uuid = { version = "=1.30.0", features = ["serde"] }
+uuid = { version = "=1.30.0", features = ["serde", "v7"] }
 
 # The programs that sign and print are others. These two take their place in the tests.
 [dev-dependencies]
@@ -35,5 +35,5 @@ quick-xml = "=0.43.0"
 rsa = { version = "=0.10.0", default-features = false, features = ["encoding", "pkcs1v15", "sha1"] }
 sha1 = { version = "=0.11.0", default-features = false }
 tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread"] }
-uuid = { version = "=1.30.0", features = ["v4", "v7"] }
+uuid = { version = "=1.30.0", features = ["v4"] }
 xsd-schema = { version = "=0.4.1", features = ["xsd11"] }

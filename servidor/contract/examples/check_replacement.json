@@ -1,0 +1,78 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/replacements/01980000-0000-7000-a000-00000000000b/check",
+  "revision": null,
+  "query": null,
+  "body": {
+    "invoice_id": "01980000-0000-7000-a000-00000000000a",
+    "series_id": "01980000-0000-7000-9000-000000000001",
+    "customer": {
+      "record": "01980000-0000-7000-b000-000000000001"
+    },
+    "note": {
+      "new": {
+        "id": "01980000-0000-7000-a000-00000000000c",
+        "series_id": "01980000-0000-7000-9000-000000000002",
+        "reason": "Faltava o NIF do cliente"
+      }
+    },
+    "undone_notes": []
+  },
+  "status": 200,
+  "answer": {
+    "fingerprint": "c3a1e07b5d2948f6b0e4d7a9135c8f2e6b7d0a4c9e1f3852d6a8b0c7e5f41239",
+    "date": "2026-12-28",
+    "problems": [],
+    "warnings": [],
+    "to_confirm": [],
+    "earlier_notes": [],
+    "lines": [
+      {
+        "description": "Hora de consultoria",
+        "unit": "h",
+        "quantity": "4",
+        "unit_price": "45.00",
+        "discount_percent": "0",
+        "tax_region": "PT",
+        "vat_category": "NOR",
+        "vat_percent": "23",
+        "exemption_code": null,
+        "tax_point_date": "2026-12-18",
+        "net": "180.00"
+      }
+    ],
+    "note": {
+      "taxes": [
+        {
+          "tax_region": "PT",
+          "vat_category": "NOR",
+          "vat_percent": "23",
+          "base": "180.00",
+          "vat": "41.40"
+        }
+      ],
+      "net": "180.00",
+      "vat": "41.40",
+      "gross": "221.40",
+      "lines_add_up": true,
+      "totals_add_up": true,
+      "settled": null
+    },
+    "invoice": {
+      "taxes": [
+        {
+          "tax_region": "PT",
+          "vat_category": "NOR",
+          "vat_percent": "23",
+          "base": "180.00",
+          "vat": "41.40"
+        }
+      ],
+      "net": "180.00",
+      "vat": "41.40",
+      "gross": "221.40",
+      "lines_add_up": true,
+      "totals_add_up": true,
+      "settled": null
+    }
+  }
+}

@@ -236,6 +236,13 @@ Por agora, os ecrãs dizem que uma sociedade só tem de passar recibo se o clien
 **5.22. O IVA que um cliente retivesse ia em que campo do SAF-T?** O tipo de imposto retido só aceita "IRS", "IRC" e "IS" (Portaria n.º 302/2016, anexo I, 4.4.4.16.1), e o esquema oficial recusa outro. O tipo pode faltar, mas o campo pede "o tipo de imposto retido". Não encontrámos nenhuma regra que mande um cliente reter IVA. Procurámos em todo o Código do IVA, e não nos outros diplomas, e só há casos em que é o cliente a liquidá-lo, como os do artigo 2.º, n.º 1, do [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva2.aspx). Aí a fatura já sai sem IVA.
 Por agora, é leitura nossa que não há campo para ele: o programa só aceita os três tipos, e não deixa registar IVA retido. Está em `servidor/src/receipt.rs`.
 
+**5.23. Uma fatura já paga saiu com o cliente errado, e ele ficou com o original dela e do recibo. Como se corrige o recibo?** O Ofício-Circulado n.º 25131/2026 aceita uma nota de crédito e uma fatura nova (pontos 65 e 66), mas não fala do que já foi pago. O recibo identifica o cliente e a fatura, e ficam os dois errados.
+1. Podemos anular o recibo, embora o original fique com o cliente ([pergunta frequente 2764](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx))?
+2. Se não, podemos desfazê-lo com um recibo de sinal contrário (2792) e passar outro sobre a fatura nova, com a data de hoje e o dia do pagamento?
+
+A 2764 diz que o original de um documento anulado não pode ficar com o cliente, e remete para o `PaymentStatus`. Por isso lemos que abrange os recibos, como na 5.13. A 2792 só diz como se exporta um documento de sinal contrário, num programa que não anula recibos: não diz se os outros o podem usar. A 2793 diz que os recibos são "pelas importâncias embolsadas", o que pesa contra.
+Por agora, uma fatura com recibos não pode ter outra no lugar dela. Está em `servidor/src/replace.rs`.
+
 ## Pedido 6: modo de formação e ficheiros da AT
 
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)
@@ -369,7 +376,8 @@ Por agora, só sai se alguém disser que é essa exceção, e isso fica registad
 Por agora, não: anulam-se da última para a primeira. Uma nota de débito sobre o preço de outra linha não conta, porque a correção não depende dela. Isto obriga a anular também notas mais recentes que podem estar certas, e a pergunta frequente 2764 só fala de anular o que foi "invalidamente emitido". Está em `servidor/migrations/0005_vat.sql`.
 
 **7.16. Em que campo do SAF-T é que uma fatura nova diz qual é a que corrige?** O ofício manda referi-la "expressamente", quando se credita tudo e se fatura de novo (ponto 66), mas não diz como. O campo `References` é para documentos retificativos (Despacho, 1.4), e o `OrderReferences` é para documentos de origem (1.3).
-Por agora, o programa ainda não emite essas faturas com a referência.
+Mas o mesmo ponto 1.3 diz que as faturas que "tiveram origem noutros documentos emitidos, designadamente, faturas" identificam esses documentos no `OrderReferences`. **Lemos que é este:** a fatura nova não é um documento retificativo, porque quem retifica é a nota de crédito.
+Por agora, cada linha da fatura nova leva a antiga em `OrderReferences`, com o número e a data, e a nota de crédito leva-a em `References`. O esquema oficial aceita as duas. No PDF diz "Corrige a fatura". O código QR não tem campo para isto. Está em `servidor/src/saft.rs`.
 
 **7.17. Uma nota só de IVA pode ter uma linha que corrige menos de um cêntimo?** Em dez linhas de 1,10 euros a 22%, que deviam ser a 23%, faltam 0,11 euros, e cada linha corrige 0,011. O Ofício-Circulado n.º 25131/2026 manda corrigir a taxa (pontos 23 e 25), mas não fala do arredondamento.
 Por agora, sim, se a nota, no total, corrigir pelo menos um cêntimo. O SAF-T leva o valor exato de cada linha, e o PDF mostra-o ao cêntimo, por isso pode mostrar zero. Está em `motor/src/totals.rs`.
@@ -379,3 +387,10 @@ Por agora, a nota sai como devolução, porque as unidades deixam de se poder de
 
 **7.19. O prazo de cinco dias úteis para as devoluções abrange as notas de crédito?** O artigo 36.º, n.º 3, do Código do IVA manda emitir "guias ou notas de devolução" até ao 5.º dia útil seguinte à devolução. O n.º 6 separa-as dos "outros documentos retificativos de faturas". Nós fazemos as devoluções com notas de crédito, como na pergunta frequente 2785.
 Por agora, o programa não recusa nem confere nada, porque não sabe em que dia foi a devolução. O contrato manda o ecrã avisar deste prazo.
+
+**7.20. Uma fatura nova no lugar de outra conta como atrasada?** O Código do IVA dá cinco dias úteis para emitir a fatura (artigo 36.º, n.º 1, alínea a)). A primeira saiu a tempo, mas a que a corrige pode sair meses depois. O Ofício-Circulado n.º 25131/2026 aceita-a (pontos 65 e 66) e não fala de prazo.
+Parece-nos que não devia contar, mas nenhum texto que lemos o diz. Por agora, o programa não recusa nem avisa, e a fatura nova mostra a data em que a venda aconteceu.
+
+**7.21. Em que declaração do IVA entram a nota de crédito e a fatura nova?** As duas têm a data em que saíram, mas a venda pode ser de um período anterior. O [Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf) manda a fatura nova indicar a data da entrega, "salvaguardando o momento da exigibilidade do imposto" (ponto 66). E quando um NIF errado se corrige anulando a fatura, a declaração não muda, mesmo que já tenha seguido (ponto 4 e exemplo 1).
+**Lemos que aqui é igual:** o imposto continua a ser do período da venda, e as duas juntas não mudam a declaração. O ponto 4 só fala da anulação, e o ofício não diz em que campos se põem a nota e a fatura nova.
+Por agora, o ecrã diz esta leitura e manda confirmá-la com o contabilista. No SAF-T, cada uma sai no mês da sua data.

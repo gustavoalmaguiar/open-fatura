@@ -138,6 +138,33 @@ pub enum ProblemCode {
     /// Only a warning, in a note for everything that is left of an invoice: it doesn't take what these debit
     /// notes added (docs/duvidas-at.md, 7.3).
     DebitNotesStay,
+    /// The invoice has receipts, and another one can't take them yet.
+    ReceiptsStay,
+    /// Another invoice would say the same about the customer.
+    SameCustomer,
+    /// Units came back for less than they cost, and an invoice can't have only what is left of them.
+    ValueWithoutUnits,
+    /// The invoice has debit notes, which would stay with the wrong customer. `value` has their numbers.
+    DebitNotesOfOther,
+    /// The credit note isn't the one that took everything that was left of the invoice.
+    NotTheLastNote,
+    /// The credit note has a date that hasn't come yet, in `value`, and the new invoice can't be before it.
+    NoteInFuture,
+    /// Only a warning, but someone has to confirm it: the invoice was already credited, and nobody knows why.
+    SaleStands,
+    /// Only a warning, but someone has to confirm it: how much the invoice and the note differ, in `value`.
+    CentsDiffer,
+    /// Only a warning, but someone has to confirm it: how much less than the wrong invoice the new one has, in `value`,
+    /// because other notes still count.
+    LessThanInvoice,
+    /// Only a warning, but someone has to confirm it: the note in `value` says that units came back, and the new invoice
+    /// charges them again.
+    UnitsNotReturned,
+    /// Only a warning, but someone has to confirm it: the VAT was corrected since. `value` has the rate
+    /// that it had, the one that it has and how much the VAT differs, as in `6 23 6.80`.
+    VatCorrectedSince,
+    /// More than what rounding can explain.
+    NotTheSameAmount,
     /// Only a warning: the base of the note is this far from what its lines cost, so that the totals of all the notes are
     /// the one of the invoice (docs/duvidas-at.md, 7.1).
     BaseMoves,
@@ -199,6 +226,18 @@ impl ProblemCode {
             Self::FreeLine => "free_line",
             Self::TooLittle => "too_little",
             Self::DebitNotesStay => "debit_notes_stay",
+            Self::ReceiptsStay => "receipts_stay",
+            Self::SameCustomer => "same_customer",
+            Self::ValueWithoutUnits => "value_without_units",
+            Self::DebitNotesOfOther => "debit_notes_of_other",
+            Self::NotTheLastNote => "not_the_last_note",
+            Self::NoteInFuture => "note_in_future",
+            Self::SaleStands => "sale_stands",
+            Self::CentsDiffer => "cents_differ",
+            Self::LessThanInvoice => "less_than_invoice",
+            Self::UnitsNotReturned => "units_not_returned",
+            Self::VatCorrectedSince => "vat_corrected_since",
+            Self::NotTheSameAmount => "not_the_same_amount",
             Self::BaseMoves => "base_moves",
             Self::VatDoesNotFit => "vat_does_not_fit",
             Self::Correction(why) => why.code(),
@@ -265,6 +304,18 @@ impl fmt::Display for ProblemCode {
             Self::FreeLine => "the line costs nothing, and a gift may have VAT",
             Self::TooLittle => "it's less than a cent, or the notes before it already took it",
             Self::DebitNotesStay => "it doesn't take what the debit notes added",
+            Self::ReceiptsStay => "the program can't move the receipts to another invoice",
+            Self::SameCustomer => "the new invoice would say the same about the customer",
+            Self::ValueWithoutUnits => "what is left isn't of any unit",
+            Self::DebitNotesOfOther => "the invoice has debit notes",
+            Self::NotTheLastNote => "it isn't the note that took what was left",
+            Self::NoteInFuture => "the date of the note hasn't come yet",
+            Self::SaleStands => "someone has to say that the sale stands",
+            Self::CentsDiffer => "the invoice and the note aren't the same to the cent",
+            Self::LessThanInvoice => "it's less than the wrong invoice",
+            Self::UnitsNotReturned => "the note says that units came back",
+            Self::VatCorrectedSince => "the VAT was corrected after the note",
+            Self::NotTheSameAmount => "it isn't what was left in the lines of the invoice",
             Self::BaseMoves => "its base is some cents away from its lines, for the total",
             Self::VatDoesNotFit => "its total has no room for all the VAT that was left",
             Self::Correction(why) => return why.fmt(f),

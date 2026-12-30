@@ -1,0 +1,174 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/replacements/01980000-0000-7000-a000-00000000000b/issue",
+  "revision": null,
+  "query": null,
+  "body": {
+    "content": {
+      "invoice_id": "01980000-0000-7000-a000-00000000000a",
+      "series_id": "01980000-0000-7000-9000-000000000001",
+      "customer": {
+        "record": "01980000-0000-7000-b000-000000000001"
+      },
+      "note": {
+        "new": {
+          "id": "01980000-0000-7000-a000-00000000000c",
+          "series_id": "01980000-0000-7000-9000-000000000002",
+          "reason": "Faltava o NIF do cliente"
+        }
+      },
+      "undone_notes": []
+    },
+    "fingerprint": "c3a1e07b5d2948f6b0e4d7a9135c8f2e6b7d0a4c9e1f3852d6a8b0c7e5f41239",
+    "confirmed": []
+  },
+  "status": 200,
+  "answer": {
+    "id": "01980000-0000-7000-a000-00000000000b",
+    "note": {
+      "id": "01980000-0000-7000-a000-00000000000c",
+      "series_id": "01980000-0000-7000-9000-000000000002",
+      "kind": "NC",
+      "document_number": "NC FORMACAO/3",
+      "atcud": "EFGH5678-3",
+      "date": "2026-12-28",
+      "system_entry_date": "2026-12-28T10:20:41",
+      "user_code": "ana",
+      "cash_vat": false,
+      "training": true,
+      "customer": {
+        "id": null,
+        "nif": "999999990",
+        "name": "Consumidor final",
+        "address": null,
+        "city": null,
+        "postal_code": null,
+        "country": null
+      },
+      "corrects": {
+        "id": "01980000-0000-7000-a000-00000000000a",
+        "document_number": "FT FORMACAO/4",
+        "reason": "Faltava o NIF do cliente"
+      },
+      "replaces": null,
+      "replaced_by": null,
+      "lines": [
+        {
+          "product_id": "01980000-0000-7000-c000-000000000001",
+          "product_code": "HORA",
+          "description": "Hora de consultoria",
+          "unit": "h",
+          "quantity": "4",
+          "unit_price": "45.00",
+          "discount_percent": "0",
+          "tax_region": "PT",
+          "vat_category": "NOR",
+          "vat_percent": "23",
+          "exemption_code": null,
+          "exemption_mention": null,
+          "tax_point_date": "2026-12-18",
+          "corrects_line": 1,
+          "units_returned": true,
+          "vat_correction": null,
+          "amounts": {
+            "net": "180.00",
+            "corrected_vat": null
+          }
+        }
+      ],
+      "totals": {
+        "taxes": [
+          {
+            "tax_region": "PT",
+            "vat_category": "NOR",
+            "vat_percent": "23",
+            "base": "180.00",
+            "vat": "41.40"
+          }
+        ],
+        "net": "180.00",
+        "vat": "41.40",
+        "gross": "221.40",
+        "lines_add_up": true,
+        "totals_add_up": true,
+        "settled": null
+      },
+      "outstanding": null,
+      "to_return": null,
+      "cancellation": null,
+      "original_printed": false
+    },
+    "invoice": {
+      "id": "01980000-0000-7000-a000-00000000000b",
+      "series_id": "01980000-0000-7000-9000-000000000001",
+      "kind": "FT",
+      "document_number": "FT FORMACAO/8",
+      "atcud": "ABCD1234-8",
+      "date": "2026-12-28",
+      "system_entry_date": "2026-12-28T10:20:41",
+      "user_code": "ana",
+      "cash_vat": false,
+      "training": true,
+      "customer": {
+        "id": "01980000-0000-7000-b000-000000000001",
+        "nif": "599999993",
+        "name": "Cliente de Exemplo, Lda.",
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "postal_code": "1000-001",
+        "country": "PT"
+      },
+      "corrects": null,
+      "replaces": {
+        "id": "01980000-0000-7000-a000-00000000000a",
+        "document_number": "FT FORMACAO/4",
+        "date": "2026-12-20"
+      },
+      "replaced_by": null,
+      "lines": [
+        {
+          "product_id": "01980000-0000-7000-c000-000000000001",
+          "product_code": "HORA",
+          "description": "Hora de consultoria",
+          "unit": "h",
+          "quantity": "4",
+          "unit_price": "45.00",
+          "discount_percent": "0",
+          "tax_region": "PT",
+          "vat_category": "NOR",
+          "vat_percent": "23",
+          "exemption_code": null,
+          "exemption_mention": null,
+          "tax_point_date": "2026-12-18",
+          "corrects_line": null,
+          "units_returned": null,
+          "vat_correction": null,
+          "amounts": {
+            "net": "180.00",
+            "corrected_vat": null
+          }
+        }
+      ],
+      "totals": {
+        "taxes": [
+          {
+            "tax_region": "PT",
+            "vat_category": "NOR",
+            "vat_percent": "23",
+            "base": "180.00",
+            "vat": "41.40"
+          }
+        ],
+        "net": "180.00",
+        "vat": "41.40",
+        "gross": "221.40",
+        "lines_add_up": true,
+        "totals_add_up": true,
+        "settled": null
+      },
+      "outstanding": "221.40",
+      "to_return": "0.00",
+      "cancellation": null,
+      "original_printed": false
+    }
+  }
+}

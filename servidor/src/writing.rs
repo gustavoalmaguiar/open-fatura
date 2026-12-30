@@ -34,10 +34,15 @@ pub(crate) async fn begin_to_write(
     session: &Session,
 ) -> Result<(Transaction<'static, Postgres>, String), IssueError> {
     let mut tx = begin_for(pool, company, session).await?;
-    let code = sqlx::query_scalar("select session_code() where may_write()")
-        .fetch_one(&mut *tx)
-        .await?;
+    let code = writer(&mut tx).await?;
     Ok((tx, code))
+}
+
+/// The code of whoever is asking, if they can write here.
+pub(crate) async fn writer(tx: &mut PgConnection) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("select session_code() where may_write()")
+        .fetch_one(tx)
+        .await
 }
 
 /// Saves it, if whoever asked can still do it. That may have changed while this waited for someone else, and
@@ -505,9 +510,22 @@ impl Issuer {
         revision: Option<i64>,
         content: &DraftContent,
     ) -> Result<SavedDraft, DraftError> {
+        let saved = Self::keep(&mut tx, code, draft, revision, content).await?;
+        finish_writing(tx).await?;
+        Ok(saved)
+    }
+
+    /// The same, for whoever has more to do before saving it.
+    pub(crate) async fn keep(
+        tx: &mut PgConnection,
+        code: &str,
+        draft: Uuid,
+        revision: Option<i64>,
+        content: &DraftContent,
+    ) -> Result<SavedDraft, DraftError> {
         let content = content.as_saved().map_err(DraftError::Invalid)?;
         if let Some(revision) = revision {
-            match lock(&mut tx, draft, revision).await {
+            match lock(tx, draft, revision).await {
                 // The same person already saved this.
                 Err(DraftError::Changed(saved))
                     if revision < saved.revision
@@ -530,7 +548,7 @@ impl Issuer {
                 return Err(DraftError::Invalid(vec![problem]));
             }
         }
-        let problems = content.missing_references(&mut tx).await?;
+        let problems = content.missing_references(tx).await?;
         if !problems.is_empty() {
             return Err(DraftError::Invalid(problems));
         }
@@ -566,10 +584,10 @@ impl Issuer {
             .await?;
         if done.rows_affected() == 0 {
             // Someone already created it, maybe with this same request.
-            return match SavedDraft::read(&mut tx, draft).await? {
+            return match SavedDraft::read(tx, draft).await? {
                 Some(saved) if saved.content == content => Ok(saved),
                 Some(saved) => Err(DraftError::Changed(Box::new(saved))),
-                None => Err(missing(&mut tx, draft).await?),
+                None => Err(missing(tx, draft).await?),
             };
         }
         if revision.is_some() {
@@ -580,9 +598,8 @@ impl Issuer {
             .execute(&mut *tx)
             .await?;
         }
-        content.insert_lines(&mut tx, draft).await?;
-        let saved = SavedDraft::read(&mut tx, draft).await?;
-        finish_writing(tx).await?;
+        content.insert_lines(tx, draft).await?;
+        let saved = SavedDraft::read(tx, draft).await?;
         saved.ok_or(DraftError::Other(IssueError::NotFound))
     }
 
@@ -605,7 +622,17 @@ impl Issuer {
         session: &Session,
         draft: Uuid,
     ) -> Result<(Transaction<'static, Postgres>, OpenDraft), DraftError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let tx = begin_for(&self.pool, company, session).await?;
+        self.review_in(tx, company, draft).await
+    }
+
+    /// The same, for whoever already started.
+    pub(crate) async fn review_in(
+        &self,
+        mut tx: Transaction<'static, Postgres>,
+        company: Uuid,
+        draft: Uuid,
+    ) -> Result<(Transaction<'static, Postgres>, OpenDraft), DraftError> {
         let invoice: Option<Option<Uuid>> = sqlx::query_scalar(
             "select corrects_document_id from drafts
              where company_id = current_company() and id = $1",

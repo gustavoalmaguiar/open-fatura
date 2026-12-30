@@ -187,7 +187,8 @@ pub struct InvoiceLine<'a> {
     /// When the goods were sent or the service was provided.
     pub tax_point_date: &'a str,
     /// What a credit or debit note corrects. Every line of one needs at least one reference
-    /// (Despacho n.º 8632/2014, 1.4). One that corrects only the VAT has exactly one, an invoice.
+    /// (Despacho n.º 8632/2014, 1.4). One that corrects only the VAT has exactly one, an invoice. In an invoice,
+    /// the documents that it comes from.
     pub references: &'a [Reference<'a>],
     /// Needed if the line has no VAT, and only then. In a line that corrects only the VAT, that
     /// means the sale shouldn't have had any. The schema refuses a reason next to the rate of such
@@ -204,6 +205,10 @@ pub enum Reference<'a> {
     /// The period of a volume discount, which corrects no invoice in particular. The AT demo file
     /// writes it as a reason, such as `2016-01-01 / 2016-03-31`.
     Period(&'a str),
+    /// A document that a sale comes from. The Despacho names invoices among them (1.3), and it's our reading that
+    /// an invoice in the place of another says it here (docs/duvidas-at.md, 7.16). `Invoice` is only for the
+    /// documents that correct one (1.4).
+    Origin { number: &'a str, date: &'a str },
 }
 
 /// A receipt of table 4.4, as it was issued. It's always one of type `RG`, without the VAT separate.

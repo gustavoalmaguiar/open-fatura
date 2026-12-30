@@ -20,6 +20,7 @@ mod reading;
 mod receipt;
 mod received;
 mod records;
+mod replace;
 mod restored;
 mod rows;
 mod saft;
@@ -38,7 +39,8 @@ pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
 pub use document::{Document, DocumentLine, DocumentTax, Issued, LineAmounts, Settled};
 pub use draft::{
-    CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, VatCorrection,
+    CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, Replaced,
+    VatCorrection,
 };
 pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
@@ -70,6 +72,10 @@ pub use received::{
 pub use records::{
     CustomerContent, Found, ProductContent, RecordError, SavedCustomer, SavedProduct,
 };
+pub use replace::{
+    EarlierNote, IssueReplacement, NewNote, ReplacementCheck, ReplacementContent, ReplacementError,
+    ReplacementLine, ReplacementNote, ReplacementWarning, ReturnedUnits,
+};
 pub use restored::{
     Restored, RestoredCopy, SeriesInUse, is_same_database, knows_itself, migrate_copy,
     restorations, series_in_use, use_restored_copy,
@@ -87,7 +93,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 29] = [
+const MIGRATIONS: [(i64, &str, &str); 30] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -181,11 +187,16 @@ const MIGRATIONS: [(i64, &str, &str); 29] = [
         "decimal places",
         include_str!("../migrations/0029_decimal_places.sql"),
     ),
+    (
+        30,
+        "replace",
+        include_str!("../migrations/0030_replace.sql"),
+    ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "is_credited_in_full(uuid, uuid)";
+const LAST_MADE: &str = "active_replacement(uuid)";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

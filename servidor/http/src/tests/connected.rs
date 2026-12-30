@@ -8,6 +8,7 @@ mod exporting;
 mod managing;
 mod proposing;
 mod receiving;
+mod replacing;
 mod restoring;
 mod second_copy;
 

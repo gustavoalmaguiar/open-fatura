@@ -938,6 +938,12 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Alguém descarrega o original com a página de anular aberta | `original_was_printed`, e nada se anula |
 | Acaba | Anular um recibo sem motivo e sem confirmar o original | os dois erros de uma vez, como numa fatura |
 | Encontra | Anular uma fatura com notas ou com recibos, ou uma nota com que outras contam | `has_notes`, `has_receipts` ou `has_later_notes`, e nada se anula |
+| Encontra | A fatura já tem outra no lugar dela, ou os identificadores já serviram para outra coisa | `already_replaced`, e nada se emite |
+| Encontra | A fatura nova e a nota já não são as que a pessoa viu, por exemplo porque outra pessoa creditou uma parte | `replacement_changed`, e nada se emite |
+| Encontra | A fatura errada tem recibos ou notas de débito | `invalid_replacement`, com `receipts_stay` ou `debit_notes_of_other` |
+| Segue | A assinatura falha entre a nota de crédito e a fatura nova | Não sai nenhuma, e nenhum número se gasta. Repetir emite as duas |
+| Repete | `issueReplacement` outra vez, com os mesmos identificadores | os mesmos dois documentos |
+| Encontra | Anular a nota de crédito enquanto a fatura nova conta | `has_replacement`, com o número dela |
 | Encontra | Quem não é administrador tenta anular | `not_allowed` |
 | Encontra | Quem só lê tenta gravar ou emitir | `not_allowed`, antes de qualquer outra recusa. Pode ler, listar e validar |
 | Encontra | Uma versão sem os dados de quem a produz | `no_producer`, e nada se emite. Os documentos que já existem continuam a ver-se |

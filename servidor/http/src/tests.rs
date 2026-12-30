@@ -582,6 +582,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::GetReceipt => "not_found",
             // What the person saw comes before what is wrong with it.
             Request::IssueReceipt => "receipt_changed",
+            // The content comes before what the person saw.
+            Request::IssueReplacement => "replacement_changed",
             Request::GetSession
             | Request::ListSessions
             | Request::SignOutOfAll
@@ -592,6 +594,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::ListDrafts
             | Request::ListDocuments
             | Request::CheckReceipt
+            | Request::CheckReplacement
             | Request::ListReceipts
             | Request::ListOutstanding => {
                 assert_eq!(got.status, 200);

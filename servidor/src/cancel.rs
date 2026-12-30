@@ -147,6 +147,15 @@ impl Issuer {
         {
             return Err(IssueError::HasReceipts);
         }
+        // The new invoice counts with all the notes of the wrong one, and not only with the last.
+        let replacement: Option<String> =
+            sqlx::query_scalar("select document_number from active_replacement($1)")
+                .bind(invoice)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(number) = replacement {
+            return Err(IssueError::HasReplacement(number));
+        }
         if invoice.is_some()
             && sqlx::query_scalar("select has_later_notes($1)")
                 .bind(document)

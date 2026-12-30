@@ -159,6 +159,14 @@ pub struct LineChange {
     pub net: String,
 }
 
+/// What a customer still has of a line, as it would be sold now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StillSold {
+    pub quantity: String,
+    pub unit_price: String,
+    pub discount_percent: String,
+}
+
 /// The amounts of a line, without VAT and not rounded.
 #[derive(Debug, Clone, Copy)]
 struct Amounts {
@@ -277,6 +285,25 @@ impl CorrectableLine {
     pub fn left_of_returned(&self) -> Option<String> {
         let it = self.amounts()?;
         Some((it.value_left - it.of_units).normalize().to_string())
+    }
+
+    /// The units that are still with the customer, and what each one costs now, for an invoice in the place of this one.
+    /// `None` if there are none.
+    pub(crate) fn still_sold(&self) -> Result<Option<StillSold>, ProblemCode> {
+        let it = self.amounts().ok_or(ProblemCode::TooPrecise)?;
+        // Units came back for less than they cost, and what is left of them isn't of any other.
+        if it.value_left != it.of_units {
+            return Err(ProblemCode::ValueWithoutUnits);
+        }
+        if it.units_left.is_zero() {
+            return Ok(None);
+        }
+        let price = self.usual_return().ok_or(ProblemCode::TooPrecise)?;
+        Ok(Some(StillSold {
+            quantity: it.units_left.normalize().to_string(),
+            unit_price: price.unit_price,
+            discount_percent: price.discount_percent,
+        }))
     }
 
     /// What a unit that comes back is worth, if nobody says it. The price of the invoice, unless a note
@@ -470,6 +497,25 @@ impl Correctable {
         tx: &mut PgConnection,
         invoice: Uuid,
     ) -> Result<Option<Self>, sqlx::Error> {
+        Self::read_with(tx, invoice, &[]).await
+    }
+
+    /// Its lines, as if these credit notes had never been there.
+    pub(crate) async fn lines_without(
+        tx: &mut PgConnection,
+        invoice: Uuid,
+        notes: &[Uuid],
+    ) -> Result<Vec<CorrectableLine>, sqlx::Error> {
+        let found = Self::read_with(tx, invoice, notes).await?;
+        Ok(found.map(|it| it.lines).unwrap_or_default())
+    }
+
+    /// The lines don't count with these notes. The rest does.
+    async fn read_with(
+        tx: &mut PgConnection,
+        invoice: Uuid,
+        without: &[Uuid],
+    ) -> Result<Option<Self>, sqlx::Error> {
         let found: Option<Json<Self>> = sqlx::query_scalar(
             "select jsonb_build_object(
                  'invoice', jsonb_build_object('id', d.id, 'document_number', d.document_number),
@@ -505,12 +551,12 @@ impl Correctable {
                          'vat_category', t.vat_category,
                          'vat_percent', t.vat_percent::text,
                          'exemption_code', t.exemption_code,
-                         'returned_quantity', c.returned::text,
-                         'credited_net', c.net::text,
+                         'returned_quantity', coalesce(c.returned, 0)::text,
+                         'credited_net', coalesce(c.net, 0)::text,
                          'changes', coalesce(a.changes, '[]')
                      ) order by o.line_number), '[]')
                      from document_lines o
-                         cross join lateral credited_line(d.id, o.line_number, null) c
+                         left join credited_lines(d.id, $2) c on c.line = o.line_number
                          cross join lateral current_tax(d.id, o.line_number, null) t
                          left join (
                              select l.corrects_line, jsonb_agg(jsonb_build_object(
@@ -522,7 +568,7 @@ impl Correctable {
                              from active_notes(d.id) n
                                  join document_lines l on l.company_id = current_company()
                                      and l.document_id = n.id
-                             where l.charged_vat_percent is null
+                             where l.charged_vat_percent is null and n.id <> all($2)
                              group by l.corrects_line
                          ) a on a.corrects_line = o.line_number
                      where o.company_id = current_company() and o.document_id = d.id
@@ -533,6 +579,7 @@ impl Correctable {
                  and split_part(d.document_number, ' ', 1) in ('FT', 'FS', 'FR')",
         )
         .bind(invoice)
+        .bind(without)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(Json(mut found)) = found else {
@@ -650,7 +697,7 @@ impl CorrectableLine {
 impl NoteContent {
     /// The draft that says the same, or everything that keeps it from being saved. `kind` is the one of the
     /// series.
-    fn as_draft(
+    pub(crate) fn as_draft(
         &self,
         kind: Option<&str>,
         invoice: Option<&Correctable>,
@@ -930,7 +977,7 @@ impl Issuer {
     /// The outer one is `None` if the company has no such document, and the inner one if it isn't an invoice.
     /// It's checked before reading it, or what someone wrote in the place of an amount would look like an error
     /// of the database, and the company would go on.
-    async fn read_corrected(
+    pub(crate) async fn read_corrected(
         &self,
         mut tx: Transaction<'static, Postgres>,
         company: Uuid,

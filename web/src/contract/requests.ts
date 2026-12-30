@@ -447,7 +447,7 @@ export const issueDraft = (entry: string, company: string, id: string, body: T.I
     method: 'POST',
     address: path`/app/companies/${company}/drafts/${id}/issue`,
     statuses: [200],
-    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
+    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'replaces', 'replaced_by', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'draft_deleted', 'draft_changed', 'needs_confirmation', 'series_closed', 'company_stopped', 'key_reused', 'key_not_proved', 'no_producer', 'invalid_draft', 'signing_unavailable'],
     entry, id, body, signal,
   })
@@ -471,7 +471,7 @@ export const getDocument = (entry: string, company: string, id: string, signal?:
     method: 'GET',
     address: path`/app/companies/${company}/documents/${id}`,
     statuses: [200],
-    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
+    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'replaces', 'replaced_by', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped'],
     entry, id, signal,
   })
@@ -491,9 +491,39 @@ export const getCorrectable = (entry: string, company: string, id: string, signa
   })
 
 /**
+ * What would be issued in the place of a wrong invoice, and what keeps it from being issued. Nothing stays
+ * saved. Only for whoever can issue: the server prepares the two documents, and then undoes it.
+ */
+export const checkReplacement = (entry: string, company: string, id: string, body: T.ReplacementContent, signal?: AbortSignal) =>
+  call<T.ReplacementCheck>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/replacements/${id}/check`,
+    statuses: [200],
+    fields: ['fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'earlier_notes', 'lines', 'note', 'invoice'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_replaced', 'company_stopped'],
+    entry, body, signal,
+  })
+
+/**
+ * Issues the credit note for what is left of the wrong invoice and the new invoice, in this order, or none of
+ * them. The screen chooses the identifiers when the person starts, and they are always the same until there
+ * are documents. Asking again gives the same two, and with other content it's `already_replaced`. If an answer
+ * gets lost, no refusal afterwards proves that nothing was issued. Only the new invoice proves that it was.
+ */
+export const issueReplacement = (entry: string, company: string, id: string, body: T.IssueReplacement, signal?: AbortSignal) =>
+  call<T.IssuedReplacement>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/replacements/${id}/issue`,
+    statuses: [200],
+    fields: ['id', 'note', 'invoice'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_replaced', 'replacement_changed', 'needs_confirmation', 'company_stopped', 'key_reused', 'key_not_proved', 'no_producer', 'invalid_replacement', 'signing_unavailable'],
+    entry, id, body, signal,
+  })
+
+/**
  * Only for administrators. The document stays as it was, and its number isn't used again.
  *
- * `invalid_fields` says one of `has_notes`, `has_receipts` and `has_later_notes`, which are about the whole
+ * `invalid_fields` says one of `has_notes`, `has_receipts`, `has_later_notes` and `has_replacement`, which are about the whole
  * request, or what is wrong with the reason and with the original (`original_not_recovered` or
  * `original_was_printed`), these two together. Asking again gives the cancellation that exists, even with
  * another reason. If an answer gets lost, no refusal afterwards proves that it wasn't cancelled: read the

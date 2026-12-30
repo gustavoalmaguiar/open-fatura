@@ -867,6 +867,20 @@ fn write_line<W: Write>(
     };
     xml.tag("<Line>\n")?;
     xml.text("LineNumber", &number.to_string(), 10)?;
+    let is_correction = matches!(kind, InvoiceType::CreditNote | InvoiceType::DebitNote);
+    for reference in invoice_line.references {
+        let Reference::Origin { number, date } = *reference else {
+            continue;
+        };
+        // What a note is about goes below.
+        if is_correction {
+            return Err(SaftError::InvalidField("OrderReferences"));
+        }
+        xml.tag("<OrderReferences>\n")?;
+        xml.text("OriginatingON", number, 60)?;
+        write_date(xml, "OrderDate", date)?;
+        xml.tag("</OrderReferences>\n")?;
+    }
     xml.text("ProductCode", invoice_line.product_code, 60)?;
     write_description(xml, invoice_line.product_description)?;
     xml.exact("Quantity", amounts.quantity)?;
@@ -876,20 +890,21 @@ fn write_line<W: Write>(
         xml.exact("TaxBase", tax_base)?;
     }
     write_date(xml, "TaxPointDate", invoice_line.tax_point_date)?;
-    let is_correction = matches!(kind, InvoiceType::CreditNote | InvoiceType::DebitNote);
     if is_correction && invoice_line.references.is_empty() {
         return Err(SaftError::InvalidField("References"));
     }
     for reference in invoice_line.references {
+        let (number, reason) = match *reference {
+            Reference::Invoice { number, reason } => (Some(number), reason),
+            Reference::Period(period) => (None, Some(period)),
+            Reference::Origin { .. } => continue,
+        };
         xml.tag("<References>\n")?;
-        match *reference {
-            Reference::Invoice { number, reason } => {
-                xml.text("Reference", number, 60)?;
-                if let Some(reason) = reason {
-                    xml.text("Reason", reason, 50)?;
-                }
-            }
-            Reference::Period(period) => xml.text("Reason", period, 50)?,
+        if let Some(number) = number {
+            xml.text("Reference", number, 60)?;
+        }
+        if let Some(reason) = reason {
+            xml.text("Reason", reason, 50)?;
         }
         xml.tag("</References>\n")?;
     }

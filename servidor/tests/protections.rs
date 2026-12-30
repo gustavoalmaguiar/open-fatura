@@ -957,7 +957,7 @@ async fn functions_with_more_privileges_also_need_a_session() {
     assert_eq!(
         names,
         "cancel_document cancel_receipt draft_fate hold_document issue_document issue_receipt \
-         lock_document lock_receipt"
+         lock_document lock_receipt log_replacement"
     );
     let mut app = server.connect(APP).await;
     let set = of('a', "set local open_fatura.company_id = '{C}1';");
@@ -971,6 +971,7 @@ async fn functions_with_more_privileges_also_need_a_session() {
         ("select from lock_receipt('{C}e')", true),
         ("select issue_receipt('{}', null)", false),
         ("select cancel_receipt('{}')", false),
+        ("select log_replacement('{C}8', '{}')", false),
     ] {
         let call = of('a', call);
         for (session, expected) in [(String::new(), NO_SESSION), (session_of('b'), STRANGER)] {

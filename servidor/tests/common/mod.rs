@@ -36,6 +36,9 @@ pub const OWNER: &str = "open_fatura_owner";
 pub const APP: &str = "open_fatura_app";
 pub const CHECKS: &str = "open_fatura_checks";
 
+/// Postgres counts what a connection read some seconds later. After this, it's counted before the answer comes.
+pub const TELL_WHAT_IT_READ: &str = "select pg_stat_force_next_flush()";
+
 /// What a failed test also says when its Postgres ended without anyone asking, as when the computer has no room
 /// for it. scripts/sabotage.py looks for this line, so the program can never write it.
 const ENDED: &str = "the Postgres of this test ended by itself";
@@ -1485,6 +1488,11 @@ impl Setup {
     /// read more than once in each query, but they are always the same few.
     pub async fn rows_read(&self) -> i64 {
         tokio::time::sleep(Duration::from_millis(300)).await;
+        self.rows_counted().await
+    }
+
+    /// The same, without waiting. Only what each connection already said with [`TELL_WHAT_IT_READ`], or when it ended.
+    pub async fn rows_counted(&self) -> i64 {
         let mut admin = self.server.connect(ADMIN).await;
         let read = "select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::bigint
             from pg_stat_user_tables

@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "replacement_changed",
+  "detail": "Alguma coisa mudou desde que reviu: a fatura, as notas, a ficha do cliente ou o dia. Nada foi emitido. Reveja antes de continuar.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

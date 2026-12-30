@@ -197,7 +197,7 @@ function Notes({ id }: { id: string }) {
     <Notice title={it.credited ? t.document.allCredited : t.document.hasNotes}>
       <References items={it.notes} />
       {/* Everything was credited and nothing came back. The new invoice has to say which one it replaces (Ofício-Circulado n.º
-          25131/2026, 66), and the server can't do it yet (docs/duvidas-at.md, 7.16). When it can, the button to make it goes here. */}
+          25131/2026, 66). The server does it with `issueReplacement`, and the button to make it goes here. */}
       {it.credited && it.lines.some((line) => leftOf(line) !== null) && <p>{t.document.afterCredited}</p>}
     </Notice>
   )

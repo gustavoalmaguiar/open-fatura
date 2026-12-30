@@ -223,6 +223,34 @@ Três unidades a 10,01 euros, com IVA a 23%, dão 30,03 e 6,9069, com um total d
 
 **Os documentos antigos ficam como estavam.** Antes, a base e o IVA de cada taxa arredondavam-se ao cêntimo. Esses documentos continuam certos, e a 2.ª via sai igual, com as mesmas frases. Cada documento novo leva gravado que é da regra nova (`exact_amounts`), e os antigos não têm lá nada. O programa não o deduz da data, da versão nem dos valores, porque um documento novo pode ter os mesmos valores que um antigo e uma página diferente. A marca entra no resumo do documento, por isso mudá-la dá erro na verificação, e a base de dados não aceita um documento novo sem ela. O que resta de uma fatura antiga credita-se pela regra nova, sobre o que lá está gravado.
 
+## Uma fatura no lugar de outra
+
+Quando a fatura tem o cliente errado e ele ficou com o original, não se pode anular. A AT aceita, **por agora**, uma nota de crédito com tudo e a seguir uma fatura nova ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 65 e 66). Vale até a Diretiva (UE) 2025/516 estar toda aplicada, e o ofício não diz quando. Está em `servidor/src/replace.rs`.
+
+1. **Bloqueia** a fatura errada e, se já existir, a nota de crédito. Depois, as duas séries, sempre pela ordem do identificador. Duas pessoas que precisem das mesmas séries ao contrário não ficam à espera uma da outra.
+2. **Faz os dois rascunhos** e verifica-os como quaisquer outros. As linhas da fatura nova são as da fatura errada, tal como lá estão: a unidade, a descrição, a menção da isenção e a data da venda não vêm das fichas de hoje. Levam as unidades que o cliente ainda tem, mesmo as que foram oferecidas, com o preço e o IVA que as notas lhes deixaram. As notas que só desfizeram a fatura não contam: é uma pessoa que diz quais são, e fica escrito na fatura nova (`replaces_undone_notes`). Se uma dessas notas dizia que voltaram unidades, confirma-se à parte que não voltaram. Ninguém envia as linhas.
+3. **Compara** a fatura nova com o que resta nas linhas da errada, ao cêntimo, em cada taxa. Acima de dois cêntimos, recusa. Depois compara-a com a nota, que pode levar o que as anteriores arredondaram, e alguém confirma a diferença.
+4. **Emite a nota e depois a fatura**, na mesma transação. Se a segunda falhar, a primeira nunca existiu, e nenhum número se gasta. Se uma das séries tiver um documento alterado, desfaz-se tudo antes de parar a empresa.
+
+| O que a base de dados confere | De onde vem |
+|---|---|
+| A nota vem primeiro | Ofício, 65 |
+| Não fica nada por creditar, mesmo que tenham sido várias notas | Leitura nossa do ofício, 65, que só fala de uma nota que anule a totalidade da fatura |
+| A fatura nova diz qual corrige, e cada linha a data da venda | Ofício, 66 |
+| Só muda o cliente: as linhas são as da fatura errada, sem o que foi devolvido, e o cliente não pode ser o mesmo | Regra nossa |
+| Cada fatura só tem uma no lugar dela, que ainda conte | Regra nossa |
+| A fatura errada não tem notas de débito sobre o preço, nem recibos, nem as notas dela os têm | Regra nossa, por agora |
+| Enquanto a fatura nova contar, nenhuma nota da errada se anula. A nova conta com o que todas levaram | Regra nossa |
+| Uma fatura substituída não leva mais notas. O que estiver errado corrige-se na nova | Regra nossa |
+
+O motivo de isenção confere-se à data da primeira fatura da venda, que foi quando se escolheu, mesmo que esta já seja a terceira.
+
+**Um pedido repetido tem de ser o mesmo.** Se os identificadores já serviram e o cliente, as séries, o motivo ou as notas que desfizeram a fatura são outros, é recusado. Senão, parecia feito o que ninguém fez.
+
+**Não é uma venda nova.** A [proposta de uma linha](#o-preço-e-o-iva-habituais) conta com a data da primeira fatura, ou corrigir o cliente escondia um preço que mudou entretanto.
+
+Cada substituição fica também em `audit_log`, como as anulações, com quem confirmou o quê.
+
 ## Anular uma fatura
 
 Anula-se um documento que foi "invalidamente emitido". O original não pode ficar com o cliente, e uma 2.ª via tirada depois tem de dizer que está anulado ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2764). O documento não muda e o número não volta a ser usado.
@@ -304,6 +332,7 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
   - cada documento e cada recibo, a cadeia de assinaturas de cada série e as anulações;
   - que cada série tem tantos documentos como o seu último número, a hora do último, e o código da AT e o regime de IVA que eles levam;
   - que tudo o que `audit_log` diz que foi emitido, e cada série que diz que foi criada, está nas tabelas e só uma vez;
+  - que as substituições de `audit_log` são as das faturas;
   - que nenhuma linha ficou sem documento, nenhuma nota sem fatura e nenhum documento sem série;
   - que na base de dados não há nada de outra empresa.
 - **`Checker::verify_all`** faz isso às empresas da base de dados. Um erro numa não impede a verificação das outras, e uma base com documentos e sem a empresa deles deixa de abrir. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Quem a chama é o [programa que responde aos ecrãs](servidor-http.md#sem-ninguém-pedir). Exportar o SAF-T também confere tudo, com a sessão de quem exporta, menos as linhas de outra empresa e [o que depende de `signing_keys`](#uma-chave-trocada-ou-um-documento-alterado), que essa conta não lê.
@@ -386,7 +415,7 @@ O que se faz a seguir está em [servidor-http.md](servidor-http.md#repor-uma-có
 - Os recibos com data no período, na tabela `Payments` (4.4), anulados também. O valor é o que ficou pago, com o que o cliente reteve: 1000 € recebidos e 230 € retidos dão 1230 € (4.4.4.15.3). As retenções do mesmo imposto e da mesma lei vão somadas, porque o ficheiro não tem onde dizer de que fatura são (4.4.4.16). O imposto vai a zero, porque o recibo não o separa (2794 e [dúvida 5.7](duvidas-at.md)). Um mês pode só ter recibos, de faturas de meses anteriores.
 - **Em cada fatura, como foi paga** (`Payment`), pelos recibos que contam, mesmo os de depois do período: a AT pede o pagamento sempre que o programa o saiba, e só então (2783). O que o cliente reteve fica só no recibo ([dúvida 5.17](duvidas-at.md)). Por isso, o mesmo mês exportado mais tarde pode dizer mais. Se um recibo tiver várias faturas e o dinheiro tiver chegado de mais do que uma maneira, ninguém sabe que parte foi de cada uma, e a fatura não diz nada ([dúvida 5.16](duvidas-at.md)). Com retenção, a fatura diz só o que entrou dela. É leitura nossa, apoiada na 2783, que fala da "receção de um meio de pagamento": o que o cliente reteve não se recebeu. Se ele reteve tudo o que esse recibo liquidou dela, não diz nada. Quanto se reteve de cada fatura não vai em lado nenhum do ficheiro: a retenção é do recibo todo (4.4.4.16), e é lá que vão sempre os meios e o que se reteve. Por isso, o que falta receber não se lê nas faturas, e quem somar as duas tabelas conta o mesmo dinheiro duas vezes.
 - Só os clientes, artigos e taxas que aparecem nesses documentos e recibos (2747). Levam os dados que lá estão, e não os das fichas de hoje. Isto é leitura nossa: a Portaria e a mesma pergunta falam das fichas, a que se junta o que só está nos documentos ([dúvida 6.8](duvidas-at.md)).
-- **Um registo por cliente com NIF.** A Portaria não deixa haver dois com o mesmo `CustomerID` (2.2.1). É leitura nossa ([dúvida 6.8](duvidas-at.md)) que o nome e a morada são os da fatura mais recente, entre as do período, as que as notas dele corrigem e as que os recibos dele liquidam. Uma fatura anulada só conta se não houver outra, porque pode ter sido anulada por causa desses dados. Anular um recibo não muda nada aqui.
+- **Um registo por cliente com NIF.** A Portaria não deixa haver dois com o mesmo `CustomerID` (2.2.1). É leitura nossa ([dúvida 6.8](duvidas-at.md)) que o nome e a morada são os da fatura mais recente, entre as do período, as que as notas dele corrigem e as que os recibos dele liquidam. Uma fatura anulada só conta se não houver outra, porque pode ter sido anulada por causa desses dados. O mesmo para uma que tem [outra no lugar dela](#uma-fatura-no-lugar-de-outra): o que estava errado era o cliente. Anular um recibo não muda nada aqui.
 - **Um registo por cada identificação sem NIF** (2753): se o nome ou a morada mudaram, são dois. O código junta o do cliente a um resumo desses dados, como `C2-9f3a12bc45de6789`. Assim, uma fatura de antes de o cliente ter NIF não parece ter sido emitida com ele, e leva sempre o mesmo código, seja qual for o período. Não se emite nada a um cliente que tenha um código com esta forma, porque os dois não caberiam no mesmo ficheiro.
 - **O tipo de um artigo** pode mudar entre documentos. Fica o da última venda.
 - **O cabeçalho leva os dados de quem produz o programa**, como os documentos de formação. Assim, o ficheiro nunca parece a faturação verdadeira da empresa ([dúvida 6.2](duvidas-at.md)). Quando houver faturas reais, tem de passar a levar os da empresa.
@@ -775,9 +804,14 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 - **Anos fiscais que não começam em janeiro.** A exportação conta sempre com o ano civil.
 - **A data da operação numa nota só de IVA.** A taxa nova compara-se com a da data da fatura, mesmo que a linha da fatura tenha outra data. Numa venda a 30 de setembro de 2024, faturada na Madeira a 1 de outubro, 5% pode estar certo, e o programa pede na mesma que alguém confirme.
 - **O IVA de uma oferta.** Quando dar um bem paga IVA, a linha teria preço zero e o imposto calculado sobre outro valor. O SAF-T tem um campo para isso (`TaxBase`), mas uma fatura ainda não o consegue levar. O programa só avisa.
-- **Mudar a região do imposto.** Uma nota só de IVA fica na região da fatura, mesmo quando o motor aceitaria outra ([dúvida 7.9](duvidas-at.md)). Resta creditar tudo e faturar de novo.
+- **Mudar a região do imposto.** Uma nota só de IVA fica na região da fatura, mesmo quando o motor aceitaria outra ([dúvida 7.9](duvidas-at.md)). Resta creditar tudo e faturar de novo, o que o programa ainda só faz [quando o que está errado é o cliente](#uma-fatura-no-lugar-de-outra).
 - **Corrigir a taxa do que uma nota de débito acrescentou.** Anula-se a nota de débito, corrige-se a fatura e emite-se outra.
-- **Creditar tudo e faturar de novo.** É a alternativa que a AT aceita para uma taxa errada, por agora sem data para acabar ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 65 e 66). A nota de crédito já se consegue emitir. Falta a nova fatura dizer qual é a que corrige, porque só as notas têm essa referência ([dúvida 7.16](duvidas-at.md)).
+- **Uma fatura já paga com o cliente errado.** É um caso comum, e tem de se resolver antes de haver faturas verdadeiras. Hoje é recusada por ter recibos, e a lei não a exclui. Primeiro é preciso saber quem pagou:
+  - **Pagou o cliente errado:** o dinheiro devolve-se-lhe, os recibos ficam, e a fatura nova fica por receber.
+  - **Pagou o cliente certo:** anula-se cada recibo e passa-se outro sobre a fatura nova, com os dias verdadeiros dos pagamentos, na mesma transação que a nota e a fatura. Só serve se o original do recibo não tiver ficado com o cliente. Se ficou, falta a AT responder ([dúvida 5.23](duvidas-at.md)).
+- **Só o cliente se corrige com uma fatura nova.** Uma data ou uma descrição errada ainda não. Uma taxa errada corrige-se com uma nota só do imposto.
+- **Uma fatura com notas de débito que subiram o preço** também não pode ter outra no lugar dela, porque o programa não as sabe refazer em nome do cliente certo.
+- **Unidades devolvidas por menos do que custaram** deixam um valor que não é de unidade nenhuma, e a fatura nova não o pode levar. A base de dados garante que nenhuma unidade fica mais cara do que na fatura errada. Se uma nota já tinha baixado o preço, só o programa é que vê o resto.
 - **Anular ou creditar.** Um NIF errado ou uma venda que nunca existiu resolvem-se com a anulação da fatura (pontos 4 e 5), embora a AT também aceite por agora creditar tudo e faturar de novo (ponto 65). O programa não consegue saber o que aconteceu. É o ecrã que o pergunta, como diz o [contrato](contrato.md#anular-ou-corrigir).
 - **Devolver uma oferta depois de tudo creditado.** Se a fatura já não tem valor, não leva mais notas de crédito, mesmo que o cliente ainda devolva uma unidade gratuita. As duas devoluções têm de ir na mesma nota ([dúvida 7.7](duvidas-at.md)).
 - **Devolver pelo preço antigo.** Depois de um desconto, ainda se aceita a devolução de uma unidade pelo preço da fatura. O programa não segue o desconto de cada unidade, só garante que a soma nunca passa o valor da linha.
