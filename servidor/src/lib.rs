@@ -225,7 +225,7 @@ const MIGRATIONS: [(i64, &str, &str); 36] = [
         "balances",
         include_str!("../migrations/0035_balances.sql"),
     ),
-    (37, "cash", include_str!("../migrations/0037_cash.sql")),
+    (36, "cash", include_str!("../migrations/0036_cash.sql")),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
