@@ -477,7 +477,9 @@ async fn the_database_only_takes_what_counts_now() {
         "insert into customers (company_id, id, code, nif, name, address, city, postal_code, country)
              values ('{0}', '{other}', 'C2', '999999990', 'Outro', 'Rua', 'Porto', '4000-001', 'PT');
          insert into customer_emails (company_id, customer_id, revision, email, answer)
-             values ('{0}', '{other}', 1, '{CUSTOMER}', 'word')",
+             values ('{0}', '{other}', 1, '{CUSTOMER}', 'word');
+         insert into customer_emails (company_id, customer_id, revision, email, answer)
+             values ('{0}', '{other}', 2, '{CUSTOMER}', 'writing')",
         company.id
     );
     company.run(&mut it.it.app, &add).await.unwrap();
@@ -505,7 +507,7 @@ async fn the_database_only_takes_what_counts_now() {
             "didn't accept it",
         ),
         (
-            insert("document_id", document.id, other, 1),
+            insert("document_id", document.id, other, 2),
             "didn't accept it",
         ),
     ] {
