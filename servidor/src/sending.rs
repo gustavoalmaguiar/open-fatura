@@ -121,8 +121,9 @@ pub struct NextEmail {
     pub is_test: bool,
     /// Of the email of the customer.
     pub revision: i64,
-    /// Nothing ever went to this customer at this address. It isn't in the fingerprint: it asks for a confirmation of its own,
-    /// and the first invoice that goes would make whoever has the others open look at them again.
+    /// Nothing went to this customer at this address since the last mistake, if there was one. It isn't in the fingerprint: it
+    /// asks for a confirmation of its own, and the first invoice that goes would make whoever has the others open look at them
+    /// again.
     #[serde(skip)]
     pub is_new_address: bool,
     pub is_original: bool,
