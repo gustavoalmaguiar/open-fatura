@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Many companies in one program, each with a database of its own.
 
+use super::super::through::Through;
 use super::common::{CHECKS, OTHER_NIF, THIRD_NIF, made_up_nif};
 use super::*;
 use crate::companies::NoCompany;
 use crate::services::Patience;
 use open_fatura_servidor_contract::FieldCode;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 /// One more company, in its own database. Someone called `login` can sign in there, with this password.
 pub(super) async fn add_company(
@@ -711,39 +712,19 @@ async fn the_list_keeps_nothing_alive() {
     assert_eq!(got.cookies.len(), 2);
 }
 
-/// Of each connection, by its number and when Postgres started it: its database, and the last time that it began or ended
-/// a query. The times are in microseconds.
-type Uses = HashMap<(i32, i64), (String, i64)>;
-
-/// Postgres still shows a connection for a while after the program let go of it, and with a busy machine that can be
-/// long. But it only does something while the program is there, waiting for the answer.
-async fn look_at_uses(admin: &mut PgConnection, used: &mut Uses) {
-    let look = "select pid, (extract(epoch from backend_start) * 1000000)::bigint, datname::text,
-            (extract(epoch from state_change) * 1000000)::bigint
-        from pg_stat_activity
-        where usename in ('open_fatura_app', 'open_fatura_checks') and datname like 'open\\_fatura\\_%'
-            and state_change is not null";
-    let seen: Vec<(i32, i64, String, i64)> = sqlx::query_as(look).fetch_all(admin).await.unwrap();
-    let seen = seen.into_iter();
-    used.extend(seen.map(|(pid, start, name, last)| ((pid, start), (name, last))));
-}
-
-/// In how many databases the program was at the same time.
-fn most_together(used: &Uses) -> usize {
-    let at = |moment: i64| {
-        let there = used
-            .iter()
-            .filter(|((_, start), (_, last))| (*start..=*last).contains(&moment));
-        BTreeSet::from_iter(there.map(|(_, (name, _))| name)).len()
-    };
-    let starts = used.keys().map(|(_, start)| at(*start));
-    starts.max().unwrap_or_default()
-}
-
 /// More than can be open at once. Nobody waits, and Postgres never has more connections than we said.
 #[tokio::test]
 async fn the_connections_have_a_limit_for_all_the_companies() {
-    let place = Arc::new(Place::new().await);
+    let mut place = Place::new().await;
+    let folder = place.postgres.folder().to_path_buf();
+    let starts = Through::new(&folder, &place.outside, "starts");
+    let serves = Through::new(&folder, &place.outside, "serves");
+    let another = Outside {
+        database: starts.database(),
+        ..place.outside.clone()
+    };
+    place.outside.database = serves.database();
+    let place = Arc::new(place);
     let limits = Limits {
         checks: 2,
         ..Limits::default()
@@ -764,21 +745,12 @@ async fn the_connections_have_a_limit_for_all_the_companies() {
     let companies = &server.companies;
     all.push(server.company.id);
     // Only some are looked at together, or starting would take every connection.
-    let mut admin = place.postgres.connect(ADMIN).await;
-    let outside = place.outside.clone();
-    let starting = tokio::spawn(async move {
-        let companies = Companies::open(&outside, common::producer()).await;
-        companies.map(drop)
-    });
-    let mut used = Uses::new();
-    while !starting.is_finished() {
-        look_at_uses(&mut admin, &mut used).await;
-        sleep(Duration::from_millis(2)).await;
-    }
-    starting.await.unwrap().unwrap();
-    let most = most_together(&used);
+    let started = Companies::open(&another, common::producer()).await;
+    drop(started.unwrap());
+    let accounts = ["open_fatura_app", "open_fatura_checks"];
+    let most = starts.most(&accounts, 0);
     assert!((2..=8).contains(&most), "{most}");
-    let mut most = 0;
+    let from = serves.now();
     for _ in 0..2 {
         for company in &all[..11] {
             let services = companies.of(*company).await.unwrap();
@@ -789,24 +761,9 @@ async fn the_connections_have_a_limit_for_all_the_companies() {
                     .await
                     .is_err()
             );
-            let count = "select count(distinct datname) from pg_stat_activity
-                where usename = 'open_fatura_app'";
-            // Whoever has a connection now keeps it, so the ones that the program let go of are the only ones that go
-            // away. Postgres can take a while to end them.
-            let asked = Instant::now();
-            let open: i64 = loop {
-                let open = sqlx::query_scalar(count)
-                    .fetch_one(&mut admin)
-                    .await
-                    .unwrap();
-                if open <= 9 || asked.elapsed() > Duration::from_secs(5) {
-                    break open;
-                }
-                sleep(SHORT).await;
-            };
-            most = most.max(open);
         }
     }
+    let most = serves.most(&["open_fatura_app"], from);
     assert!((8..=9).contains(&most), "{most}");
     // Whoever is still sending something, or waits for a wrong password, holds none of them.
     let mut cookies = Vec::new();
