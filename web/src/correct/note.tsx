@@ -133,7 +133,7 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
     still(() => go({ at: 'draft', company, id, isNew: false }, 'replace'))
     if (outcome.is === 'refused') return deal(outcome.problem, false)
     if (outcome.why === 'silent') setRefusal({ problem: null })
-    if (outcome.why === 'unavailable') setRefusal({ problem: null, text: t.review.notIssued.company_unavailable })
+    if (outcome.why === 'unavailable') setRefusal({ problem: null, isUnavailable: true, text: t.review.notIssued.company_unavailable })
   }
   const startAgain = async () => {
     if (isDeleting) return

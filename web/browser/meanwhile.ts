@@ -1076,6 +1076,34 @@ test('going back to a customer shows what their record has by now, also if it wa
   await someone.leaves()
 })
 
+test('the draft shows what the record has by now, also if it changed in another tab while they were writing or had chosen someone else', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = crypto.randomUUID()
+  const content = { code: null, nif: null, name: 'Tanoaria De Dois Lados', address: 'Rua do Exemplo, 9', city: 'Porto', postal_code: '4000-009', country: 'PT', is_taxable_person: false }
+  const saves = async (city: string, revision: number | null) => {
+    const { status, body } = await someone.ask<{ revision: number }>('PUT', `${someone.company}/customers/${id}`, { ...content, city }, revision === null ? { 'If-None-Match': '*' } : { 'If-Match': `"${revision}"` })
+    assert.ok(status < 300, JSON.stringify(body))
+    return body.revision
+  }
+  const first = await saves('Porto', null)
+  await opens(someone, await someone.makes({ customer: { record: id }, ...(await lineOf(someone, '10.00')) }))
+  const details = page.locator('#customer-details')
+  await details.getByText('Porto').waitFor()
+  // They come back from the other tab and write at once, before anything is read.
+  const second = await saves('Gaia', first)
+  await page.getByRole('textbox', { name: 'Preço sem IVA' }).fill('11')
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await details.getByText('Gaia').waitFor()
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('padaria')
+  await page.getByRole('option', { name: /Padaria Exemplo/ }).click()
+  await someone.saved()
+  await saves('Braga', second)
+  await page.getByRole('button', { name: /^Desfazer/ }).click()
+  await details.getByText('Braga').waitFor()
+  await someone.leaves()
+})
+
 test('the last invoice of one customer is never offered to another one', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
@@ -1846,6 +1874,58 @@ test('a request that was already on its way is seen before writing', async () =>
   await someone.looksRight('43-pedido-a-caminho')
   arrives()
   await someone.title(/^Documento de teste FT /)
+  await someone.leaves()
+})
+
+test('whoever issues is never told that it was already issued, whatever the page was reading meanwhile', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const home = new URL(page.url()).pathname
+  const comesBack = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  const isGone = (id: string) => page.waitForResponse((it) => it.url().endsWith(`/drafts/${id}`) && it.status() >= 400)
+  const ways = ['tried again', 'on its way', 'asked for'] as const
+  for (const [i, way] of ways.entries()) {
+    const id = await someone.makes(await lineOf(someone, `${44 + i}.44`))
+    await opens(someone, id)
+    await page.getByRole('button', { name: 'Rever' }).click()
+    await someone.title(REVIEW)
+    await page.waitForTimeout(1_600)
+    let wentOut = () => {}
+    const isOut = new Promise<void>((resolve) => { wentOut = resolve })
+    let reads = 0
+    await page.route(`**/drafts/${id}`, async (route) => {
+      reads += 1
+      if (way === 'tried again' && reads === 1) return route.abort()
+      if (way === 'on its way') await isOut
+      await route.continue()
+    })
+    if (way !== 'asked for') {
+      const asked = page.waitForRequest((it) => it.url().endsWith(`/drafts/${id}`))
+      await comesBack()
+      await asked
+    }
+    // The server has issued it, and the page only knows after reading that it's no longer a draft.
+    await page.route('**/issue', async (route) => {
+      const response = await route.fetch()
+      const reading = isGone(id)
+      wentOut()
+      if (way === 'asked for') await comesBack()
+      await reading
+      await page.waitForTimeout(300)
+      await route.fulfill({ response })
+    })
+    const reading = isGone(id)
+    await page.getByRole('button', { name: ISSUE }).click()
+    await reading
+    // They still don't know, and nothing says otherwise.
+    assert.equal(await page.getByText('já tinha sido emitido').count(), 0, way)
+    await someone.title(ISSUED)
+    assert.equal(await page.getByText('já tinha sido emitido').count(), 0, way)
+    await page.unroute('**/issue')
+    await page.unroute(`**/drafts/${id}`)
+    await someone.goes(home)
+    await someone.title('Rascunhos')
+  }
   await someone.leaves()
 })
 

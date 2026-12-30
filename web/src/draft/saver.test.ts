@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The saver against a made up server, which refuses and repeats as docs/contrato.md says.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { examples, problems } from '../contract/examples.ts'
 import type { Code, Draft, Problem, SaveDraft } from '../contract/types.ts'
 import { contentOf, emptyDraft, isSameContent, newKey, repeated, whose, writtenFrom, type Line, type Written } from './content.ts'
@@ -41,7 +41,7 @@ class Server implements Requests {
       changed_by: { kind: 'person', name: by },
       series_id: content.series_id,
       date: content.date,
-      customer: id === null ? null : { ...example.customer!, id },
+      customer: id === null ? null : this.draft?.customer?.id === id ? this.draft.customer : { ...example.customer!, id },
       customer_missing: content.customer === 'missing',
       lines,
       payments: content.payments,
@@ -397,6 +397,117 @@ test('a customer record that was corrected shows, without being a change of the 
   assert.ok(customer.is === 'record' && customer.customer.address === 'Rua Nova, 2')
   assert.equal(saver.isDirty, false)
   assert.equal(saver.state.joinedFrom, null)
+})
+
+const living = ({ state: { written } }: Saver) => (written.customer.is === 'record' ? written.customer.customer.address : null)
+
+test('a record that changed while something was being saved is read right after', async () => {
+  for (const goesBack of [false, true]) {
+    const { server, saver } = start()
+    const before = saver.state.written
+    saver.write(withPrice(before, '41'))
+    server.draft = { ...server.draft!, customer: { ...example.customer!, address: 'Rua Nova, 2' } }
+    await saver.refresh()
+    assert.equal(living(saver), example.customer!.address)
+    if (goesBack) saver.write(before)
+    else await saver.flush()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(living(saver), 'Rua Nova, 2')
+  }
+})
+
+test('a reading from before the record changed never takes the place of the next one', async () => {
+  const answers: (() => void)[] = []
+  const read: Requests['read'] = () => {
+    const address = `Rua ${answers.length + 1}`
+    return new Promise((resolve) => answers.push(() => resolve({ ok: true, body: { ...example, customer: { ...example.customer!, address } } })))
+  }
+  const saver = new Saver({ save: new Server(example).save, read }, example)
+  const seen = new Set<string | null>()
+  saver.subscribe(() => seen.add(living(saver)))
+  const reading = saver.refresh()
+  void saver.refresh()
+  answers[0]!()
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  answers[1]!()
+  await reading
+  assert.deepEqual([[...seen], answers.length], [['Rua 2'], 2])
+})
+
+/** Its record changes when `address` does, and each reading only ends when somebody says so. */
+function slowly(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const server = new Server(example)
+  const state = { address: 'Rua Velha, 1', fails: false, asked: 0, answers: [] as (() => void)[] }
+  const read: Requests['read'] = () => {
+    state.asked += 1
+    // As it is now, and not as it is when it arrives.
+    const body = { ...server.draft!, customer: { ...example.customer!, address: state.address } }
+    return new Promise((resolve) => state.answers.push(() => resolve(state.fails ? LOST : { ok: true, body })))
+  }
+  const saver = new Saver({ save: server.save, read }, example)
+  /** Whatever was waiting for an answer goes on. */
+  const goes = async () => {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve()
+  }
+  return { state, saver, goes, arrives: async () => { state.answers.shift()?.(); await goes() }, waits: async (time: number) => { t.mock.timers.tick(time); await goes() } }
+}
+
+test('a reading that was thrown away, because something was saved meanwhile, is asked for again', async (t) => {
+  const { state, saver, arrives, waits } = slowly(t)
+  state.address = 'Rua Nova, 2'
+  void saver.refresh()
+  saver.write(withPrice(saver.state.written, '41'))
+  await saver.flush()
+  await arrives()
+  assert.deepEqual([living(saver), state.asked], [example.customer!.address, 1])
+  await waits(2_000)
+  await arrives()
+  assert.deepEqual([living(saver), saver.state.written.lines[0]!.price, state.asked], ['Rua Nova, 2', '41', 2])
+  await waits(60_000)
+  assert.equal(state.asked, 2)
+})
+
+test('whoever never stops writing is not followed by a reading each time that it saves', async (t) => {
+  const { state, saver, arrives, waits } = slowly(t)
+  state.address = 'Rua Nova, 2'
+  void saver.refresh()
+  // Two minutes, with something saved every second, and each reading only ending after the next one.
+  for (let second = 0; second < 120; second += 1) {
+    saver.write(withPrice(saver.state.written, `${second + 1}`))
+    await saver.flush()
+    await arrives()
+    await waits(1_000)
+  }
+  assert.ok(state.asked > 4 && state.asked <= 12, `${state.asked}`)
+  assert.equal(living(saver), example.customer!.address)
+  // Once they stop, the page has it.
+  for (let i = 0; i < 2; i += 1) {
+    await arrives()
+    await waits(15_000)
+  }
+  await arrives()
+  assert.equal(living(saver), 'Rua Nova, 2')
+})
+
+test('a reading that fails is tried again a few times, and then waits for someone', async (t) => {
+  const { state, saver, arrives, waits } = slowly(t)
+  state.address = 'Rua Nova, 2'
+  state.fails = true
+  void saver.refresh()
+  await arrives()
+  for (const pause of [2_000, 5_000, 15_000, 60_000, 60_000]) {
+    await waits(pause)
+    await arrives()
+  }
+  assert.deepEqual([state.asked, living(saver), saver.state.saving.is], [4, example.customer!.address, 'saved'])
+  // They come back to the page, and it's as in the beginning: one that fails is tried again.
+  void saver.refresh()
+  await arrives()
+  state.fails = false
+  await waits(2_000)
+  await arrives()
+  assert.equal(living(saver), 'Rua Nova, 2')
 })
 
 test('the same amount written in another way is not another answer', () => {

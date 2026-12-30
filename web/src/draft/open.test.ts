@@ -156,6 +156,43 @@ test('going back never brings what a record had before someone corrected it', ()
   assert.deepEqual(draft.state.written.customer, { is: 'record', customer: last })
 })
 
+/** With the record as it is in another tab. */
+function withRecord(address: string) {
+  const requests = server()
+  const now = { ...example.customer!, address }
+  return { now, requests: { ...requests, read: async () => ({ ok: true, body: { ...example, revision: requests.state.revision, customer: now } }) as const } }
+}
+const settled = async (draft: OpenDraft) => {
+  await draft.saver.flush()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+}
+
+test('going back to a customer whose record changed in another tab shows what it has now', async () => {
+  const { requests, now } = withRecord('Rua Nova, 2')
+  const draft = new OpenDraft(example.id, requests, { ...withLines(1), customer: { is: 'record', customer: example.customer! } })
+  draft.write({ ...draft.state.written, customer: { is: 'final_consumer' } }, 'cliente')
+  await settled(draft)
+  draft.undo()
+  await settled(draft)
+  assert.deepEqual(draft.state.written.customer, { is: 'record', customer: now })
+})
+
+test('of two answers about a record that come in another order, the page ends with what the server has', async () => {
+  const { requests, now } = withRecord('Rua Nova, 2')
+  const draft = new OpenDraft(example.id, requests, { ...withLines(1), customer: { is: 'record', customer: example.customer! } })
+  draft.write({ ...draft.state.written, lines: [] }, 'linha')
+  await settled(draft)
+  for (const customer of [now, { ...now, address: 'Rua Velha, 1' }]) {
+    draft.write({ ...draft.state.written, customer: { is: 'record', customer } })
+    draft.recordChanged(customer)
+  }
+  await settled(draft)
+  assert.deepEqual(draft.state.written.customer, { is: 'record', customer: now })
+  // And so does what going back brings.
+  draft.undo()
+  assert.deepEqual(draft.state.written.customer, { is: 'record', customer: now })
+})
+
 const LOST = { ok: false, problem: null, outdated: false } as const
 
 /** Requests to issue that are answered when the test says. */

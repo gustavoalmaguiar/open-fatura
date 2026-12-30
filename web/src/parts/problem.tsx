@@ -5,6 +5,7 @@ import { useState, type ReactNode } from 'react'
 import type { Code } from '../contract/types.ts'
 import { t } from '../texts/index.ts'
 import { Button } from './button.tsx'
+import { Contact, ContactFor } from './contact.tsx'
 import { Copy } from './copy.tsx'
 import { problemText, type Refusal } from './refusal.ts'
 
@@ -95,13 +96,14 @@ export function Support({ id }: { id: string }) {
 
 type RefusedProps = Refusal & { title?: string; onRetry?: (() => void) | undefined; children?: ReactNode }
 
-export function Refused({ problem, outdated, text, title, isAside, onRetry, children }: RefusedProps) {
+export function Refused({ problem, outdated, isUnavailable, text, title, isAside, onRetry, children }: RefusedProps) {
   const who = problem ? whoActs[problem.code] : outdated ? 'reload' : 'again'
   return (
     <Notice look="bad" isUrgent {...(title && { title })}>
       <p>{problemText({ problem, ...(outdated !== undefined && { outdated }), ...(text && { text }), ...(isAside && { isAside }) })}</p>
       {problem?.errors.filter((it) => problem.code !== 'invalid_request' && it.detail).map((it, i) => <p key={i}>{it.detail}</p>)}
       {problem?.support_id && <Support id={problem.support_id} />}
+      {isUnavailable ? <Contact /> : <ContactFor refusal={problem} />}
       {children}
       {who === 'again' && onRetry && (
         <p className="actions">

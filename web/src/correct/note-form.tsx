@@ -10,6 +10,7 @@ import { rateOn } from '../draft/compare.ts'
 import { inField, NO_NIF, PRICE_PLACES } from '../draft/content.ts'
 import { amountOf, isSameAmount, readNumber, units, withCents } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
+import { Contact } from '../parts/contact.tsx'
 import { Choice } from '../parts/choice.tsx'
 import { Field, Radios } from '../parts/field.tsx'
 import { Link } from '../parts/link.tsx'
@@ -269,6 +270,7 @@ export function NoteForm({ document, start, why, onBack }: Props) {
             {change.is === 'note' && !series && (
               <Notice look="bad" title={text.noSeries(change.kind)}>
                 <p>{text.noSeriesText}</p>
+                <Contact />
                 <p className="actions">
                   <Button onClick={reload}>{t.common.retry}</Button>
                 </p>

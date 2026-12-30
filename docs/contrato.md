@@ -106,7 +106,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **`vat_percent` a `null`** é uma venda para outro país, cuja taxa o programa não conhece. O ecrã pede-a.
 - **`ended_exemption`** é um motivo de isenção que a lei já não tem na data do rascunho. Só vem quando é por causa dele que a proposta muda, ou que não há nenhuma. Não vem em `vat_options`, onde só pode ficar o que diz a outra origem. O ecrã diz qual era.
 - **Se a unidade do artigo mudar**, o preço da venda anterior não se propõe, porque uma hora não é um dia. O da ficha apaga-se ao gravar, a não ser que a pessoa escreva outro ao mesmo tempo. A resposta traz o que saiu em `dropped_price`, e o ecrã diz: "O preço de 60 € era por hora, e foi retirado. Escreva o novo."
-- **A ficha recusa os motivos que dependem de quem compra** (`depends_on_customer`): a autoliquidação, as vendas para fora do país e as regras do artigo 6.º do Código do IVA. Senão, propunham-se também a um consumidor final. Escolhem-se na linha, e a partir daí vêm da última venda.
+- **A ficha recusa os motivos que dependem de quem compra** (`depends_on_customer`): a autoliquidação, as vendas para fora do país e as regras do artigo 6.º do Código do IVA. Senão, propunham-se também a um consumidor final. Escolhem-se na linha, e a partir daí vêm da última venda. Quais são vem em `depends_on_customer`, em cada motivo de `tax.ts`: o ecrã só propõe guardar os outros na ficha.
 - **Se o dia mudar depois**, a taxa também pode mudar. O ecrã pede outra vez a proposta, ou calcula a taxa com a mesma tabela. O que a pessoa já escreveu fica como está.
 - **Em `saveProduct`, `usual` a `null` deixa tudo como está**, para um ecrã que não o mostre. Para apagar, cada campo vai a `null`.
 
@@ -490,8 +490,9 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 
 Vários textos mandam falar com quem gere o programa. `getInstallation` diz quem é: um nome, um email e um telefone, ou só alguns deles. É o único sítio de onde os ecrãs o leem. Quem aloja [escreve-o na configuração](servidor-http.md#com-quem-falar), e `contact` é `null` se não o fez.
 
-- **Pede-se ao abrir a página, e guarda-se.** Quando fizer falta, pode já não haver rede. Se falhar, os textos ficam como se não houvesse contacto, e não se mostra nenhum erro.
+- **Pede-se ao abrir a página, e guarda-se.** Quando fizer falta, pode já não haver rede. Se falhar, os textos ficam como estão, e não se mostra nenhum erro.
 - **Não precisa de sessão nem de base de dados**, nem espera por lugar. Responde mesmo quando uma empresa não abre ou quando mais ninguém consegue entrar.
+- **Se não houver contacto** (`null`), aparece no lugar dele: "Se não sabe quem é, pergunte a quem lhe deu acesso." Nunca se diz enquanto não houver resposta, nem se ela falhar: aí ninguém sabe se há.
 - **Mostra-se uma só vez por página**, mesmo que dois textos mandem falar com essa pessoa. O `detail` das recusas não muda.
 
   | Onde | Quando |

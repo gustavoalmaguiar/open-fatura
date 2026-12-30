@@ -88,7 +88,7 @@ test('the customer kept the original, and the right invoice goes out with a note
   await page.getByLabel('O cliente recebeu-o.').check()
   await page.getByLabel('Sim, ainda o tem').check()
   // Getting it back is still what is asked for first.
-  await page.getByText('Foi por email? Basta que o apague e lho confirme.').waitFor()
+  await page.getByText('Foi por email? Peça-lhe que o apague e lho confirme por escrito. Se tiver dúvidas, fale com o contabilista.').waitFor()
   await page.getByText('A fatura errada não se anula: sai uma nota de crédito e uma fatura nova.').waitFor()
   await someone.looksRight('a0-ainda-o-tem')
   await page.getByRole('button', { name: 'Não consigo recuperá-lo' }).click()

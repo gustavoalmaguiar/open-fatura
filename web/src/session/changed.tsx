@@ -31,7 +31,7 @@ export function Changed({ before, now, hasUnsaved, onGoOn, onSignIn }: Props) {
     setPresence(await onGoOn())
     setWorking(false)
   }
-  const refused = presence === 'unavailable' ? <Refused problem={null} text={t.problem.unavailable} /> : presence === 'silent' && <Refused problem={null} />
+  const refused = presence === 'unavailable' ? <Refused problem={null} isUnavailable text={t.problem.unavailable} /> : presence === 'silent' && <Refused problem={null} />
   if (before === now) {
     return (
       <Entrance>

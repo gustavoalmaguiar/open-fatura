@@ -68,17 +68,32 @@ pub async fn series_in_use(
     owner: &mut PgConnection,
     company: Uuid,
 ) -> Result<Vec<SeriesInUse>, sqlx::Error> {
-    let mut tx = owner.begin().await?;
-    set_company(&mut tx, company).await?;
-    let rows = sqlx::query(IN_USE).fetch_all(&mut *tx).await?;
-    Ok(rows.iter().map(in_use).collect())
+    let rows = read_alone(owner, company, async |tx| {
+        sqlx::query(IN_USE).fetch_all(tx).await
+    });
+    Ok(rows.await?.iter().map(in_use).collect())
 }
 
 /// How many times a copy of this company was put back, as far as this database knows.
 pub async fn restorations(owner: &mut PgConnection, company: Uuid) -> Result<i32, sqlx::Error> {
-    let mut tx = owner.begin().await?;
-    set_company(&mut tx, company).await?;
-    count(&mut tx).await
+    read_alone(owner, company, count).await
+}
+
+/// Reads something of a company in a transaction that ends here, also if it fails. When one is only let go of, it ends
+/// the next time that someone uses the connection. Until then, nobody can change a table that it read, not even whoever
+/// is waiting in another connection of this same program.
+pub(crate) async fn read_alone<T>(
+    connection: &mut PgConnection,
+    company: Uuid,
+    read: impl AsyncFnOnce(&mut PgConnection) -> Result<T, sqlx::Error>,
+) -> Result<T, sqlx::Error> {
+    let mut tx = connection.begin().await?;
+    let result = match set_company(&mut tx, company).await {
+        Ok(()) => read(&mut tx).await,
+        Err(error) => Err(error),
+    };
+    tx.rollback().await?;
+    result
 }
 
 async fn count(tx: &mut PgConnection) -> Result<i32, sqlx::Error> {
@@ -141,6 +156,7 @@ pub async fn use_restored_copy(
     let known = count(&mut tx).await?;
     // The original also knows itself, if someone brings it back after a copy took its place.
     if is_same_database(&mut tx).await? && known >= copy.before && !copy.looks_original {
+        tx.rollback().await?;
         return Ok(None);
     }
     sqlx::query("select from series where company_id = current_company() order by id for update")

@@ -430,15 +430,18 @@ async fn read_again(
     let changed = sqlx::query(AssertSqlSafe(text.clone()))
         .execute(&mut *tx)
         .await;
-    if changed.is_err() {
-        return Ok(None);
-    }
     let read = "select pg_get_functiondef($1::regprocedure)";
-    let read = sqlx::query_scalar(read)
-        .bind(name)
-        .fetch_one(&mut *tx)
-        .await;
-    read.map(Some).map_err(failed)
+    let read = match changed {
+        Ok(_) => sqlx::query_scalar(read)
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await
+            .map(Some),
+        Err(_) => Ok(None),
+    };
+    // Now, and not when someone uses this connection again: until then the function would stay locked.
+    tx.rollback().await.map_err(failed)?;
+    read.map_err(failed)
 }
 
 /// With the names whole, as in the functions that Postgres writes.
