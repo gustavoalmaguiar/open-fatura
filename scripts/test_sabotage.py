@@ -36,7 +36,7 @@ ON_REQUEST = (WORKFLOWS / "sabotage-branch.yml").read_text()
 # In seconds. A busy computer can take long to answer, and that isn't a failure: it only takes longer to see a real one.
 LONG = 300
 # How long the program waits for something that never ends, in the tests about that. Whatever does end has to do it before.
-SHORT = 20
+SHORT = 10
 
 # Takes the place of `cargo`. What it does depends on the code, which is only the text of a file.
 CARGO = """#!/bin/sh
