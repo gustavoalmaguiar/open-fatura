@@ -2,10 +2,12 @@
 use crate::contact;
 use axum::http::Uri;
 use open_fatura_servidor_contract::Contact;
+use sqlx::postgres::PgConnectOptions;
 use std::env;
 use std::ffi::OsString;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::str::FromStr;
 
 const PREFIX: &str = "OPEN_FATURA_";
 
@@ -47,6 +49,17 @@ pub struct Outside {
 pub struct Database(String);
 
 impl Database {
+    /// Where its server is, for someone who has to find it.
+    pub(crate) fn server(&self) -> String {
+        match PgConnectOptions::from_str(&format!("postgres://{}", self.0)) {
+            Ok(it) => match it.get_socket() {
+                Some(socket) => format!("no socket {}, porta {}", socket.display(), it.get_port()),
+                None => format!("no servidor {}, porta {}", it.get_host(), it.get_port()),
+            },
+            Err(_) => "no servidor de OPEN_FATURA_DATABASE".into(),
+        }
+    }
+
     pub(crate) const WRONG: &str = "OPEN_FATURA_DATABASE tem de ser como \
         postgres://localhost/open_fatura, sem conta nem palavra-passe. As palavras-passe ficam no ficheiro \
         do Postgres (PGPASSFILE).";

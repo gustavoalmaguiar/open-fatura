@@ -69,7 +69,7 @@ pub use installing::{
     open_failures,
 };
 pub use integrity::{CheckError, Checked, Checker, Keys, WrongKey, has_signed, registered_keys};
-pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
+pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer, gets_around};
 pub use letters::is_hidden;
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use new_series::{AsksIfUsed, SeriesToCreate, WantedSeries};

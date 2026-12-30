@@ -464,12 +464,19 @@ Uma versão com um defeito na verificação podia dar por alterados documentos q
 
    **Para avisar,** usa a [comunicação privada do GitHub](https://github.com/gustavoalmaguiar/open-fatura/security/advisories/new), e nunca um issue, que é público. Se não tens conta no GitHub, basta não a instalares e esperares pela versão seguinte. Envia só a parte que começa por `PARA ENVIAR`: não tem NIF, nomes nem números de documentos. Lê-a antes. A parte `SÓ PARA SI` tem-nos.
 
-4. Apaga as cópias, com os `dropdb` que ele mostra. Só lá estão as que ainda eram cópias quando ele acabou. **Se alguém puser uma a uso antes disso, não a apagues:** passou a ser a base verdadeira.
+4. Apaga as cópias, uma de cada vez. O comando diz os nomes, o servidor e a porta, mas nunca as apaga nem escreve como: **noutro servidor, o mesmo nome pode ser o da base verdadeira.** Põe sempre o servidor e a porta que ele disse, e pergunta primeiro se ainda é uma cópia:
+
+   ```text
+   psql -h localhost -p 5432 -d ensaio -Atc "select is_same_database()"
+   dropdb -h localhost -p 5432 -i ensaio
+   ```
+
+   **Só a apagues se a primeira linha responder `f`** e o nome for o que lhe deste no passo 1. Se responder `t`, alguém a pôs a uso, e é a verdadeira. O `-i` mostra o nome e pede que confirmes.
 5. **Só se acabou com `0`,** faz outra cópia de segurança e [atualiza a sério](#atualizar).
 
 **Uma empresa que já estava parada prova menos.** Em cada série, a conferência fica na primeira diferença, e não diz o que há depois dela. Vem numa lista à parte.
 
-**Só trabalha em cópias, porque lhes atualiza as tabelas.** Antes de mexer em alguma, confere todas as que têm aquele começo de nome, e volta a conferir cada uma na ligação com que a atualiza. Se uma puder ser a verdadeira, ou se o `serve` estiver ligado a ela, não muda nenhuma. Só dá por cópia a que foi feita com o `pg_restore` ou a partir de outra base. Uma recuperada com os ficheiros do servidor inteiro não conta, porque pode ser a única que resta. Também recusa as de versões de antes de uma base saber dizer se é uma cópia.
+**Só trabalha em cópias, porque lhes atualiza as tabelas.** Antes de mexer em alguma, confere todas as que têm aquele começo de nome, e volta a conferir cada uma na ligação com que a atualiza. Se uma puder ser a verdadeira, ou se houver alguém ligado a ela, não muda nenhuma. Enquanto atualiza uma, ninguém a consegue pôr a uso. Só dá por cópia a que foi feita com o `pg_restore` ou a partir de outra base. Uma recuperada com os ficheiros do servidor inteiro não conta, porque pode ser a única que resta. Também recusa as de versões de antes de uma base saber dizer se é uma cópia.
 
 **O que isto não prova:** esta versão só leu e conferiu os documentos. Não emitiu, não imprimiu nem exportou, e as cópias não têm o que se emitiu depois delas.
 

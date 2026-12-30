@@ -13,10 +13,10 @@ use crate::services::{
     update_copy_in, would_open,
 };
 use open_fatura_servidor::{
-    AccessError, Producer, count_issued, list_companies, open_failures, without_names,
+    AccessError, Producer, count_issued, gets_around, list_companies, open_failures, without_names,
 };
-use sqlx::Connection;
 use sqlx::postgres::PgConnection;
+use sqlx::{Connection, Error};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
@@ -75,6 +75,45 @@ async fn why_not(
     owner: &mut PgConnection,
     place: &Database,
 ) -> Result<Option<&'static str>, sqlx::Error> {
+    wait_for_others(owner, place).await?;
+    // Only after waiting: someone can have put it to use meanwhile.
+    why_not_now(owner, place).await
+}
+
+/// Postgres takes a moment to forget a connection that ended, such as the ones of this command the last time.
+async fn wait_for_others(owner: &mut PgConnection, place: &Database) -> Result<(), sqlx::Error> {
+    for _ in 0..TIMES_TO_LOOK {
+        if !is_in_use(owner, place).await? {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
+/// Any connection, and not only the ones of the program: whoever is there can be putting it to use, or making a copy of it.
+///
+/// The account of the tables can't see what the ones of others are. What Postgres runs by itself has no account.
+async fn is_in_use(owner: &mut PgConnection, place: &Database) -> Result<bool, sqlx::Error> {
+    // In a transaction, Postgres would say again what it said before.
+    sqlx::query("select pg_stat_clear_snapshot()")
+        .execute(&mut *owner)
+        .await?;
+    sqlx::query_scalar(
+        "select exists (
+             select from pg_stat_activity
+             where datname = $1 and pid <> pg_backend_pid() and usename is not null
+         )",
+    )
+    .bind(place.name())
+    .fetch_one(owner)
+    .await
+}
+
+async fn why_not_now(
+    owner: &mut PgConnection,
+    place: &Database,
+) -> Result<Option<&'static str>, sqlx::Error> {
     let knows = "select to_regclass('public.this_database') is not null";
     if !sqlx::query_scalar(knows).fetch_one(&mut *owner).await? {
         return Ok(Some(
@@ -95,23 +134,31 @@ async fn why_not(
             "é a base de dados verdadeira, ou não há a certeza de que não seja",
         ));
     }
-    let mut is_in_use = true;
-    // Postgres takes a moment to forget a connection that ended, such as the ones of this command the last time.
-    for _ in 0..TIMES_TO_LOOK {
-        is_in_use = sqlx::query_scalar(
-            "select exists (select from pg_stat_activity where datname = $1 and usename in ($2, $3))",
-        )
-        .bind(place.name())
-        .bind(APP)
-        .bind(CHECKS)
-        .fetch_one(&mut *owner)
-        .await?;
-        if !is_in_use {
-            break;
-        }
-        sleep(Duration::from_millis(100)).await;
+    Ok(is_in_use(owner, place)
+        .await?
+        .then_some("há alguém ligado a ela, ou o programa"))
+}
+
+/// Updates it only if it's still a copy, and nobody can put it to use before the end: whoever tries has to write in the table
+/// that is locked here. All of it is one transaction, so it either has everything or stays as it was.
+async fn update_if_copy(owner: &mut PgConnection, place: &Database) -> Result<(), NotUpdated> {
+    let failed = |error| NotUpdated::Other(refused(&error, OWNER));
+    wait_for_others(owner, place).await.map_err(failed)?;
+    let mut tx = owner.begin().await.map_err(failed)?;
+    for sql in [
+        "set local lock_timeout = '5s'",
+        // Someone who is putting it to use ends first, and then the next question sees it.
+        "lock table this_database in access exclusive mode",
+        // As between two migrations, which have a transaction each. Postgres changes no table with something to check.
+        "set constraints all immediate",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await.map_err(failed)?;
     }
-    Ok(is_in_use.then_some("o programa está ligado a ela"))
+    if let Some(why) = why_not_now(&mut tx, place).await.map_err(failed)? {
+        return Err(NotUpdated::Other(why.into()));
+    }
+    update_copy_in(&mut tx, place).await?;
+    tx.commit().await.map_err(failed)
 }
 
 /// Why this version can't be installed yet.
@@ -153,10 +200,10 @@ fn how_many((documents, receipts): (i64, i64)) -> String {
 
 /// Updates one of them, and gives what to say of it.
 async fn try_in(place: &Database, keys: &Path, producer: &Producer) -> Result<Right, Wrong> {
-    // Someone may have changed the names since the first look, so whoever updates it is whoever looked.
-    let mut owner = connect_to_copy(place).await.map_err(Wrong::Copy)?;
+    // Someone may have changed the names since the first look, so whoever updates it looks again.
+    let mut owner = owner_of_any(place).await.map_err(Wrong::Copy)?;
     accounts_are_there(&mut owner).await.map_err(Wrong::Copy)?;
-    let updated = update_copy_in(&mut owner, place).await;
+    let updated = update_if_copy(&mut owner, place).await;
     updated.map_err(|error| match error {
         // The error of Postgres can have what is in a row.
         NotUpdated::Migration(number, code, reason) => Wrong::Version {
@@ -208,6 +255,12 @@ async fn try_in(place: &Database, keys: &Path, producer: &Producer) -> Result<Ri
         let issued = count_issued(&mut owner, company.company).await;
         let issued = how_many(issued.map_err(failed)?);
         said.push(format!("{}, com {issued}", company.nif));
+    }
+    // `serve` refuses it. Here nobody needs its password to know.
+    let around = gets_around(&mut owner, Some(APP)).await;
+    if around.map_err(|error| Wrong::Copy(refused(&error, OWNER)))? {
+        let refusal = Error::Configuration("too many privileges".into());
+        return Err(Wrong::Copy(refused(&refusal, APP)));
     }
     let _ = owner.close().await;
     // Last, because a document that was changed can also look like a wrong key.
@@ -298,17 +351,6 @@ pub(crate) async fn try_each(place: &KeyPlace, producer: &Producer) -> Result<Tr
             place.database.name()
         )
     }));
-    // Now, and not when it started: meanwhile someone can have put one of them to use, and nobody can delete that one.
-    let (mut copies, mut others) = (Vec::new(), Vec::new());
-    for copy in &places {
-        match connect_to_copy(copy).await {
-            Ok(owner) => {
-                let _ = owner.close().await;
-                copies.push(copy.name());
-            }
-            Err(why) => others.push(format!("  {}: {why}", copy.name())),
-        }
-    }
     let mut said = Vec::new();
     if !wrong.is_empty() {
         said.push(format!(
@@ -347,19 +389,15 @@ pub(crate) async fn try_each(place: &KeyPlace, producer: &Producer) -> Result<Tr
         ));
     }
     said.push(NOT_PROVED.into());
-    if !others.is_empty() {
-        said.push(format!(
-            "NÃO APAGUE ESTAS: já não se sabe se são cópias, e alguém pode estar a usá-las:\n{}",
-            others.join("\n")
-        ));
-    }
-    if !copies.is_empty() {
-        said.push(format!(
-            "As cópias têm dados de clientes. Quando já não precisar delas, apague-as. Estas ainda eram cópias agora mesmo. \
-             Se alguém puser uma a uso antes disso, não a apague:\n  dropdb {}",
-            copies.join("\n  dropdb ")
-        ));
-    }
+    // Never how to delete them. This doesn't know where whoever reads it is going to write, and the real ones can have the same
+    // names in another server.
+    let names: Vec<_> = places.iter().map(Database::name).collect();
+    said.push(format!(
+        "As cópias que experimentou ainda lá estão, {}, com dados de clientes: {}. Quando já não precisar delas, veja como as \
+         apagar em docs/servidor-http.md, em Experimentar uma versão.",
+        place.database.server(),
+        names.join(", ")
+    ));
     let said = said.join("\n\n");
     match (wrong.is_empty(), unknown.is_empty()) {
         (false, _) => Ok(Tried::DoNotInstall(said)),

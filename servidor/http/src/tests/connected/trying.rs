@@ -6,7 +6,7 @@ use super::*;
 use crate::config::KeyPlace;
 use crate::services::CHECKS;
 use crate::trying::{Tried, try_each};
-use sqlx::{AssertSqlSafe, Executor};
+use sqlx::{AssertSqlSafe, Connection, Executor};
 
 const REAL: &str = "open_fatura";
 const COPY: &str = "ensaio";
@@ -52,7 +52,13 @@ impl Trying {
             database: outside.database.named(prefix),
             keys: outside.keys.clone(),
         };
-        try_each(&place, producer).await
+        let result = try_each(&place, producer).await;
+        let (Ok(Tried::Install(said) | Tried::DoNotInstall(said)) | Err(said)) = &result;
+        // Whoever reads it can be in another server, where the same name is the real one.
+        for command in ["dropdb", "drop database", "delete from", "rm "] {
+            assert!(!said.to_lowercase().contains(command), "{said}");
+        }
+        result
     }
 
     async fn get<T>(&self, name: &str, sql: &'static str) -> T
@@ -79,6 +85,37 @@ impl Trying {
             Ok(Tried::Install(said)) => said,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Where the copies are, as the command says it.
+    fn server(&self) -> String {
+        self.machine.server.place.outside.database.server()
+    }
+
+    /// The next update of this one waits where it changes something, until [`Self::lets_go`]. Without a connection there,
+    /// because then it isn't tried.
+    async fn holds(&self, name: &str) {
+        self.machine.admin("create role held").await;
+        let hold = "create function wait_here() returns event_trigger language plpgsql as $$ begin
+                while exists (select from pg_roles where rolname = 'held') loop
+                    perform pg_sleep(0.02);
+                end loop;
+            end $$;
+            create event trigger wait_here on ddl_command_start execute function wait_here()";
+        self.change(name, hold).await;
+        self.machine.empty(name).await;
+    }
+
+    async fn is_held(&self) {
+        let waiting = "select exists (select from pg_stat_activity
+            where usename = 'open_fatura_owner' and wait_event = 'PgSleep')";
+        while !self.get::<bool>("postgres", waiting).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn lets_go(&self) {
+        self.machine.admin("drop role held").await;
     }
 
     async fn refuses(&self, prefix: &str, why: &str) {
@@ -108,7 +145,10 @@ async fn a_version_is_tried_in_a_copy() {
             for part in [
                 "O QUE ISTO NÃO PROVA",
                 "não emitiu",
-                &format!("dropdb {name}"),
+                &format!(
+                    "ainda lá estão, {}, com dados de clientes: {name}.",
+                    it.server()
+                ),
             ] {
                 assert!(said.contains(part), "{part}: {said}");
             }
@@ -160,9 +200,10 @@ async fn a_copy_where_the_program_is_isnt_tried() {
     let it = Trying::new().await;
     it.copy_to(COPY).await;
     let postgres = &it.machine.server.place.postgres;
-    for account in [common::APP, CHECKS] {
+    // Also whoever is in a terminal, or making a copy of it.
+    for account in [common::APP, CHECKS, OWNER, ADMIN] {
         let there = postgres.connect_to(COPY, account).await;
-        it.refuses(COPY, "o programa está ligado a ela").await;
+        it.refuses(COPY, "há alguém ligado a ela").await;
         drop(there);
         it.machine.empty(COPY).await;
     }
@@ -337,41 +378,104 @@ async fn a_copy_without_documents_proves_nothing() {
     );
 }
 
-/// The second copy takes long, and meanwhile someone starts to work in the first one. Whoever believed this command would
-/// delete a company.
+/// Someone leaves it, and by then it's the real one. To update that one is as bad as to delete it.
 #[tokio::test]
-async fn nobody_is_told_to_delete_a_copy_that_is_in_use() {
+async fn a_copy_that_is_put_to_use_while_it_waits_is_not_updated() {
+    let it = Trying::new().await;
+    it.copy_to(COPY).await;
+    let postgres = &it.machine.server.place.postgres;
+    let mut there = postgres.connect_to(COPY, ADMIN).await;
+    let change = async {
+        let looking = "select exists (select from pg_stat_activity
+            where datname = 'ensaio' and usename = 'open_fatura_owner')";
+        while !it.get::<bool>("postgres", looking).await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let use_it = "select know_this_database()";
+        there.execute(use_it).await.unwrap();
+        there.close().await.unwrap();
+    };
+    let (result, ()) = tokio::join!(it.run(COPY), change);
+    let reason = result.unwrap_err();
+    assert!(reason.contains("é a base de dados verdadeira"), "{reason}");
+    assert!(!it.is_updated(COPY).await);
+}
+
+/// The first one takes long. The second was a copy when all of them were looked at, and isn't when its turn comes.
+#[tokio::test]
+async fn a_copy_that_is_put_to_use_before_its_turn_is_not_updated() {
     let it = Trying::new().await;
     let second = format!("{COPY}_{:032x}", 7);
     it.copy_to(COPY).await;
     it.copy_to(&second).await;
-    let postgres = &it.machine.server.place.postgres;
-    let mut holder = postgres.connect_to(&second, ADMIN).await;
-    holder
-        .execute("begin; lock table _sqlx_migrations")
-        .await
-        .unwrap();
+    it.holds(COPY).await;
     let change = async {
-        let waiting = "select exists (select from pg_stat_activity
-            where datname like 'ensaio\\_%' and usename = 'open_fatura_owner' and wait_event_type = 'Lock')";
-        while !it.get::<bool>("postgres", waiting).await {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        it.change(COPY, "select know_this_database()").await;
-        holder.execute("commit").await.unwrap();
-        drop(holder);
+        it.is_held().await;
+        it.change(&second, "select know_this_database()").await;
+        it.lets_go().await;
     };
     let (result, ()) = tokio::join!(it.run(COPY), change);
-    let Ok(Tried::Install(said)) = result else {
-        panic!("{result:?}");
+    let reason = result.unwrap_err();
+    let expected = format!("{second}: é a base de dados verdadeira");
+    assert!(reason.contains(&expected), "{reason}");
+    assert!(it.is_updated(COPY).await && !it.is_updated(&second).await);
+}
+
+/// Nor while it's being updated.
+#[tokio::test]
+async fn nobody_puts_a_copy_to_use_while_it_is_updated() {
+    let it = Trying::new().await;
+    it.copy_to(COPY).await;
+    it.holds(COPY).await;
+    let postgres = &it.machine.server.place.postgres;
+    let change = async {
+        it.is_held().await;
+        let mut someone = postgres.connect_to(COPY, ADMIN).await;
+        let use_it = "set lock_timeout = '200ms'; select know_this_database()";
+        let refused = someone.execute(sqlx::raw_sql(use_it)).await.unwrap_err();
+        let code = refused
+            .as_database_error()
+            .and_then(|it| it.code())
+            .unwrap()
+            .into_owned();
+        assert_eq!(code, "55P03", "{refused}");
+        someone.close().await.unwrap();
+        it.lets_go().await;
     };
-    let (_, last) = said.split_once("NÃO APAGUE ESTAS").unwrap();
-    let (kept, deleted) = last.split_once("dropdb").unwrap();
+    let (result, ()) = tokio::join!(it.run(COPY), change);
+    assert!(matches!(result, Ok(Tried::Install(_))), "{result:?}");
+    assert!(it.is_updated(COPY).await);
+}
+
+/// Without it nothing else changes, and all of the update is one transaction.
+#[tokio::test]
+async fn an_extension_that_is_refused_undoes_nothing() {
+    let it = Trying::new().await;
+    it.copy_to(COPY).await;
+    let refuse = "create function refuse_it() returns event_trigger language plpgsql as $$ begin
+            raise exception 'not here';
+        end $$;
+        create event trigger refuse_it on ddl_command_start when tag in ('CREATE EXTENSION') execute function refuse_it()";
+    it.change(COPY, refuse).await;
+    it.installs(COPY).await;
+    assert!(it.is_updated(COPY).await);
+}
+
+/// `serve` refuses it, and this has no password to try it with.
+#[tokio::test]
+async fn an_account_with_too_many_privileges_is_not_right() {
+    let it = Trying::new().await;
+    it.copy_to(COPY).await;
+    it.installs(COPY).await;
+    it.machine
+        .admin("alter role open_fatura_app bypassrls")
+        .await;
+    let reason = it.run(COPY).await.unwrap_err();
     assert!(
-        kept.contains(&format!("{COPY}: é a base de dados verdadeira")),
-        "{said}"
+        reason.contains("open_fatura_app tem privilégios a mais"),
+        "{reason}"
     );
-    assert_eq!(deleted.trim(), second, "{said}");
 }
 
 /// The first copy takes long, and meanwhile someone gives the name of the second one to the real one.
@@ -382,22 +486,15 @@ async fn a_name_that_changes_meanwhile_is_not_followed() {
     it.copy_to(COPY).await;
     it.copy_to(&second).await;
     it.machine.empty(REAL).await;
-    let postgres = &it.machine.server.place.postgres;
-    let mut holder = postgres.connect_to(COPY, ADMIN).await;
-    let hold = "begin; lock table _sqlx_migrations";
-    holder.execute(hold).await.unwrap();
+    it.holds(COPY).await;
     let change = async {
-        let waiting = "select exists (select from pg_stat_activity
-            where datname = 'ensaio' and usename = 'open_fatura_owner' and wait_event_type = 'Lock')";
-        while !it.get::<bool>("postgres", waiting).await {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        it.is_held().await;
         for (from, to) in [(&*second, "de_lado"), (REAL, &second)] {
             it.machine.empty(from).await;
             let rename = format!("alter database {from} rename to {to}");
             it.machine.admin(&rename).await;
         }
-        holder.execute("commit").await.unwrap();
+        it.lets_go().await;
     };
     let (result, ()) = tokio::join!(it.run(COPY), change);
     let reason = result.unwrap_err();

@@ -17,7 +17,7 @@ use open_fatura_servidor_protocol::signing::SignRequest;
 use open_fatura_testes::Signer;
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
-use sqlx::{AssertSqlSafe, Executor, Row, SqlSafeStr};
+use sqlx::{AssertSqlSafe, Connection, Executor, Row, SqlSafeStr};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -423,17 +423,23 @@ async fn a_document_of_every_version_reads_the_same() {
 
 #[tokio::test]
 async fn documents_from_before_cancelling_are_still_intact() {
-    documents_are_still_intact(2, "Loja 😀").await;
+    documents_are_still_intact(2, "Loja 😀", false).await;
+}
+
+/// As `try-update` does in a copy, so that nobody puts it to use between two migrations.
+#[tokio::test]
+async fn every_migration_also_runs_in_one_transaction() {
+    documents_are_still_intact(3, "Loja 😀", true).await;
 }
 
 #[tokio::test]
 async fn documents_from_before_notes_are_still_intact() {
-    documents_are_still_intact(3, "   ").await;
+    documents_are_still_intact(3, "   ", false).await;
 }
 
 #[tokio::test]
 async fn documents_from_before_corrections_of_vat_are_still_intact() {
-    documents_are_still_intact(4, "北京公司").await;
+    documents_are_still_intact(4, "北京公司", false).await;
 }
 
 /// Drafts are only checked when they are issued, so there may be some that couldn't be saved today.
@@ -499,7 +505,7 @@ async fn drafts_from_before_their_checks_can_be_corrected() {
 
 #[tokio::test]
 async fn documents_from_before_people_signed_in_are_still_intact() {
-    documents_are_still_intact(6, "Loja 😀").await;
+    documents_are_still_intact(6, "Loja 😀", false).await;
 }
 
 /// People who were already signed in go on with the drafts that they had, and whoever was invited still comes in.
@@ -750,7 +756,7 @@ fn sha256(text: &str) -> String {
 
 /// The name and the NIF of the customer, the unit and a description are ones that can't be issued any more, because their PDF would
 /// have an empty box or nothing at all. A note has to copy them from its invoice.
-async fn documents_are_still_intact(migrations: usize, name: &str) {
+async fn documents_are_still_intact(migrations: usize, name: &str, at_once: bool) {
     let server = Server::empty().await;
     first_tables(&server, migrations).await;
     let signing = Signing::start(&server);
@@ -870,7 +876,17 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     }
 
     let mut owner = server.connect(OWNER).await;
-    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    if at_once {
+        let mut tx = owner.begin().await.unwrap();
+        tx.execute("set constraints all immediate").await.unwrap();
+        open_fatura_servidor::migrate_copy(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+        // Or it would be a copy, where nobody can issue.
+        let use_it = "select know_this_database()";
+        owner.execute(use_it).await.unwrap();
+    } else {
+        open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    }
     owner.execute("analyze").await.unwrap();
     // The ones that have no sheet, and no other after them.
     let mut admin = server.connect(ADMIN).await;
