@@ -1189,7 +1189,7 @@ export const pt = {
       },
       kept: {
         title: 'Enquanto o cliente o tiver, não se pode anular',
-        data: 'Peça-lhe que o devolva ou apague, e anule só depois. Foi por email? Basta que o apague e lho confirme.',
+        data: 'Peça-lhe que o devolva ou apague, e anule só depois. Foi por email? Peça-lhe que o apague e lho confirme por escrito. Se tiver dúvidas, fale com o contabilista.',
         /** There is no sale to invoice again. */
         mistake: 'Peça-lhe que o devolva ou apague, e depois anule. Se não der, fale com o contabilista antes de fazer outra coisa. Pergunte se pode creditar tudo.',
         exemption: 'Peça-lhe que o devolva ou apague. Depois anule, e faça outra com o motivo certo. Se não der, fale com o contabilista antes de fazer outra coisa. Pergunte se pode creditar tudo e faturar de novo.',
