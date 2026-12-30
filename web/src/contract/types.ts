@@ -233,6 +233,11 @@ export type Company = {
    * before counts.
    */
   equity_due: boolean,
+  /**
+   * `particulars` as they will be on paper, once the documents are of the company. The ones for training never have
+   * them: their header is of who makes the program.
+   */
+  lines: CompanyLines,
   cash_vat: boolean,
   /**
    * Of whoever is asking.
@@ -266,6 +271,20 @@ export type CompanyKind = "sole_trader"
   | "cooperative"
   | "foreign_branch"
   | "other_entity";
+
+/**
+ * The screen shows them as they are, and never writes its own.
+ */
+export type CompanyLines = {
+  /**
+   * Under the NIF, on every page. `null` if there is nothing to say.
+   */
+  company: string | null,
+  /**
+   * At the end, each one in all the width of the paper.
+   */
+  registrations: Array<string>,
+};
 
 /**
  * What is left to correct in an invoice, after the notes that still count.

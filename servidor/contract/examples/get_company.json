@@ -22,8 +22,8 @@
     "particulars": {
       "kind": "limited_by_quotas",
       "registry": "Porto",
-      "capital": "5000.00",
-      "paid_in": "2500.00",
+      "capital": "7500.00",
+      "paid_in": "6000.00",
       "equity": {
         "half_or_less": "1200.00"
       },
@@ -43,6 +43,13 @@
       ]
     },
     "equity_due": false,
+    "lines": {
+      "company": "Sociedade por quotas · Conservatória do Registo Comercial: Porto · Matrícula e NIPC: 599999993 · Capital social 7 500,00 €, realizado 6 000,00 € · Capital próprio 1 200,00 €",
+      "registrations": [
+        "Número de registo de produtor: embalagens PT01000000",
+        "Alvará ou certificado de construção n.º 12345"
+      ]
+    },
     "cash_vat": false,
     "role": "admin",
     "stopped": false,

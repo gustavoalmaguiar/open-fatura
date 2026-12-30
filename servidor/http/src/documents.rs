@@ -43,6 +43,10 @@ pub(crate) async fn get_company(access: &Access, asked: &Asked) -> Result<Answer
         time_zone: company.time_zone,
         particulars: shown_particulars(company.particulars)?,
         equity_due: company.equity_due,
+        lines: contract::CompanyLines {
+            company: company.lines.company,
+            registrations: company.lines.registrations,
+        },
         cash_vat: company.cash_vat,
         role: role(company.role),
         stopped: company.stopped,
