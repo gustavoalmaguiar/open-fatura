@@ -308,6 +308,55 @@ async fn slow_printing_stops_nobody_with_another_machine() {
     );
 }
 
+/// Such as a `psql` that someone left open. Whoever updates the tables would only see that nothing happens.
+#[tokio::test]
+async fn a_command_that_waits_for_another_connection_says_so() {
+    let place = Place::new().await;
+    let told = std::cell::RefCell::new(Vec::new());
+    let tell = |what: &str| told.borrow_mut().push(what.to_string());
+    let database = &place.outside.database;
+    // Of another installation in the same server. Nobody here can do anything about it.
+    place.postgres.another_database("open_fatura_teste").await;
+    let looking = "begin; select count(*) from companies";
+    let change = "alter table companies add column something integer";
+    let mut other = place.postgres.connect_to("open_fatura_teste", ADMIN).await;
+    other.execute(looking).await.unwrap();
+    let mut theirs = place.postgres.connect_to("open_fatura_teste", OWNER).await;
+    let doing = async {
+        tokio::select! {
+            _ = theirs.execute(change) => panic!("nobody let go of the table"),
+            () = sleep(20 * SHORT) => {}
+        }
+    };
+    crate::services::tell_if_stuck(database, SHORT, doing, tell).await;
+    assert_eq!(*told.borrow(), Vec::<String>::new());
+    let mut forgotten = place.postgres.connect(ADMIN).await;
+    let process: i32 = sqlx::query_scalar("select pg_backend_pid()")
+        .fetch_one(&mut forgotten)
+        .await
+        .unwrap();
+    forgotten.execute(looking).await.unwrap();
+    let mut owner = place.postgres.connect(OWNER).await;
+    let doing = owner.execute(change);
+    let waiting = crate::services::tell_if_stuck(database, SHORT, doing, tell);
+    let (done, ()) = tokio::join!(waiting, async {
+        sleep(20 * SHORT).await;
+        // Once, however long it takes.
+        assert_eq!(told.borrow().len(), 1);
+        forgotten.execute("commit").await.unwrap();
+    });
+    done.unwrap();
+    let told = told.borrow();
+    for expected in [
+        "open_fatura",
+        &format!("pid = {process}"),
+        "continua sozinho",
+        "nunca acabe com a ligação",
+    ] {
+        assert!(told[0].contains(expected), "{}", told[0]);
+    }
+}
+
 /// It stops after the command began, and whoever is looking at it knows what it waits for.
 #[tokio::test]
 async fn a_command_that_waits_for_the_other_machine_says_so() {

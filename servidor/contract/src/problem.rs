@@ -422,6 +422,8 @@ field_codes! {
     // Only in the particulars of a company.
     /// This kind of company doesn't have it.
     NotOfThisKind "Este tipo de empresa não tem este dado. Deixe-o em branco.",
+    /// With more than two decimals, or with more digits than what is kept.
+    NotAnAmount "Escreva um valor em euros, com duas casas decimais no máximo e até 13 algarismos antes delas.",
     /// More than the capital.
     MoreThanCapital "Não pode ser mais do que o capital social. Corrija um dos dois.",
     /// Someone answered that it's half of the capital or less.

@@ -5,6 +5,7 @@
 use crate::answer::{Failure, busy};
 use crate::companies::{Said, Wrong};
 use crate::config::{Database, Outside};
+use crate::databases::is_one_of_ours;
 use crate::keys::{NOTHING_TO_COMPARE, TO_CONFIRM};
 use crate::log::{self, Cause};
 use crate::people::cause;
@@ -567,8 +568,33 @@ pub(crate) async fn has_copy(owner: &mut PgConnection) -> Result<(), String> {
     }
 }
 
-/// Does something for whoever installs the program, and says it if the other machine stops half way: Postgres waits, and
-/// they would see nothing.
+/// Which database of this installation a command of ours is waiting in, and for which process of Postgres. Someone else holds
+/// what it needs. The account of the tables only sees its own commands, and who they wait for. The commands of other
+/// installations in the same server use the same account.
+async fn waits_for(owner: &mut PgConnection, database: &Database) -> Option<(String, i32)> {
+    let waiting = "select a.datname, b.pid
+        from pg_stat_activity a cross join unnest(pg_blocking_pids(a.pid)) b(pid)
+        where a.usename = current_user and a.datname is not null order by 1, 2";
+    let waiting: Vec<(String, i32)> = sqlx::query_as(waiting).fetch_all(owner).await.ok()?;
+    let mut waiting = waiting.into_iter();
+    waiting.find(|(name, _)| is_one_of_ours(database, &database.named(name)))
+}
+
+/// How to see who holds something in a database, and what to do about each one. The program can be in the middle of an update,
+/// so nobody is told to end its connection.
+fn who_it_is(name: &str, which: &str, process: &str) -> String {
+    format!(
+        "Como administrador do Postgres, veja quem é e desde quando:\n  \
+         psql -d {name} -c \"select pid, application_name, backend_start, state from pg_stat_activity where {which}\"\n\
+         Se for open-fatura, nunca acabe com a ligação: se for outro comando a trabalhar, espere que acabe, e se for o \
+         serve, que ficou por parar, pare o programa. Se for uma cópia de segurança a correr, como o pg_dump, espere que \
+         acabe. Se for uma ligação esquecida, como um psql, feche-a, ou acabe só com essa: \
+         select pg_terminate_backend({process})."
+    )
+}
+
+/// Does something for whoever installs the program, and says it if it waits for someone, or if the other machine stops half
+/// way: Postgres waits too, and they would see nothing.
 pub(crate) async fn tell_if_stuck<T>(
     database: &Database,
     every: Duration,
@@ -576,12 +602,22 @@ pub(crate) async fn tell_if_stuck<T>(
     tell: impl Fn(&str),
 ) -> T {
     let watching = async {
+        let mut said = None;
         loop {
             sleep(every).await;
-            if let Ok(mut owner) = owner_of_any(&database.named(COMMON)).await
-                && has_copy(&mut owner).await.is_err()
-            {
+            let Ok(mut owner) = owner_of_any(&database.named(COMMON)).await else {
+                continue;
+            };
+            if has_copy(&mut owner).await.is_err() {
                 break;
+            }
+            let waiting = waits_for(&mut owner, database).await;
+            if let Some((name, process)) = waiting.filter(|it| said.as_ref() != Some(it)) {
+                tell(&format!(
+                    "À espera de outra ligação à base de dados {name}. Quando ela acabar, este comando continua sozinho. {}",
+                    who_it_is(&name, &format!("pid = {process}"), &process.to_string())
+                ));
+                said = Some((name, process));
             }
         }
         tell(
@@ -597,14 +633,16 @@ pub(crate) async fn tell_if_stuck<T>(
     }
 }
 
-/// Creates or updates the tables, with the account that owns them.
-pub(crate) async fn update(database: &Database) -> Result<(), String> {
+/// Creates or updates the tables, with the account that owns them. Gives whether they already were of this version.
+pub(crate) async fn update(database: &Database) -> Result<bool, String> {
     let mut owner = connect(database, OWNER, Patience::Little).await?;
     has_copy(&mut owner).await?;
     check_encoding(&mut owner, OWNER).await?;
+    let already = is_migrated(&mut owner).await;
+    let already = already.map_err(|error| refused(&error, OWNER))?;
     not_updated(migrate(&mut owner).await)?;
     say_what_is_missing(&mut owner, database).await;
-    Ok(())
+    Ok(already)
 }
 
 /// Without asking if the tables are of this version: a copy can be older.
@@ -625,13 +663,13 @@ pub(crate) async fn update_copy(copy: &Database) -> Result<(), String> {
     {
         let name = copy.name();
         return Err(format!(
-            "Não se perdeu nada. Há alguém ligado à cópia {name}, que não deixa mudar uma tabela. Como administrador, \
-             veja quem é e desde quando:\n  \
-             psql -d {name} -c \"select pid, application_name, backend_start, state from pg_stat_activity where datname = \
-             '{name}' and pid <> pg_backend_pid()\"\n\
-             Se for open-fatura, pare o programa, e não a ligação. Se for uma cópia de segurança a correr, como o \
-             pg_dump, espere que acabe. Se for uma ligação esquecida, como \
-             um psql, feche-a, ou acabe só com essa: select pg_terminate_backend(<pid>). Depois corra este comando outra vez."
+            "Não se perdeu nada. Há alguém ligado à cópia {name}, que não deixa mudar uma tabela. {}\n\
+             Depois corra este comando outra vez.",
+            who_it_is(
+                name,
+                &format!("datname = '{name}' and pid <> pg_backend_pid()"),
+                "<pid>"
+            )
         ));
     }
     not_updated(updated)?;

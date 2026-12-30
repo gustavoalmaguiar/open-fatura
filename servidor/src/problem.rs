@@ -226,6 +226,7 @@ pub enum ProblemCode {
     // In the particulars of a company.
     /// This kind of company doesn't have it.
     NotOfThisKind,
+    NotAnAmount,
     MoreThanCapital,
     /// Someone answered that it's half of the capital or less.
     MoreThanHalfCapital,
@@ -327,6 +328,7 @@ impl ProblemCode {
             Self::RepeatedPayment => "repeated_payment",
             Self::LargeSaleInCash => "large_sale_in_cash",
             Self::NotOfThisKind => "not_of_this_kind",
+            Self::NotAnAmount => "not_an_amount",
             Self::MoreThanCapital => "more_than_capital",
             Self::MoreThanHalfCapital => "more_than_half_capital",
             Self::CapitalChanged => "capital_changed",
@@ -436,6 +438,7 @@ impl fmt::Display for ProblemCode {
             }
             Self::LargeSaleInCash => "the sale is of 3000 euros or more, and a part was in cash",
             Self::NotOfThisKind => "this kind of company doesn't have it",
+            Self::NotAnAmount => "it isn't an amount in euros and cents, or it's too large",
             Self::MoreThanCapital => "it's more than the capital",
             Self::MoreThanHalfCapital => "it's more than half of the capital",
             Self::CapitalChanged => "the capital changed, and this has to be answered again",

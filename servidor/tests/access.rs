@@ -1545,11 +1545,11 @@ async fn what_is_wrong_in_the_particulars_says_where_it_is() {
         (with(&|it| it.capital = some("1,5")), "capital invalid"),
         (
             with(&|it| it.capital = some("5000.001")),
-            "capital too_precise",
+            "capital not_an_amount",
         ),
         (
             with(&|it| it.capital = some("10000000000000")),
-            "capital too_precise",
+            "capital not_an_amount",
         ),
         (with(&|it| it.capital = None), "capital required"),
         (
