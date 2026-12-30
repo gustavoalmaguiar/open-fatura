@@ -68,7 +68,7 @@ pub struct OpenSeries {
 pub struct ShownDocument {
     pub issued: Issued,
     pub training: bool,
-    /// Someone already asked for the PDF, so the next one won't be the original.
+    /// The original already left, as a PDF or by email, so the next one won't be the original.
     pub original_printed: bool,
     /// What a receipt can still have. `None`, like the next one, in credit notes and in what was cancelled:
     /// nobody pays those.

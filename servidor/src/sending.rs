@@ -121,8 +121,9 @@ pub struct NextEmail {
     pub is_test: bool,
     /// Of the email of the customer.
     pub revision: i64,
-    /// Nothing ever went to this customer at this address. It isn't in the fingerprint: it asks for a confirmation of its own,
-    /// and the first invoice that goes would make whoever has the others open look at them again.
+    /// Nothing went to this customer at this address since the last mistake, if there was one. It isn't in the fingerprint: it
+    /// asks for a confirmation of its own, and the first invoice that goes would make whoever has the others open look at them
+    /// again.
     #[serde(skip)]
     pub is_new_address: bool,
     pub is_original: bool,
@@ -218,6 +219,13 @@ pub struct SendRequest<'a> {
     pub seen: &'a str,
     /// The person said that the address is right. Only needed with [`NextEmail::is_new_address`].
     pub address_confirmed: bool,
+}
+
+impl SendRequest<'_> {
+    /// Whether someone still has to say that the address is right.
+    fn needs_confirmation(&self, next: Option<&NextEmail>) -> bool {
+        !self.address_confirmed && next.is_none_or(|it| it.is_new_address)
+    }
 }
 
 /// What comes before the message leaves.
@@ -546,7 +554,8 @@ impl Issuer {
             let (Some(next), Some(mailer)) = (seen.next, mailer) else {
                 return Err(IssueError::CannotEmail(seen.problems));
             };
-            if next.is_new_address && !request.address_confirmed {
+            // Before drawing anything, because it would be for nothing.
+            if request.needs_confirmation(Some(&next)) {
                 return Err(IssueError::AddressNotConfirmed);
             }
             tx.commit().await?;
@@ -573,8 +582,7 @@ impl Issuer {
             }
             // It isn't in the fingerprint, and someone may have said in the meantime that another document went to the wrong
             // person there.
-            let is_new_address = again.next.as_ref().is_none_or(|it| it.is_new_address);
-            if is_new_address && !request.address_confirmed {
+            if request.needs_confirmation(again.next.as_ref()) {
                 return Err(IssueError::AddressNotConfirmed);
             }
             // The database looks at all of it again, and nobody changes what the customer agreed to in the meantime.

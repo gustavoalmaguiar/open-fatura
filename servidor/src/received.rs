@@ -20,7 +20,7 @@ pub struct ShownReceipt {
     pub issued: IssuedReceipt,
     pub totals: ReceiptTotals,
     pub training: bool,
-    /// Someone already asked for the PDF, so the next one won't be the original.
+    /// The original already left, as a PDF or by email, so the next one won't be the original.
     pub original_printed: bool,
 }
 

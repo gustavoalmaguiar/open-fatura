@@ -28,12 +28,14 @@ use axum::body::{Body, Bytes, HttpBody, to_bytes};
 use axum::http::{Request as HttpRequest, StatusCode};
 use axum::routing::get;
 use common::{Company, Signing};
+use connected::at_the_lock;
 use hyper::body::Frame;
 use open_fatura_servidor::{Producer, Session};
 use open_fatura_servidor_contract::{
     COMMON_ERRORS, Code, Contact, Method, Problem, Request, SavedDraft, WITHHOLDING_LAWS,
 };
 use serde_json::{Value, json};
+use sqlx::postgres::PgConnection;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 use std::fs;
@@ -99,6 +101,23 @@ impl Place {
         let place = Arc::new(Self::new().await);
         *shared = Arc::downgrade(&place);
         place
+    }
+}
+
+/// Until this many others wait for what `holding` has. After some time instead, a slow computer would go on before anyone got
+/// there.
+async fn until_they_wait(holding: &mut PgConnection, how_many: i64) {
+    let limit = Instant::now() + 3 * LONG;
+    loop {
+        let there = at_the_lock(holding).await;
+        if there >= how_many {
+            return;
+        }
+        assert!(
+            Instant::now() < limit,
+            "only {there} of the {how_many} are at the lock, and each one gives up after 10 seconds"
+        );
+        sleep(SHORT / 10).await;
     }
 }
 

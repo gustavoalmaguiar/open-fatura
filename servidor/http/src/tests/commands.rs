@@ -1130,7 +1130,7 @@ async fn a_lost_connection_says_to_ask_again() {
     let lock = "begin; lock table audit_log in access exclusive mode";
     admin.execute(lock).await.unwrap();
     let cut = async {
-        sleep(5 * SHORT).await;
+        until_they_wait(&mut admin, 1).await;
         let cut = "select pg_terminate_backend(pid) from pg_stat_activity
             where usename = 'open_fatura_owner'";
         admin.execute(cut).await.unwrap();

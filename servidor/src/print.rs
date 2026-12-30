@@ -19,6 +19,7 @@ use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -106,6 +107,32 @@ pub struct Printed {
     pub is_original: bool,
 }
 
+/// Why there is no PDF.
+#[derive(Debug)]
+pub enum PrintError<E> {
+    Issue(IssueError),
+    /// What whoever gives the places said. Nothing was done.
+    NoPlace(E),
+}
+
+impl<E> From<IssueError> for PrintError<E> {
+    fn from(error: IssueError) -> Self {
+        Self::Issue(error)
+    }
+}
+
+/// For whoever has all the connections that it needs.
+async fn always() -> Result<(), Infallible> {
+    Ok(())
+}
+
+fn only_issuing(error: PrintError<Infallible>) -> IssueError {
+    match error {
+        PrintError::Issue(error) => error,
+        PrintError::NoPlace(never) => match never {},
+    }
+}
+
 impl PrintingProgram {
     /// Waits for its turn, and then for the program.
     pub(crate) async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
@@ -188,7 +215,8 @@ impl Issuer {
         program: &PrintingProgram,
         request: PrintRequest<'_>,
     ) -> Result<Printed, IssueError> {
-        self.print_one(program, request, Kind::Document).await
+        let printed = self.print_with(program, request, always).await;
+        printed.map_err(only_issuing)
     }
 
     /// The same for a receipt.
@@ -197,52 +225,104 @@ impl Issuer {
         program: &PrintingProgram,
         request: PrintRequest<'_>,
     ) -> Result<Printed, IssueError> {
-        self.print_one(program, request, Kind::Receipt).await
+        let printed = self.print_receipt_with(program, request, always).await;
+        printed.map_err(only_issuing)
     }
 
-    async fn print_one(
+    /// As [`Self::print`], for whoever has few connections. It asks for a place with `place` each time that it needs one, and
+    /// not while the program draws, which can take seconds.
+    pub async fn print_with<F, G, E>(
+        &self,
+        program: &PrintingProgram,
+        request: PrintRequest<'_>,
+        place: impl Fn() -> F,
+    ) -> Result<Printed, PrintError<E>>
+    where
+        F: Future<Output = Result<G, E>>,
+    {
+        self.print_one(program, request, Kind::Document, place)
+            .await
+    }
+
+    /// The same for a receipt.
+    pub async fn print_receipt_with<F, G, E>(
+        &self,
+        program: &PrintingProgram,
+        request: PrintRequest<'_>,
+        place: impl Fn() -> F,
+    ) -> Result<Printed, PrintError<E>>
+    where
+        F: Future<Output = Result<G, E>>,
+    {
+        self.print_one(program, request, Kind::Receipt, place).await
+    }
+
+    async fn print_one<F, G, E>(
         &self,
         program: &PrintingProgram,
         request: PrintRequest<'_>,
         kind: Kind,
-    ) -> Result<Printed, IssueError> {
+        place: impl Fn() -> F,
+    ) -> Result<Printed, PrintError<E>>
+    where
+        F: Future<Output = Result<G, E>>,
+    {
         loop {
             // Nothing is locked while the program runs. It can take seconds, and someone may want to
             // cancel the document or correct it.
-            let (tx, seen) = self.look(request, kind).await?;
-            tx.commit().await?;
+            let seen = {
+                // Reading it locks it for a moment, and Postgres also waits for the other machine to have that.
+                let _place = place().await.map_err(PrintError::NoPlace)?;
+                let (tx, seen) = self.look(request, kind).await?;
+                tx.commit().await.map_err(IssueError::from)?;
+                seen
+            };
             let pdf = program
                 .run(&seen.sheet()?)
                 .await
                 .map_err(IssueError::Printing)?;
-            let (mut tx, now) = self.look(request, kind).await?;
-            if !now.is_like(&seen) {
-                // In the meantime someone else got the original, or cancelled the document. This PDF
-                // doesn't say so, and is never given to anyone. Each of them happens only once.
-                continue;
+            let _place = place().await.map_err(PrintError::NoPlace)?;
+            // In the meantime someone else may have got the original, or cancelled the document. Then this PDF
+            // doesn't say so, and is never given to anyone. Each of them happens only once.
+            if let Some(printed) = self.give(request, kind, &seen, pdf).await? {
+                return Ok(printed);
             }
-            if now.is_original {
-                sqlx::query(
-                    "insert into audit_log (company_id, user_code, action, details)
-                     values ($1, $2, $4, jsonb_build_object('document_id', $3))",
-                )
-                .bind(request.company)
-                .bind(&now.user_code)
-                .bind(request.document)
-                .bind(match kind {
-                    Kind::Document => "printed the original",
-                    Kind::Receipt => "printed the original receipt",
-                })
-                .execute(&mut *tx)
-                .await?;
-            }
-            tx.commit().await?;
-            return Ok(Printed {
-                document_number: now.paper.number().into(),
-                pdf,
-                is_original: now.is_original,
-            });
         }
+    }
+
+    /// Writes down that the original left. `None` if the document is no longer what the PDF says.
+    async fn give(
+        &self,
+        request: PrintRequest<'_>,
+        kind: Kind,
+        seen: &Seen,
+        pdf: Vec<u8>,
+    ) -> Result<Option<Printed>, IssueError> {
+        let (mut tx, now) = self.look(request, kind).await?;
+        if !now.is_like(seen) {
+            return Ok(None);
+        }
+        if now.is_original {
+            sqlx::query(
+                "insert into audit_log (company_id, user_code, action, details)
+                 values ($1, $2, $4, jsonb_build_object('document_id', $3))",
+            )
+            .bind(request.company)
+            .bind(&now.user_code)
+            .bind(request.document)
+            .bind(match kind {
+                Kind::Document => "printed the original",
+                Kind::Receipt => "printed the original receipt",
+            })
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(Some(Printed {
+            document_number: now.paper.number().into(),
+            pdf,
+            is_original: now.is_original,
+        }))
     }
 
     /// Reads a document to print it, and checks that it's as it was issued. It stays locked until the

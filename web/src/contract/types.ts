@@ -645,7 +645,7 @@ export type Document = {
    */
   cancellation: Cancellation | null,
   /**
-   * Someone already asked for the PDF, so the next one won't be the original.
+   * The original already left, as a PDF or by email, so the next one won't be the original.
    */
   original_printed: boolean,
 };
@@ -1770,8 +1770,8 @@ export type NextEmail = {
    */
   revision: number,
   /**
-   * Nothing was ever sent to this customer at this address, so whoever sends it has to say that it's right. The only thing
-   * here that isn't in the fingerprint.
+   * Nothing was ever sent to this customer at this address, or someone said since then that it was a mistake. So whoever
+   * sends it has to say that it's right. The only thing here that isn't in the fingerprint.
    */
   is_new_address: boolean,
   /**
@@ -2322,7 +2322,7 @@ export type Receipt = {
    */
   cancellation: Cancellation | null,
   /**
-   * Someone already asked for the PDF, so the next one won't be the original.
+   * The original already left, as a PDF or by email, so the next one won't be the original.
    */
   original_printed: boolean,
 };

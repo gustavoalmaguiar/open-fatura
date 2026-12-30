@@ -280,8 +280,8 @@ impl Services {
         Ok(place)
     }
 
-    /// For whoever still has something to save after it can't be refused any more, as when a message left. It's kept from
-    /// before that until everything is saved, and only when `save` would also ask for one.
+    /// For whoever knows better than `save` when it needs one: a message that left still has something to save, and printing
+    /// needs none while it draws. Only when `save` would also ask for one.
     pub async fn keep_a_place(&self) -> Result<Option<SemaphorePermit<'_>>, Failure> {
         if self.waits_for_a_copy().await? {
             return self.place_to_save().await.map(Some);
@@ -292,7 +292,8 @@ impl Services {
     /// Does something that saves. If Postgres waits for another machine, and it stops, never for long: only some companies
     /// can be open, and the others need the place. Postgres still waits, and ends it when that machine comes back.
     ///
-    /// Then what `holds` a connection until the end leaves one for whoever only looks. Printing holds none while it draws.
+    /// Then what `holds` a connection until the end leaves one for whoever only looks. Printing holds none while it draws, so
+    /// it asks for its own places (`keep_a_place`).
     pub async fn save<T>(
         &self,
         holds: bool,

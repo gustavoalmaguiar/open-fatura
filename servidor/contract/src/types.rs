@@ -840,8 +840,8 @@ pub struct NextEmail {
     pub is_test: bool,
     /// Of the email of the customer, as in `CustomerEmail`.
     pub revision: i64,
-    /// Nothing was ever sent to this customer at this address, so whoever sends it has to say that it's right. The only thing
-    /// here that isn't in the fingerprint.
+    /// Nothing was ever sent to this customer at this address, or someone said since then that it was a mistake. So whoever
+    /// sends it has to say that it's right. The only thing here that isn't in the fingerprint.
     pub is_new_address: bool,
     /// Whether the PDF would be the original. If not, it says that it's a second copy.
     pub is_original: bool,
@@ -1975,7 +1975,7 @@ pub struct Document {
     pub waives_withholding: bool,
     /// `null` if it still counts. Whoever shows a cancelled one has to say so.
     pub cancellation: Option<Cancellation>,
-    /// Someone already asked for the PDF, so the next one won't be the original.
+    /// The original already left, as a PDF or by email, so the next one won't be the original.
     pub original_printed: bool,
 }
 
@@ -2555,7 +2555,7 @@ pub struct Receipt {
     pub totals: ReceiptTotals,
     /// `null` if it still counts. Whoever shows a cancelled one has to say so.
     pub cancellation: Option<Cancellation>,
-    /// Someone already asked for the PDF, so the next one won't be the original.
+    /// The original already left, as a PDF or by email, so the next one won't be the original.
     pub original_printed: bool,
 }
 

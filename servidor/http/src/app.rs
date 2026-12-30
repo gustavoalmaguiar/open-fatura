@@ -382,12 +382,7 @@ async fn answer(
     // Again, because nobody kept them while the body was getting here.
     let services = companies.of(asked.company()?).await;
     let services = &services.map_err(signed_out_of_nowhere)?;
-    let Services {
-        access,
-        issuer,
-        printing,
-        ..
-    } = &**services;
+    let Services { access, issuer, .. } = &**services;
     let mailer = companies.mailer();
     let post = (mailer, mailing);
     // Away from the stack, because it has room for the largest request and is moved some times until it starts.
@@ -437,7 +432,7 @@ async fn answer(
             Request::IssueDraft => drafts::issue_draft(issuer, &asked).await,
             Request::ListDocuments => documents::list_documents(issuer, &asked).await,
             Request::GetDocument => documents::get_document(issuer, &asked).await,
-            Request::PrintDocument => documents::print_document(issuer, printing, &asked).await,
+            Request::PrintDocument => documents::print_document(services, &asked).await,
             Request::GetDocumentEmails => {
                 sending::get_document_emails(issuer, mailer, &asked).await
             }
@@ -460,7 +455,7 @@ async fn answer(
             Request::ListOutstanding => receipts::list_outstanding(issuer, &asked).await,
             Request::CheckReplacement => replacements::check_replacement(issuer, &asked).await,
             Request::IssueReplacement => replacements::issue_replacement(issuer, &asked).await,
-            Request::PrintReceipt => documents::print_receipt(issuer, printing, &asked).await,
+            Request::PrintReceipt => documents::print_receipt(services, &asked).await,
         }
     });
     match request.spec().effect {

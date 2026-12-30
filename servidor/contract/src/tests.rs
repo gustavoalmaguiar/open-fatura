@@ -944,6 +944,76 @@ fn an_unknown_choice_does_not_come_back() {
     assert_eq!(problem.errors[0].line, Some(2));
 }
 
+/// The body that a command of the guide sends, with an identifier in the place of each variable, such as `'$SERIE'`. The ones
+/// with `--data @-` get it from the `printf` of the line before.
+fn sent_by(command: &str, before: &str) -> Option<String> {
+    let (_, data) = command.split_once(" --data ")?;
+    if data.starts_with("@-") {
+        return Some(before.split('\'').nth(1)?.replace("%s", "abcd"));
+    }
+    let parts = data.split('\'').map(|part| match part.starts_with('$') {
+        true => "01980000-0000-7000-a000-000000000001",
+        false => part,
+    });
+    Some(parts.collect())
+}
+
+/// Whoever installs the program writes these commands one by one. The workflow that follows the whole guide takes many
+/// minutes to find the same. This doesn't check the headers nor the quotes.
+#[test]
+fn the_guide_sends_what_the_requests_take() {
+    let guide = fs::read_to_string(folder("../../docs/servidor-http.md")).unwrap();
+    let lines: Vec<_> = guide.lines().map(str::trim).collect();
+    let (mut tried, mut with_body) = (0, 0);
+    for (place, line) in lines.iter().enumerate() {
+        let is_command = line.starts_with("pede ") || line.starts_with("curl ");
+        let address = line.replace("$EMPRESA/", "http://localhost:8080/app/companies/$EMPRESA/");
+        let path = address.split_once("http://localhost:8080/");
+        let Some((_, path)) = path.filter(|_| is_command) else {
+            continue;
+        };
+        let at = format!("docs/servidor-http.md:{}", place + 1);
+        let sent = sent_by(line, lines[place.saturating_sub(1)]);
+        let method = match line.split_once(" -X ") {
+            Some((_, rest)) => rest.split(' ').next().unwrap(),
+            None if sent.is_some() => "POST",
+            None => "GET",
+        };
+        let path = path.split([' ', '"', '?']).next().unwrap();
+        let path: Vec<_> = path.split('/').collect();
+        let is_it = |request: &&Request| {
+            let spec = request.spec();
+            let wanted: Vec<_> = spec.path[1..].split('/').collect();
+            let mut both = wanted.iter().zip(&path);
+            spec.method.name() == method
+                && wanted.len() == path.len()
+                && both.all(|(wanted, it)| {
+                    wanted == it || wanted.starts_with('{') && it.starts_with('$')
+                })
+        };
+        let request = Request::ALL.iter().find(is_it);
+        let request = request.unwrap_or_else(|| panic!("{at}: no request is {method} {path:?}"));
+        let body = request.types().body;
+        assert_eq!(
+            sent.is_none(),
+            body.is_nothing(),
+            "{at}: the body of {request:?}"
+        );
+        if let Some(sent) = sent {
+            let sent = serde_json::from_str(&sent).unwrap_or_else(|why| panic!("{at}: {why}"));
+            if (body.read)(&sent).is_err() {
+                // What people read doesn't say which field it is.
+                let why = (body.round_trip)(&sent).err().unwrap_or_default();
+                panic!("{at}: {request:?} doesn't take it: {why}");
+            }
+            with_body += 1;
+        }
+        tried += 1;
+    }
+    // If the guide writes them in another way, this has to follow it.
+    assert!(tried >= 11 && with_body >= 6, "{tried} {with_body}");
+}
+
 /// Only `null` means empty. A field that someone forgot could be an amount.
 #[test]
 fn every_field_of_every_body_has_to_be_there() {
