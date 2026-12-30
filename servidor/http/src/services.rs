@@ -142,7 +142,7 @@ impl Common {
         let works = timeout(CHECK_TAKES, self.try_out(place, patience)).await;
         let works = works.unwrap_or_else(|_| Err(TOO_SLOW.into()));
         let works = works.map_err(|reason| Wrong {
-            passes: [NOBODY_THERE, NOT_READY, TOO_SLOW].contains(&&*reason),
+            passes: [NOBODY_THERE, TOO_SLOW].contains(&&*reason) || reason.starts_with(NOT_READY),
             reason,
         });
         (works, self.said(place).await)
@@ -729,6 +729,16 @@ const NOBODY_THERE: &str = "Nada responde no endereço em OPEN_FATURA_DATABASE. 
 const NOT_READY: &str =
     "Ele responde, mas não aceita ligações. Pode estar a arrancar, a parar ou cheio.";
 
+/// With the code of the error, which says what was missing. Never its text, which can have what is in the tables.
+fn not_ready(error: &Error) -> String {
+    let code = error.as_database_error().and_then(|error| error.code());
+    let code = code.filter(|it| it.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    code.map_or_else(
+        || NOT_READY.into(),
+        |code| format!("{NOT_READY} O código do Postgres é {code}."),
+    )
+}
+
 pub(crate) async fn connect(
     database: &Database,
     account: &'static str,
@@ -748,8 +758,8 @@ pub(crate) async fn connect(
             return Err(refused(&error, account));
         }
         let reason = match error {
-            Error::Database(_) => NOT_READY,
-            _ => NOBODY_THERE,
+            Error::Database(_) => not_ready(&error),
+            _ => NOBODY_THERE.into(),
         };
         let is_enough = match patience {
             Patience::None => true,
@@ -757,11 +767,11 @@ pub(crate) async fn connect(
             Patience::Forever => false,
         };
         if is_enough {
-            return Err(reason.into());
+            return Err(reason);
         }
         if said.is_none_or(|said| said.elapsed() > SAY_AGAIN) {
             said = Some(Instant::now());
-            log::waiting(reason);
+            log::waiting(&reason);
         }
         sleep(BETWEEN_ATTEMPTS).await;
     }
@@ -843,7 +853,7 @@ pub(crate) const SETUP: &str = "psql -d postgres -f servidor/setup.sql";
 pub(crate) fn refused(error: &Error, account: &str) -> String {
     let code = error.as_database_error().and_then(|error| error.code());
     match (error, code.as_deref()) {
-        (error, _) if may_come_back(error) => NOT_READY.into(),
+        (error, _) if may_come_back(error) => not_ready(error),
         // The library refuses an account that gets around the protections.
         (Error::Configuration(_), _) => format!(
             "A conta {account} tem privilégios a mais, e contornava as proteções da base de dados. Tire-lhe \

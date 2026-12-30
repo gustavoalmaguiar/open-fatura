@@ -550,6 +550,32 @@ async fn the_log_says_which_company_stopped() {
     assert_eq!(log.matches(&expected).count(), 2, "{log}");
 }
 
+/// Whoever only has the log still knows what was missing.
+#[tokio::test]
+async fn the_log_says_the_code_of_a_busy_postgres() {
+    let place = Place::new().await;
+    let mut admin = place.postgres.connect(ADMIN).await;
+    let full = "alter role open_fatura_app connection limit 0;
+        alter role open_fatura_checks connection limit 0;
+        alter role open_fatura_owner connection limit 0";
+    admin.execute(full).await.unwrap();
+    let mut child = program().arg("serve").envs(place.variables()).spawn();
+    let child = child.as_mut().unwrap();
+    let mut said = String::new();
+    let mut log = BufReader::new(child.stderr.take().unwrap());
+    log.read_line(&mut said).unwrap();
+    let id = child.id().to_string();
+    let sent = Command::new("kill").args(["-TERM", &id]).status();
+    assert!(sent.unwrap().success());
+    assert!(child.wait().unwrap().success());
+    assert!(said.contains("À espera do Postgres."), "{said}");
+    assert!(
+        said.trim_end().ends_with("O código do Postgres é 53300."),
+        "{said}"
+    );
+    assert!(!said.contains("too many"), "{said}");
+}
+
 /// Nobody has to guess that the machine or the port are wrong.
 #[tokio::test]
 async fn nobody_waits_for_postgres_without_knowing() {

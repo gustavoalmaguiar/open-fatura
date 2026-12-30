@@ -4,7 +4,7 @@
 use super::common::{ADMIN, APP, CHECKS, OWNER};
 use super::*;
 use crate::config::Database;
-use crate::services::update;
+use crate::services::{Patience, connect, refused as told, update};
 use sqlx::{AssertSqlSafe, Executor};
 
 async fn refused(outside: Outside) -> String {
@@ -32,6 +32,30 @@ async fn the_tables_come_first() {
     assert!(reason.contains("open-fatura create-company"), "{reason}");
     common::Company::new(&postgres, 1).await;
     assert!(Companies::open(&outside, common::producer()).await.is_ok());
+}
+
+/// Its code says what was missing. The text can have what is in the tables, so nobody sees it.
+#[tokio::test]
+async fn whoever_is_refused_by_a_busy_postgres_knows_its_code() {
+    let place = Place::new().await;
+    let mut admin = place.postgres.connect(ADMIN).await;
+    // In the middle of something, and then before it.
+    let slow = "set statement_timeout = 1; select pg_sleep(9)";
+    let ended = admin.execute(slow).await.unwrap_err();
+    let ended = told(&ended, OWNER);
+    let full = format!("alter role {APP} connection limit 0");
+    admin.execute(AssertSqlSafe(full)).await.unwrap();
+    let full = connect(&place.outside.database, APP, Patience::None).await;
+    for (said, code) in [(ended, "57014"), (full.unwrap_err(), "53300")] {
+        let expected = format!("O código do Postgres é {code}.");
+        assert!(said.ends_with(&expected), "{said}");
+        for text in ["canceling", "too many", APP] {
+            assert!(!said.contains(text), "{said}");
+        }
+    }
+    // It said nothing, so there is no code.
+    let lost = told(&sqlx::Error::PoolTimedOut, APP);
+    assert!(!lost.contains("código"), "{lost}");
 }
 
 /// It would only say what the migration says, in English and with nothing to do about it.
