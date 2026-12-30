@@ -2178,6 +2178,8 @@ SABOTAGES = [
     ("the email stays in another change", "servidor/src/emails.rs", "and customer_id = $1 and lower(email) = lower($2)\"", "and customer_id = $1 and email = $2\"", ["--test", "emails"]),
     ("whoever only reads erases an email", "servidor/migrations/0096_customer_emails.sql", "create policy readers_dont_change on customer_emails as restrictive for update to open_fatura_app\n    using ((select may_write()));\n", "", ["--test", "protections"]),
     ("nobody counts the emails of another company", "servidor/migrations/0096_customer_emails.sql", "        union all select 'customer_emails', company_id from customer_emails\n", "", ["--test", "everything"]),
+    ("SAF-T with an old email", "servidor/src/saft.rs", "             order by e.customer_id, e.revision desc\n", "             order by e.customer_id, e.revision\n", ["--test", "saft"]),
+    ("SAF-T without the email that the program knows", "servidor/src/saft.rs", "                email: row.try_get(\"email\")?,", "                email: None,", ["--test", "saft"]),
     ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"last_restoration()\";", "const LAST_MADE: &str = \"known_name(text)\";", ["--test", "migrating"]),
     ("a mistake in a NIF without a name not told", "servidor/src/records.rs", "|| (is_nameless && customer.country == UNKNOWN);", "|| (false && is_nameless && customer.country == UNKNOWN);", ["--test", "records"]),
     ("a customer without a name nor a NIF", "servidor/src/records.rs", "    customer.name == OMITTED && !(has_nif && customer.is_taxable_person == Some(false))", "    customer.name == OMITTED && !((has_nif || true) && customer.is_taxable_person == Some(false))", ["--test", "checking"]),

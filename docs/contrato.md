@@ -137,6 +137,7 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 | Ainda não perguntei | `not_asked` |
 
 - **"Ainda não perguntei" não é um não.** É o que fica escolhido enquanto ninguém disser outra coisa, e o ecrã volta a perguntar antes de enviar alguma coisa. Nunca escolhe sozinho uma das três primeiras. Quando alguém muda o endereço, volta a esta.
+- **Ao pé do campo, o ecrã diz:** "Vai também no ficheiro de faturação (SAF-T), como a morada." A [lei pede-o](base-de-dados.md#o-email-do-cliente).
 - **`revision` é a do email, e não a da ficha.** Enquanto for `null`, o primeiro pedido leva `If-None-Match: *`.
 - **Gravar o mesmo não regista nada.** Carregar no botão sem mudar nada não é outro acordo, e não fica em nome de quem carregou.
 - **Com `is_from_a_copy`, não se envia nada.** O ecrã diz: "Este email vem de uma cópia de segurança. Ainda está certo, e o cliente ainda o aceita?" Se sim, grava o mesmo. É o único caso em que isso fica registado.
