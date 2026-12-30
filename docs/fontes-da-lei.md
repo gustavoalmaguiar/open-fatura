@@ -65,6 +65,8 @@ Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/i
 | 2798 | Um documento anulado exporta-se inteiro, só com o estado mudado |
 | 2958 | Uma linha só de imposto usa o campo `TaxBase` e preço zero, com a taxa "que deve ser aplicada" |
 
+**[Ofício-Circulado n.º 30154/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/IVA-of%20circ%2030154.pdf)**, sobre o IVA de caixa: o que tira uma fatura do regime não é uma nota, é um documento interno (ponto V, [dúvida 7.5](duvidas-at.md)).
+
 **[Perguntas frequentes sobre o código QR](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00084.aspx):** a 4119 diz em que documentos tem de estar, a 4125 que não pode ficar junto aos limites da página, e a 4443 que não muda numa reimpressão, mesmo que o documento tenha sido anulado.
 
 **[Perguntas frequentes sobre a comunicação de documentos](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)**, abertas a 28 de dezembro de 2026: a 4936 confirma o dia 5, a 4944 deixa comunicar em agosto até ao fim do mês, a 4954 diz que entregar outra vez um ficheiro não repete os documentos que já lá estavam, e a 4955 que uma anulação segue pela via usada da primeira vez.

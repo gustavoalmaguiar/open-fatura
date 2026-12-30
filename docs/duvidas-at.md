@@ -348,7 +348,8 @@ Por agora, não. O limite é o da fatura, e uma nota errada anula-se. Uma linha 
 Por agora, leva os da fatura.
 
 **7.5. Em que série vai a nota que tira uma fatura do regime de IVA de caixa?** O Decreto-Lei n.º 71/2013 pede uma série especial para as faturas deste regime (anexo, artigo 6.º, n.º 1), e a AT diz que os documentos retificativos também a têm (pergunta frequente 2769). Mas quando o regime deixa de se aplicar a uma fatura por pagar, é obrigatória uma nota a dizê-lo (artigo 6.º, n.º 6), e nada diz de que lado fica.
-Por agora, uma nota está sempre no regime da fatura, e essa nota especial não existe.
+**Respondido.** O [Ofício-Circulado n.º 30154/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/IVA-of%20circ%2030154.pdf), ponto V, diz que "o documento a emitir não deve ser uma nota de crédito/débito mas um documento interno", com os elementos do artigo 36.º, n.º 6, do Código do IVA. Não se comunica à AT, mas "deve ser comunicado ao respetivo adquirente". Encontrámo-lo a 30 de dezembro de 2026, e não encontrámos nada que o revogue.
+Uma nota está sempre no regime da fatura. O programa ainda não faz esse documento interno.
 
 **7.6. Uma nota de débito pode cobrar unidades que faltaram na fatura por engano?** O Ofício-Circulado n.º 25131/2026 manda emitir uma nota de débito quando se faturou a menos, e dá o exemplo de um valor mal escrito (pontos 1 e 21, exemplo 7). Mas o Despacho não deixa registar transmissões em documentos de retificação (3.3.9), e o programa não distingue uma unidade esquecida de uma venda nova.
 Por agora, não. Uma nota de débito só aumenta o preço das unidades que estão na fatura. As que faltaram vão noutra fatura.
