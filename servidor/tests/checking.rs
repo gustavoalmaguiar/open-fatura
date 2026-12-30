@@ -606,7 +606,8 @@ async fn a_value_proposed_for_another_customer_is_not_issued() {
                  select company_id, id, 1, 'NU' from drafts";
             let change = format!(
                 "update drafts set series_id = '{series}', {customer};
-                 update draft_lines set proposed = row({proposed}){line} where line_number = 3"
+                 update draft_lines set proposed = it, proposed_customer_id = (it).customer_id{line}
+                     from (select row({proposed})::proposed_values as it) v where line_number = 3"
             );
             run(&mut it, &change).await;
             if series == receipts {

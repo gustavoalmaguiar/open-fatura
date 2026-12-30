@@ -379,11 +379,11 @@ impl DraftContent {
             "insert into draft_lines (company_id, draft_id, line_number, product_id, description,
                      quantity, unit_price, discount_percent, tax_region, vat_category, vat_percent,
                      exemption_code, tax_point_date, corrects_line, units_returned, corrects_vat,
-                     proposed)
+                     proposed, proposed_customer_id)
                  select current_company(), $1, l.line_number, l.product_id, l.description, l.quantity,
                      l.unit_price, l.discount_percent, l.tax_region, l.vat_category, l.vat_percent,
                      l.exemption_code, l.tax_point_date, l.corrects_line, l.units_returned,
-                     l.corrects_vat, l.proposed
+                     l.corrects_vat, l.proposed, (l.proposed).customer_id
                  from rows from (jsonb_to_recordset($2) as (
                          product_id uuid, description text, quantity numeric, unit_price numeric,
                          discount_percent numeric, tax_region text, vat_category text,

@@ -1070,13 +1070,12 @@ async fn several_lines_say_which_one_is_wrong() {
     ];
     assert_eq!(refused, expected);
 
-    // As many as a document can have.
-    let mut long = vec![line(ours, DAY); 2000];
+    let mut long = vec![line(ours, DAY); 200];
     let all = it.issuer.propose_lines(all_of(&it.company, &long)).await;
-    assert_eq!(all.unwrap().len(), 2000);
+    assert_eq!(all.unwrap().len(), 200);
     long.push(line(ours, DAY));
     let refused = told(it.issuer.propose_lines(all_of(&it.company, &long)).await);
-    assert_eq!(refused, [("too_many_lines", None, "lines")]);
+    assert_eq!(refused, [("too_many_at_once", None, "lines")]);
 
     let reader = it.company.invite(&mut it.app, "rui", "reader").await;
     for (session, company) in [(&reader, it.company.id), (&it.company.ana, other.id)] {

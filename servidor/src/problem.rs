@@ -128,6 +128,8 @@ pub enum ProblemCode {
     /// The program filled in the value for another customer, or for nobody in particular, and nobody chose it for this
     /// one.
     ProposedToAnother,
+    /// Whoever asks can ask for the rest in another request.
+    TooManyAtOnce,
     TooManyRegions,
     TooLarge,
     /// The PDF doesn't have some of its characters.
@@ -289,6 +291,7 @@ impl ProblemCode {
             Self::MarginScheme => "margin_scheme",
             Self::DependsOnCustomer => "depends_on_customer",
             Self::ProposedToAnother => "proposed_to_another",
+            Self::TooManyAtOnce => "too_many_at_once",
             Self::TooManyRegions => "too_many_regions",
             Self::TooLarge => "too_large",
             Self::CannotPrint => "cannot_print",
@@ -396,6 +399,7 @@ impl fmt::Display for ProblemCode {
             Self::MarginScheme => "margin schemes aren't supported yet",
             Self::DependsOnCustomer => "the reason depends on the customer, and not on the product",
             Self::ProposedToAnother => "the value wasn't proposed for this customer",
+            Self::TooManyAtOnce => "more than what one request can ask for",
             Self::TooManyRegions => "a QR code has room for three tax regions",
             Self::TooLarge => "the total doesn't fit in the QR code",
             Self::CannotPrint => "the PDF can't show some of its characters",

@@ -3,7 +3,7 @@
 //! to a document by itself.
 
 use crate::access::Session;
-use crate::issue::{IssueError, Issuer, LONGEST_DOCUMENT};
+use crate::issue::{IssueError, Issuer};
 use crate::list::DocumentReference;
 use crate::problem::{FieldProblem, ProblemCode, date, decimal};
 use crate::writing::{DraftError, begin_to_write};
@@ -96,6 +96,9 @@ pub struct ProposalRequest<'a> {
     pub tax_point_date: Option<&'a str>,
 }
 
+/// A company only has a few connections, and each request keeps one. Whoever has more lines asks again for the rest.
+const MOST_AT_ONCE: usize = 200;
+
 /// Asks the same for several lines at once, as when the customer of a draft changes.
 #[derive(Debug, Clone, Copy)]
 pub struct ProposalsRequest<'a> {
@@ -103,7 +106,7 @@ pub struct ProposalsRequest<'a> {
     pub session: &'a Session,
     pub customer: Option<Uuid>,
     pub date: Option<&'a str>,
-    /// As many as a document can have.
+    /// Up to 200.
     pub lines: &'a [LineToPropose],
 }
 
@@ -435,8 +438,8 @@ impl Issuer {
             .map(|code| FieldProblem::new(code, "date"))
             .into_iter()
             .collect();
-        if lines.len() > LONGEST_DOCUMENT {
-            problems.push(FieldProblem::new(ProblemCode::TooManyLines, "lines"));
+        if lines.len() > MOST_AT_ONCE {
+            problems.push(FieldProblem::new(ProblemCode::TooManyAtOnce, "lines"));
             return Err(DraftError::Invalid(problems));
         }
         for (number, line) in (1..).zip(lines) {

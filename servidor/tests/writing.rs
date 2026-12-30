@@ -346,7 +346,18 @@ async fn keeps_what_was_proposed() {
     // The table knows it too, and never keeps half of one.
     let set = |value: &str| format!("update draft_lines set proposed = {value}");
     let run = async |it: &mut Setup, sql: &str| it.company.run(&mut it.app, sql).await;
-    let foreign = set(&format!("row('{}', true, true, true)", other.customer));
+    let theirs = format!("row('{0}', true, true, true)", other.customer);
+    // Written apart, it has to be the same one.
+    let refused = run(&mut it, &set(&theirs)).await.unwrap_err();
+    let refused = message(refused);
+    assert!(
+        refused.contains("proposed_to_the_same_customer"),
+        "{refused}"
+    );
+    let foreign = set(&format!(
+        "{theirs}, proposed_customer_id = '{}'",
+        other.customer
+    ));
     let refused = run(&mut it, &foreign).await.unwrap_err();
     let refused = message(refused);
     assert!(refused.contains("proposed_to_a_customer"), "{refused}");

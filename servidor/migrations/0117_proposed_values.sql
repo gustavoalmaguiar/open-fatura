@@ -20,7 +20,11 @@ alter table draft_lines
     -- Null if a person wrote them, or if nobody knows, as in the lines from before this.
     add column proposed proposed_values,
     add constraint proposed_is_whole check (proposal_is_whole(proposed)),
-    add column proposed_customer_id uuid generated always as ((proposed).customer_id) stored,
+    -- The customer of the one above, because a foreign key only looks at whole columns. Written with it, and not worked
+    -- out by the table, so that a row can still be copied whole.
+    add column proposed_customer_id uuid,
+    add constraint proposed_to_the_same_customer
+        check (proposed_customer_id is not distinct from (proposed).customer_id),
     add constraint proposed_to_a_customer
         foreign key (company_id, proposed_customer_id) references customers;
 

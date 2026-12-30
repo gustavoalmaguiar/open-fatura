@@ -248,7 +248,9 @@ field_codes! {
     /// Only in the record of a product.
     DependsOnCustomer "Este motivo depende de quem compra, e não do artigo. Escolha-o na linha da fatura.",
     /// `DraftLine.proposed` says that the value is of another customer. A value of someone, or a new proposal, corrects it.
-    ProposedToAnother "Este valor não foi proposto para este cliente. Escolha-o outra vez.",
+    ProposedToAnother "O cliente mudou depois deste valor. Escreva o valor certo para este, mesmo que seja igual.",
+    /// More than 200 lines in `proposeLines`. The rest goes in another request.
+    TooManyAtOnce "São no máximo 200 linhas de cada vez.",
     /// The QR code only has room for three.
     TooManyRegions "O documento tem mais de três regiões de IVA. Divida-o.",
     TooLarge "O total é demasiado alto para um só documento. Divida-o.",

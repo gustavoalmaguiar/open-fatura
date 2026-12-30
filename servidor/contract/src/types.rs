@@ -1028,7 +1028,7 @@ pub struct ProposeLines {
     /// The one of the draft. `null` for today, where the company is.
     #[serde(deserialize_with = "nullable")]
     pub date: Option<Day>,
-    /// Up to 2000, as in a document. A product can be there more than once.
+    /// Up to 200: with more, ask again for the rest. A product can be there more than once.
     pub lines: Vec<LineToPropose>,
 }
 

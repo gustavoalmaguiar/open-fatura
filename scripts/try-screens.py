@@ -401,7 +401,7 @@ def add_examples(person):
     ]:
         line = {"product_id": product, "description": description, "quantity": quantity}
         line |= {"unit_price": price, "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR"}
-        line |= {"vat_percent": "23", "exemption_code": None, "tax_point_date": None}
+        line |= {"vat_percent": "23", "exemption_code": None, "tax_point_date": None, "proposed": None}
         content = {"series_id": series, "date": day.isoformat(), "customer": {"record": who}}
         content |= {"payments": [], "withholdings": [], "waives_withholding": False}
         draft = person.create("drafts", {**content, "lines": [line]})

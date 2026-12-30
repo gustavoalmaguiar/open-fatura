@@ -1202,6 +1202,7 @@ export type FieldCode = "required"
   | "margin_scheme"
   | "depends_on_customer"
   | "proposed_to_another"
+  | "too_many_at_once"
   | "too_many_regions"
   | "too_large"
   | "cannot_print"
@@ -2183,7 +2184,7 @@ export type ProposeLines = {
    */
   date: Day | null,
   /**
-   * Up to 2000, as in a document. A product can be there more than once.
+   * Up to 200: with more, ask again for the rest. A product can be there more than once.
    */
   lines: Array<LineToPropose>,
 };
