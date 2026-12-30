@@ -1725,6 +1725,12 @@ SABOTAGES = [
     ("a Postgres that does not end is waited for", "servidor/tests/common/mod.rs", "            if start.elapsed().as_secs() >= 20 {\n", "            if start.elapsed().as_secs() >= 20_000 {\n", ["--test", "failures"]),
     ("an attempt that was given up goes on", "servidor/tests/common/mod.rs", "                if ended.is_none() {\n", "                if false && ended.is_none() {\n", ["--test", "failures"]),
     ("an attempt that was given up is stopped half way", "servidor/tests/common/mod.rs", "        while start.elapsed().as_secs() < 10 && !self.has_started() {\n", "        while false && start.elapsed().as_secs() < 10 && !self.has_started() {\n", ["--test", "failures"]),
+    # There is none that takes the last `-` out of the folders of a process, and it's on purpose: while it ran, 984 would
+    # end the servers of 98444, which are of whoever else runs tests in this computer. The test of the next one also
+    # fails without it, with numbers that no process has.
+    ("whatever starts like the folder of a killed test goes away", "servidor/tests/common/mod.rs", "if number.is_some_and(|it| !it.is_empty() && it.bytes().all(|it| it.is_ascii_digit())) {", "if number.is_some() {", ["--test", "failures"]),
+    ("the folder of a database goes away while it is being made", "servidor/tests/common/mod.rs", "    gone(\"initdb \");\n", "", ["--test", "failures"]),
+    ("tests that are killed leave everything running", "servidor/tests/common/mod.rs", "        guard();\n", "", ["--test", "failures"]),
     ("nobody says why Postgres did not start", "servidor/tests/common/mod.rs", "what.join(\" / \")", "\"\"", ["--test", "failures"]),
     ("nobody says which processes of Postgres are left", "servidor/tests/common/mod.rs", "                let left = self.processes();\n                return", "                let left = Vec::<String>::new();\n                return", ["--test", "failures"]),
     ("a file that nobody waits for goes on", "servidor/http/src/exports.rs", "timeout_at(until.into(),", "timeout_at((until + Duration::from_secs(600)).into(),", ["--lib"]),
