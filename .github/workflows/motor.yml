@@ -37,6 +37,8 @@ jobs:
         run: scripts/sabotage.py --check
       - name: Test what happens when a site does not answer
         run: scripts/test_download.py
+      - name: Test where the server of the screens listens
+        run: scripts/test_try_screens.py
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # The one with a made-up producer is only to try the program. Nobody can publish it.
       - run: cargo check --locked -p open-fatura-servidor-http --features example-producer
