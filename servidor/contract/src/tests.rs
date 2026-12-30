@@ -1557,6 +1557,8 @@ fn whoever_was_paid_is_not_told_to_cancel_the_receipt() {
     // Nor to do by hand what has to say which invoice it corrects.
     let detail = FieldCode::InvoiceReceiptStays.detail(None);
     assert!(!detail.contains("nota de crédito"));
+    // Or the payment of the new one would have the day on which it's written.
+    assert!(detail.contains("emita outra, com o dia em que recebeu."));
     assert!(detail.ends_with("Se o original não voltou, fale com o contabilista."));
 }
 

@@ -149,7 +149,7 @@ Uma fatura-recibo (`FR`) é uma fatura que diz que já foi paga. Emite-se como a
 - não há nenhuma em IVA de caixa;
 - depois de gravada, não aceita mais nenhum.
 
-**O resumo guarda como se pagou, e a assinatura não.** A assinatura só cobre o total. Por isso a verificação volta a somar: se alguém trocar um pagamento e refizer o resumo, o total deixa de bater certo e a empresa pára. Fora da soma, nada o mostra a quem refizer também o resumo: o meio de pagamento, o dia, a lei, ou uma parte que passe do que se recebeu para o que se reteve. É o mesmo que num recibo, e só a assinatura do programa o podia impedir. Os documentos de antes não têm nada disto no resumo, que fica igual.
+**O resumo guarda como se pagou, e a assinatura não.** A assinatura só cobre o total. Por isso a verificação volta a somar: se alguém trocar um pagamento e refizer o resumo, o total deixa de bater certo e a empresa pára. Fora da soma, nada o mostra a quem refizer também o resumo: o meio de pagamento, o dia, a lei, o imposto (IRS, IRC ou Selo), a frase da dispensa, ou uma parte que passe do que se recebeu para o que se reteve. É o mesmo que num recibo, e só a assinatura do programa o podia impedir. Os documentos de antes não têm nada disto no resumo, que fica igual.
 
 **Pede três confirmações**, que ficam em `audit_log`:
 
@@ -167,7 +167,7 @@ As duas últimas são escolha nossa, e veem só os últimos 200 documentos e os 
 
 **No SAF-T** vão `Payment` e `WithholdingTax`, e o total não muda. Uma anulada sai igual, só com o estado `A` ([pergunta 2798](fontes-da-lei.md)). No código QR, o que se reteve vai no campo `P`.
 
-**Retenção e dispensa na mesma fatura-recibo** só combinam se uma parte for o reembolso de despesas (Código do IRS, artigo 101.º-B, n.º 1, alínea b)). A dispensa de quem prevê ganhar pouco (alínea a)) vale para tudo. O programa avisa (`withheld_and_waived`), não impede, e o papel põe "Na parte restante:" antes da frase da lei. Um recibo ainda não faz nenhuma das duas coisas.
+**Retenção e dispensa na mesma fatura-recibo** só combinam se uma parte tiver outra regra ([Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 1). O reembolso de despesas dispensa-se sozinho (alínea b)), e as comissões pela intermediação de contratos nunca se dispensam (alínea a)). O programa avisa (`withheld_and_waived`), não impede, e o papel põe "Na parte restante:" antes da frase da lei. Um recibo ainda não faz nenhuma das duas coisas.
 
 **No papel** lê-se "Pago" e o dia, e "Nada a pagar". Com retenção não se escreve a segunda parte, porque o cliente ainda tem de entregar ao Estado o que reteve. Nunca diz "Este documento não serve de fatura", que é só dos recibos.
 
