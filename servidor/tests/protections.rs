@@ -1197,6 +1197,8 @@ async fn the_daily_check_only_reads() {
         "update integrity_failures set closed_at = now(), report = 'ok'",
         "update series set closed_at = now()",
         "select issue_document_with_sheet('{}', null, null)",
+        // The one inside of it, which nobody calls by itself.
+        "select issue_document('{}', null)",
         "select claim_key(9, '\\x00')",
         "insert into signing_keys (version) values (9)",
         "update signing_keys set public_key = null",
@@ -1204,6 +1206,7 @@ async fn the_daily_check_only_reads() {
         "select cancel_document('{}')",
         "insert into receipts select * from receipts",
         "select issue_receipt_with_sheet('{}', null, null)",
+        "select issue_receipt('{}', null)",
         "select cancel_receipt('{}')",
         "select lock_receipt('{C}e')",
         "select lock_document('{C}8')",
