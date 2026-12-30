@@ -11,6 +11,7 @@ import { SaftScreen } from './export/saft.tsx'
 import { InviteScreen } from './people/invite.tsx'
 import { PeopleScreen } from './people/people.tsx'
 import { PersonScreen } from './people/person.tsx'
+import { ReplaceScreen } from './replace/replace.tsx'
 import { OutstandingScreen } from './receive/outstanding.tsx'
 import { ReceiptScreen } from './receive/receipt.tsx'
 import { ReceiveScreen } from './receive/receive.tsx'
@@ -60,6 +61,8 @@ function Inside() {
       return <PeopleScreen />
     case 'invite':
       return <InviteScreen />
+    case 'replace':
+      return <ReplaceScreen key={route.invoice} {...route} />
     case 'person':
       return <PersonScreen key={route.id} id={route.id} />
     default:

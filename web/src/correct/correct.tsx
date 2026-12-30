@@ -27,6 +27,8 @@ export type Subject = {
   known: Known | null
   /** The ones that still count, and that keep it from being cancelled. */
   receipts: ReceiptSummary[]
+  /** Of a note: the invoice in the place of the one that it corrects. It counts with what the note took, so it goes first. */
+  replacedBy: DocumentReference | null
 }
 
 export function CorrectScreen({ id, why }: { id: string; why: Why | null }) {
@@ -44,7 +46,12 @@ export function CorrectScreen({ id, why }: { id: string; why: Why | null }) {
   const [loaded, reload] = useLoaded<Subject>(`correct ${id}`, async (): Promise<AnyAnswer<Subject>> => {
     const document = await ask((entry) => requests.getDocument(entry, company, id))
     if (!document.ok) return document
-    if (!isInvoice(document.body)) return { ok: true, body: { document: document.body, known: null, receipts: [] } }
+    if (!isInvoice(document.body)) {
+      const { corrects } = document.body
+      const invoice = corrects && (await ask((entry) => requests.getDocument(entry, company, corrects.id)))
+      if (invoice && !invoice.ok) return invoice
+      return { ok: true, body: { document: document.body, known: null, receipts: [], replacedBy: invoice?.body.replaced_by ?? null } }
+    }
     const [known, receipts] = await Promise.all([
       readKnown({ ask, company }, id),
       ask((entry) => requests.listReceipts(entry, company, { customer_id: null, document_id: id, after: null, limit: null })),
@@ -52,7 +59,7 @@ export function CorrectScreen({ id, why }: { id: string; why: Why | null }) {
     if (!known.ok) return known
     if (!receipts.ok) return receipts
     const counting = receipts.body.items.filter((it) => !it.is_cancelled)
-    return { ok: true, body: { document: document.body, known: known.body, receipts: counting } }
+    return { ok: true, body: { document: document.body, known: known.body, receipts: counting, replacedBy: null } }
   })
   const back = () => goBackTo({ at: 'document', company, id })
   const subject = loaded.body

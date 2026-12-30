@@ -17,8 +17,8 @@ import type { Member } from '../session/session.tsx'
  * asked for: whoever leaves and comes back has to see what happened before choosing anything else.
  */
 export type Attempt = {
-  /** To cancel it, the draft of the note that corrects it, or a receipt, with the documents that it's of. */
-  what: { is: 'cancel'; why: Why } | { is: 'cancel_receipt'; why: WhyNot } | { is: 'note'; draft: string } | { is: 'receipt'; of: readonly string[] }
+  /** To cancel it, the draft of the note that corrects it, a receipt with the documents that it's of, or another invoice in its place. */
+  what: { is: 'cancel'; why: Why } | { is: 'cancel_receipt'; why: WhyNot } | { is: 'note'; draft: string } | { is: 'receipt'; of: readonly string[] } | { is: 'replacement'; invoice: string; note: string }
   /** `going` until the last request ends. `nothing` is when the server said no, and nothing before that got lost. */
   state: 'going' | 'done' | 'nothing' | 'unknown'
   /** The screen that asked for it is still open, and it's the one that says it. */
@@ -64,6 +64,8 @@ export class Shelf implements Pending {
   readonly known = new Map<string, { about: string; mustSee: boolean }>()
   /** The note that an answer made and that still didn't go out, by its invoice. With another answer it isn't what they want. */
   readonly noteOf = new Map<string, { draft: string; why: Why }>()
+  /** Whether the new invoice is for whoever got the wrong one, by its identifier. Two records can be of the same customer. */
+  readonly samePerson = new Map<string, boolean>()
   #attempts = new Map<string, Attempt>()
 
   constructor(member: Member) {

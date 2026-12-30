@@ -208,6 +208,13 @@ section.invite {
   font-size: 20px;
   line-height: 28px;
 }
+section.sending {
+  gap: 16px;
+}
+.message {
+  display: grid;
+  gap: 8px;
+}
 .letter {
   padding: 16px 20px;
   white-space: pre-line;

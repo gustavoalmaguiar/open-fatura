@@ -20,11 +20,11 @@ import { at } from './found.ts'
 export const customerName = (customer: WrittenCustomer): string =>
   customer.is === 'record' ? customer.customer.name : customer.is === 'final_consumer' ? t.draft.customer.final : ''
 
-/** The NIF and the address, in one line. */
-export function customerDetails({ nif, address, postal_code, city, is_taxable_person }: Customer): string {
+/** The NIF and the address, in one line. A document has a number also for whoever gave none. */
+export function customerDetails({ nif, address, postal_code, city, is_taxable_person }: Pick<Customer, 'nif' | 'address' | 'postal_code' | 'city'> & Partial<Pick<Customer, 'is_taxable_person'>>): string {
   const place = [postal_code, city].filter(Boolean).join(' ')
   return [
-    nif ? t.draft.customer.nif(nif) : t.draft.customer.noNif,
+    nif && nif !== NO_NIF ? t.draft.customer.nif(nif) : t.draft.customer.noNif,
     [address, place].filter(Boolean).join(', ') || t.draft.customer.noAddress,
     is_taxable_person === false && t.draft.customer.private,
   ]
@@ -35,6 +35,8 @@ export function customerDetails({ nif, address, postal_code, city, is_taxable_pe
 type Form = { is: 'new'; start: { name: string; nif: string } } | { is: 'edit'; customer: Customer } | null
 
 type Props = {
+  /** What it asks, if it isn't who an invoice is for. */
+  label?: string
   customer: WrittenCustomer
   onChoose: (customer: WrittenCustomer) => void
   /** The same customer, with other data. */
@@ -50,7 +52,7 @@ type Props = {
 /** How many show before anyone searches. */
 const LATELY = 5
 
-export function CustomerPart({ customer, onChoose, onChange, search, onSearch, error, onForm, children }: Props) {
+export function CustomerPart({ label = t.draft.customer.label, customer, onChoose, onChange, search, onSearch, error, onForm, children }: Props) {
   const { company, ask } = usePlaceOf()
   const [form, setForm] = useState<Form>(null)
   const focusNext = useFocusNext()
@@ -119,7 +121,7 @@ export function CustomerPart({ customer, onChoose, onChange, search, onSearch, e
   }
   if (form) {
     return (
-      <section className="part" id={at.customer} tabIndex={-1} aria-label={t.draft.customer.label}>
+      <section className="part" id={at.customer} tabIndex={-1} aria-label={label}>
         {error && <p className="error">{error}</p>}
         <CustomerForm
           start={form.is === 'edit' ? form.customer : form.start}
@@ -210,10 +212,10 @@ export function CustomerPart({ customer, onChoose, onChange, search, onSearch, e
 
   const record = customer.is === 'record' ? customer.customer : null
   return (
-    <section className="part" aria-label={t.draft.customer.label}>
+    <section className="part" aria-label={label}>
       <Search
         id={at.customer}
-        label={t.draft.customer.label}
+        label={label}
         hint={t.draft.customer.hint}
         text={text}
         onText={(it) => searches(it === '' && !isChosen ? null : it)}

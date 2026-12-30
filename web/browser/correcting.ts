@@ -363,7 +363,7 @@ test('an invoice with the wrong customer is cancelled, and the right one has the
   await opens(someone, it)
   await says(someone, 'Os dados estão errados')
   await page.getByLabel('Sim, ainda o tem').check()
-  await page.getByText('Uma nota de crédito, sozinha, deixava a venda sem fatura nenhuma.').waitFor()
+  await page.getByText('A fatura errada não se anula: sai uma nota de crédito e uma fatura nova.').waitFor()
   assert.equal(await page.getByRole('button', { name: /^Anular/ }).count(), 0)
   await page.getByLabel('Já o devolveu ou apagou').check()
   await page.getByRole('button', { name: 'Dados do cliente errados' }).click()
@@ -517,7 +517,7 @@ test('an invoice with a receipt says which one, and that a true sale is not canc
   await opens(someone, it)
   await says(someone, 'Os dados estão errados')
   // The sale is true, so telling her to go back would only bring her here again.
-  await page.getByText('Os recibos podem anular-se primeiro, e depois a fatura.').waitFor()
+  await page.getByText('Se tudo voltar, comece por anular o recibo').waitFor()
   await page.getByText(receipt.document_number).waitFor()
   assert.equal(await page.getByText('volte atrás').count(), 0)
   assert.equal(await page.getByRole('button', { name: /^Anular/ }).count(), 0)
@@ -537,8 +537,10 @@ test('an invoice with a receipt says which one, and that a true sale is not canc
   await opens(someone, it)
   await says(someone, 'Os dados estão errados')
   await page.getByText('A venda existiu, e estas notas corrigem-na.').waitFor()
+  // What was paid can't go to another invoice yet, so there is no way out here.
   await page.getByText('os dados errados não se corrigem aqui. Fale com o seu contabilista.').waitFor()
-  assert.equal(await page.getByText('Os recibos podem anular-se').count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Passar a fatura certa' }).count(), 0)
+  assert.equal(await page.getByText('comece por anular o recibo').count(), 0)
   await someone.leaves()
 })
 
@@ -1694,13 +1696,12 @@ test('an invoice that was all credited with nothing back says that the sale may 
   assert.equal(saved.status, 201, JSON.stringify(saved.body))
   await someone.goes(`${home(someone)}/rascunhos/${id}/rever`)
   await someone.title('Emitir esta nota de crédito de teste?')
-  await page.getByText('Este programa ainda não faz a fatura que substitui esta. Fale com o contabilista.').waitFor()
+  await page.getByText('Se é para a trocar por outra com o cliente certo, pare aqui.').waitFor()
   await issues(someone, ISSUE)
   await someone.title(/^Nota de crédito de teste .* emitida$/)
   await someone.goes(`${home(someone)}/documentos/${it.id}`)
-  // The new one would have to say which one it replaces, and it can't yet, so there is no button that makes one without it.
-  await page.getByText('Este programa ainda não faz a fatura que substitui esta. Fale com o contabilista.').waitFor()
-  assert.equal(await page.getByRole('button', { name: 'Fazer a fatura certa' }).count(), 0)
+  // The new one says which one it replaces.
+  await page.getByRole('button', { name: 'Passar a fatura certa' }).waitFor()
   await someone.looksRight('52-falta-a-fatura-certa')
   await someone.leaves()
 })

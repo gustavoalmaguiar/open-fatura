@@ -18,7 +18,7 @@ Já funciona, com dados inventados:
 - **PDF:** de cada fatura, nota e recibo, com o ATCUD e a marca de formação. Aqui só tem texto, e leva escrito o que o código QR diria.
 - **SAF-T:** um ano ou um mês, com os recibos, validado com o esquema oficial. Confere primeiro se nada foi alterado.
 - **Pessoas e empresas:** cada pessoa entra com a sua palavra-passe, e um administrador convida quem trabalha na empresa. As empresas não partilham nada. Na aplicação, só emite, anula ou vê os dados de uma empresa quem lá trabalha e entrou.
-- **Ecrãs:** para escrever, emitir, corrigir e anular uma fatura de teste, ver o que falta receber, passar e anular recibos, fazer o ficheiro SAF-T, e convidar pessoas para a empresa, mudar o que podem fazer e tirá-las. Ainda falta o de trocar uma fatura por outra.
+- **Ecrãs:** para escrever, emitir, corrigir e anular uma fatura de teste, trocar por outra a que saiu com o cliente errado, ver o que falta receber, passar e anular recibos, fazer o ficheiro SAF-T, e convidar pessoas para a empresa, mudar o que podem fazer e tirá-las.
 
 Quem assina os documentos é um programa à parte, o único que lê a chave. O que está neste repositório, tal como o que faz os PDF, [só serve para testes](docs/assinar-e-imprimir.md).
 

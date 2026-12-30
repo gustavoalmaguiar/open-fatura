@@ -101,7 +101,7 @@ export function watch({ claims, unissued, nobodyKnows }: { claims: readonly stri
   Object.assign(globalThis, { unwatched: send })
   globalThis.fetch = async (to, how) => {
     const { pathname } = new URL(to instanceof Request ? to.url : to, location.href)
-    const [, of, id, act] = /\/(drafts|documents|receipts)\/([^/]+)\/(issue|cancel)$/.exec(pathname) ?? []
+    const [, of, id, act] = /\/(drafts|documents|receipts|replacements)\/([^/]+)\/(issue|cancel)$/.exec(pathname) ?? []
     const proof = id === undefined ? null : `${of === 'receipts' ? 'receipts' : 'documents'}/${id}${act === 'cancel' ? CANCEL : ''}`
     // Another one doesn't answer the one before it.
     const wasAsked = proof !== null && asked.has(proof)

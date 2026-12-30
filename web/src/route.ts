@@ -30,6 +30,11 @@ export type Route =
   | { at: 'people'; company: string }
   | { at: 'invite'; company: string }
   | { at: 'person'; company: string; id: string }
+  /**
+   * The right invoice in the place of the one of `id`. `invoice` and `note` are of what goes out, also before there is any, so an answer
+   * that got lost is found by them. `wasLost` as in `review`.
+   */
+  | { at: 'replace'; company: string; id: string; invoice: string; note: string; step: 'answer' | 'review'; wasLost: boolean }
   | { at: 'nowhere' }
 
 /** What happened to a document, as it goes in the address. */
@@ -67,6 +72,7 @@ const SAFT = pattern('/empresas/:id/saft')
 const PEOPLE = pattern('/empresas/:id/pessoas')
 const INVITE = pattern('/empresas/:id/pessoas/convidar')
 const PERSON = pattern('/empresas/:id/pessoas/:id')
+const REPLACE = pattern('/empresas/:id/documentos/:id/substituir')
 
 export function readRoute(address: string): Route {
   const [path = '', search = ''] = address.split('?')
@@ -114,6 +120,13 @@ export function readRoute(address: string): Route {
   if (people) return { at: 'people', company: people }
   const [invite] = of(INVITE) ?? []
   if (invite) return { at: 'invite', company: invite }
+  const replace = of(REPLACE)
+  if (replace) {
+    const [invoice, note] = ['fatura', 'nota'].map((it) => marks.get(it)?.toLowerCase() ?? '') as [string, string]
+    // Without them nobody would find what went out.
+    if (!ONE.test(invoice) || !ONE.test(note)) return { at: 'document', company: replace[0], id: replace[1] }
+    return { at: 'replace', company: replace[0], id: replace[1], invoice, note, step: marks.has('rever') ? 'review' : 'answer', wasLost: marks.has('sem-resposta') }
+  }
   const person = of(PERSON)
   if (person) return { at: 'person', company: person[0], id: person[1] }
   const document = of(DOCUMENT)
@@ -149,6 +162,8 @@ export function addressOf(route: Exclude<Route, { at: 'nowhere' }>): string {
       return `${company}/pessoas`
     case 'invite':
       return `${company}/pessoas/convidar`
+    case 'replace':
+      return `${company}/documentos/${route.id}/substituir?fatura=${route.invoice}&nota=${route.note}${route.step === 'review' ? '&rever' : ''}${route.wasLost ? '&sem-resposta' : ''}`
     case 'person':
       return `${company}/pessoas/${route.id}`
     case 'correct':
