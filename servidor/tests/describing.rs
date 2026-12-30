@@ -378,8 +378,26 @@ async fn what_cannot_be_read_leaves_the_rest() {
         };
         assert!(document.is_there && !document.is_complete, "{state}");
         assert_eq!(described.keys, [(1, KeyState::Right)].into());
-        assert!(described.unread.is_empty());
+        assert_eq!(described.unread, ["documents".to_string()].into());
+        assert!(!described.check.is_whole);
     }
+}
+
+/// Every table can be read, and still one part of the check didn't end.
+#[tokio::test]
+async fn it_says_which_part_of_the_check_did_not_end() {
+    let mut it = setup().await;
+    created(&it).await;
+    it.issue().await;
+    stop(&it, CHANGED).await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let broken = "create or replace function rows_of_other_companies()
+        returns table (table_name text, how_many bigint) language plpgsql stable as $$
+        begin raise exception 'broken' using errcode = 'XX002'; end $$";
+    admin.execute(broken).await.unwrap();
+    let described = describe(&it).await;
+    assert_eq!(described.unread, ["every table".to_string()].into());
+    assert!(!described.check.is_whole);
 }
 
 /// Each table by itself, and the others are still there.
@@ -403,7 +421,8 @@ async fn it_says_which_tables_cannot_be_read() {
             .await
             .unwrap();
         let described = describe(&it).await;
-        assert_eq!(described.unread, [table].into());
+        assert!(described.unread.contains(table), "{:?}", described.unread);
+        assert!(!described.check.is_whole);
         assert_eq!(described.open.len(), 1);
         assert_eq!(described.series.is_empty(), table == "series");
         assert_eq!(described.keys.is_empty(), table == "signing_keys");

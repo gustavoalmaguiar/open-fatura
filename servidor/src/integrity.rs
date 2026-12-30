@@ -323,6 +323,8 @@ pub(crate) struct Found {
     pub problems: Vec<String>,
     /// Every version that isn't here, or that nothing proves yet, with the first of each series that has it.
     pub unknown_keys: Vec<(u32, String)>,
+    /// The parts that the tables couldn't give to the end. Each one is also a problem.
+    pub unread: Vec<String>,
     /// What kept the rest from being checked.
     ended: Option<sqlx::Error>,
 }
@@ -358,6 +360,7 @@ impl Found {
         };
         let problem = format!("{what}: can't be read to the end ({why})");
         self.problems.push(problem);
+        self.unread.push(what.into());
         Ok(())
     }
 
@@ -402,7 +405,7 @@ impl Found {
 
     /// Whether there is nothing else to look at, except for what needs a key that isn't here.
     pub fn is_whole(&self) -> bool {
-        self.ended.is_none()
+        self.ended.is_none() && self.unread.is_empty()
     }
 
     /// The problems, unless something wasn't checked.

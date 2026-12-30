@@ -268,7 +268,7 @@ Quem produz o programa tem de dizer o que aconteceu, e não vê a tua base de da
 | De cada documento nomeado: o número, a data, a hora, a versão da chave, se está completo e quantos campos tem que esta versão não conhece | `documents` |
 | De cada série: o tipo e o código com que foi criada, se está fechada, o último número, quantos documentos tem e a última assinatura, se a chave a confere com o que lá está. Se não, diz em vez dela que não confere, que falta a chave ou que o documento não se consegue ler | `series` |
 | Se cada chave pública é a que a base de dados conhece, e quando se repôs uma cópia | `keys`, `restorations` |
-| As tabelas que não se conseguiram ler, por exemplo num disco estragado | `unread` |
+| O que não se conseguiu ler, por exemplo num disco estragado: as tabelas, e as partes da conferência que não chegaram ao fim. Se houver alguma coisa aqui, a conferência não está completa | `unread` |
 
 - **Não é o relato técnico que a lei pede.** Esse é quem produz o programa que o faz, e o ficheiro serve para ele o poder fazer. A empresa continua parada, e o ecrã diz o que há [entretanto](#sem-ninguém-pedir).
 - **Não leva nada dos clientes,** nem valores, artigos, motivos ou nomes de pessoas. Também não leva o nome da empresa.

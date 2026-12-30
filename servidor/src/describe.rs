@@ -44,8 +44,9 @@ pub struct Description {
     pub series: Vec<SeriesState>,
     pub keys: BTreeMap<u32, KeyState>,
     pub restorations: Vec<Restoration>,
-    /// What the database couldn't give, such as `series` or `restorations`. What was in it isn't in the rest of this.
-    pub unread: BTreeSet<&'static str>,
+    /// What the database couldn't give: tables, such as `document_lines`, and parts of the check, such as `the lines`. What
+    /// was there may be missing from the rest of this, and then the check isn't whole.
+    pub unread: BTreeSet<String>,
 }
 
 /// What the check wrote, or writes now. `text` is `None` if it has something that the program never writes.
@@ -73,7 +74,7 @@ pub struct ClosedFailure {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Check {
-    /// It got to the end. Otherwise, there can be more to find.
+    /// It got to the end, and everything could be read. Otherwise, there can be more to find.
     pub is_whole: bool,
     /// The versions of the keys without which something wasn't checked.
     pub without_keys: Vec<u32>,
@@ -182,15 +183,17 @@ impl Checker {
         }
         // Each part is read by itself, because the ones that can't be read are why some companies stop.
         tx.execute("savepoint checking").await?;
-        let mut unread = BTreeSet::new();
+        let mut unread = Unread::default();
         let read = Known::read(&mut tx).await;
-        let known = or_unread(&mut tx, &mut unread, "audit_log", read).await?;
+        let known = unread.or_none(&mut tx, "audit_log", read).await?;
+        let known = known.unwrap_or_default();
         let series = series(&mut tx, &self.keys, &known, &mut unread).await?;
         let read = restorations(&mut tx).await;
-        let restorations = or_unread(&mut tx, &mut unread, "restorations", read).await?;
+        let restorations = unread.or_none(&mut tx, "restorations", read).await?;
         let read = registered_keys(&mut *tx).await;
-        let registered = or_unread(&mut tx, &mut unread, "signing_keys", read).await?;
+        let registered = unread.or_none(&mut tx, "signing_keys", read).await?;
         let keys = registered
+            .unwrap_or_default()
             .into_iter()
             .filter(|(version, _)| short(i64::from(*version)).is_some())
             .map(|(version, key)| (version, self.state_of(version, key)))
@@ -200,7 +203,7 @@ impl Checker {
             is_recorded: recorded.iter().any(|it| it.problem == *problem),
             said: known.say(problem),
         });
-        let check = Check {
+        let mut check = Check {
             is_whole: found.is_whole(),
             without_keys: found
                 .unknown_keys
@@ -223,8 +226,13 @@ impl Checker {
         let named: BTreeSet<_> = named.flat_map(|it| it.documents.clone()).collect();
         let mut documents = Vec::new();
         for number in named {
-            documents.push(document(&mut tx, number).await?);
+            documents.push(document(&mut tx, number, &mut unread).await?);
         }
+        unread.look_at_tables(&mut tx).await?;
+        unread
+            .0
+            .extend(found.unread.iter().map(|it| known.part(it)));
+        check.is_whole &= unread.0.is_empty();
         tx.rollback().await?;
         Ok(Some(Description {
             format: FORMAT,
@@ -240,8 +248,8 @@ impl Checker {
             documents,
             series,
             keys,
-            restorations,
-            unread,
+            restorations: restorations.unwrap_or_default(),
+            unread: unread.0,
         }))
     }
 }
@@ -252,20 +260,55 @@ async fn go_on(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// What was read. If the tables can't give it, there is nothing, and `what` stays in `unread`.
-async fn or_unread<T: Default>(
-    tx: &mut PgConnection,
-    unread: &mut BTreeSet<&'static str>,
-    what: &'static str,
-    read: Result<T, sqlx::Error>,
-) -> Result<T, sqlx::Error> {
-    match read {
-        Err(error) if comes_from_the_tables(&error) => {
-            go_on(tx).await?;
-            unread.insert(what);
-            Ok(T::default())
+/// What the tables couldn't give. Whatever is read here goes through it, or the description would look complete.
+#[derive(Default)]
+struct Unread(BTreeSet<String>);
+
+impl Unread {
+    /// What was read. If the tables can't give it, there is nothing, and `what` stays here.
+    async fn or_none<T>(
+        &mut self,
+        tx: &mut PgConnection,
+        what: &str,
+        read: Result<T, sqlx::Error>,
+    ) -> Result<Option<T>, sqlx::Error> {
+        match read {
+            Err(error) if comes_from_the_tables(&error) => {
+                go_on(tx).await?;
+                self.0.insert(what.into());
+                Ok(None)
+            }
+            read => read.map(Some),
         }
-        read => read,
+    }
+
+    /// Reads every row of every table that this account sees, whatever it's for. The rest only says which part of the check
+    /// didn't end, and nothing else reads what it doesn't need.
+    async fn look_at_tables(&mut self, tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+        let tables: Vec<(String, String)> = sqlx::query_as(
+            "select c.relname::text,
+                 format(
+                     'select count(row(%s)::text) from %I',
+                     string_agg(quote_ident(a.attname), ', ' order by a.attnum), c.relname
+                 )
+             from pg_class c join pg_attribute a on a.attrelid = c.oid
+             where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v')
+                 and a.attnum > 0 and not a.attisdropped and has_column_privilege(c.oid, a.attnum, 'select')
+             group by c.relname order by c.relname",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for (table, all) in tables {
+            // An index can answer without opening the pages. Each time, because going on after an error forgets it.
+            let pages = "set local enable_indexscan = off; set local enable_bitmapscan = off;
+                set local enable_indexonlyscan = off";
+            tx.execute(sqlx::raw_sql(pages)).await?;
+            let read: Result<i64, _> = sqlx::query_scalar(sqlx::AssertSqlSafe(all))
+                .fetch_one(&mut *tx)
+                .await;
+            self.or_none(tx, &table, read).await?;
+        }
+        Ok(())
     }
 }
 
@@ -307,7 +350,7 @@ async fn series(
     tx: &mut PgConnection,
     keys: &Keys,
     known: &Known,
-    unread: &mut BTreeSet<&'static str>,
+    unread: &mut Unread,
 ) -> Result<Vec<SeriesState>, sqlx::Error> {
     type Row = (
         Option<Uuid>,
@@ -323,22 +366,23 @@ async fn series(
     let read = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .fetch_all(&mut *tx)
         .await;
-    let rows: Vec<Row> = or_unread(tx, unread, "series", read).await?;
+    let rows: Option<Vec<Row>> = unread.or_none(tx, "series", read).await?;
     let mut all = Vec::new();
-    for (id, kind, code, last_number, closed_at) in rows {
-        let count = "select (
-                 select count(*) from documents where company_id = current_company() and series_id = $1
-             ) + (
-                 select count(*) from receipts where company_id = current_company() and series_id = $1
-             )";
-        let count = sqlx::query_scalar(count)
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await
-            .map(Some);
-        let documents = or_unread(tx, unread, "documents", count).await?;
+    for (id, kind, code, last_number, closed_at) in rows.unwrap_or_default() {
+        let mut documents = Some(0);
+        for table in ["documents", "receipts"] {
+            let count = format!(
+                "select count(*) from {table} where company_id = current_company() and series_id = $1"
+            );
+            let count: Result<i64, _> = sqlx::query_scalar(sqlx::AssertSqlSafe(count))
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await;
+            let count = unread.or_none(tx, table, count).await?;
+            documents = documents.zip(count).map(|(all, more)| all + more);
+        }
         let (last_signature, last_signature_state) =
-            last_signature(tx, keys, id, last_number).await?;
+            last_signature(tx, keys, id, last_number, unread).await?;
         all.push(SeriesState {
             id,
             kind: kind.filter(|it| is_kind(it) && known.is_as_created(id, |(kind, _)| kind == it)),
@@ -382,6 +426,7 @@ async fn last_signature(
     keys: &Keys,
     series: Option<Uuid>,
     number: Option<i64>,
+    unread: &mut Unread,
 ) -> Result<(Option<String>, Option<SignatureState>), sqlx::Error> {
     let last = |table: &str, read: &str| {
         format!(
@@ -392,19 +437,17 @@ async fn last_signature(
              where it.company_id = current_company() and it.series_id = $1 and it.number = $2 order by it.id limit 1"
         )
     };
-    let unread = (None, Some(SignatureState::Unread));
+    let nobody_knows = (None, Some(SignatureState::Unread));
     for (table, read) in [("documents", "document_json"), ("receipts", "receipt_json")] {
         let row = sqlx::query_as(sqlx::AssertSqlSafe(last(table, read)))
             .bind(series)
             .bind(number)
-            .fetch_optional(&mut *tx);
-        let row: Option<(Json<Value>, Option<String>)> = match row.await {
-            Ok(row) => row,
-            Err(error) if comes_from_the_tables(&error) => {
-                go_on(tx).await?;
-                return Ok(unread);
-            }
-            Err(error) => return Err(error),
+            .fetch_optional(&mut *tx)
+            .await;
+        let row: Option<Option<(Json<Value>, Option<String>)>> =
+            unread.or_none(tx, table, row).await?;
+        let Some(row) = row else {
+            return Ok(nobody_knows);
         };
         let Some((Json(stored), previous)) = row else {
             continue;
@@ -413,7 +456,7 @@ async fn last_signature(
         return Ok(match table {
             "receipts" => match Receipt::deserialize(&stored) {
                 Ok(it) => proved(keys, it.key_version, it.signed(previous), &it.signature),
-                Err(_) => unread,
+                Err(_) => nobody_knows,
             },
             _ => match Document::deserialize(&stored) {
                 Ok(it) => proved(
@@ -422,7 +465,7 @@ async fn last_signature(
                     it.signed_after(previous),
                     &it.signature,
                 ),
-                Err(_) => unread,
+                Err(_) => nobody_knows,
             },
         });
     }
@@ -445,7 +488,11 @@ fn proved(
 }
 
 /// The document or the receipt with this number, which is of a series that is here.
-async fn document(tx: &mut PgConnection, number: String) -> Result<NamedDocument, sqlx::Error> {
+async fn document(
+    tx: &mut PgConnection,
+    number: String,
+    unread: &mut Unread,
+) -> Result<NamedDocument, sqlx::Error> {
     let is_receipt = number.starts_with(&format!("{RECEIPT} "));
     let sql = match is_receipt {
         true => {
@@ -459,18 +506,16 @@ async fn document(tx: &mut PgConnection, number: String) -> Result<NamedDocument
     };
     let read = sqlx::query_scalar(sql)
         .bind(&number)
-        .fetch_optional(&mut *tx);
-    let stored: Option<Json<Value>> = match read.await {
-        Ok(stored) => stored,
-        Err(error) if comes_from_the_tables(&error) => {
-            go_on(tx).await?;
-            return Ok(NamedDocument {
-                number,
-                is_there: true,
-                ..NamedDocument::default()
-            });
-        }
-        Err(error) => return Err(error),
+        .fetch_optional(&mut *tx)
+        .await;
+    let table = if is_receipt { "receipts" } else { "documents" };
+    let stored: Option<Option<Json<Value>>> = unread.or_none(tx, table, read).await?;
+    let Some(stored) = stored else {
+        return Ok(NamedDocument {
+            number,
+            is_there: true,
+            ..NamedDocument::default()
+        });
     };
     let Some(Json(stored)) = stored else {
         return Ok(NamedDocument {
@@ -627,6 +672,13 @@ impl Known {
         }
     }
 
+    /// A part of the check, as it says it. The name of a series can have anything.
+    fn part(&self, name: &str) -> String {
+        let said = self.say(&format!("{name}: can't be read to the end (?)"));
+        said.text
+            .map_or("a part of the check".into(), |_| name.into())
+    }
+
     fn is_of_another_company(&self, words: &[&str]) -> bool {
         let [table, number, rest @ ..] = words else {
             return false;
@@ -707,6 +759,7 @@ const SENTENCES: &[&str] = &[
     "?: its sheet isn't the one that was issued",
     "?: the log says something else of the invoice that it replaces",
     "documents that receipts settle and that are gone, or have more than their total: {n}",
+    "documents that receipts settle and that are gone, or have more than their total: can't be read to the end ({c})",
     "documents without a series: {n}",
     "{d} should be there, but it's {d}",
     "{d}: dates must be YYYY-MM-DD or YYYY-MM-DDThh:mm:ss",
@@ -742,6 +795,7 @@ const SENTENCES: &[&str] = &[
     "every table: can't be read to the end ({c})",
     "{n} documents of the series {s} don't have its code from the AT, its scheme for VAT, or what it recovers",
     "{n} receipts of the series {s} don't have its code from the AT",
+    "receipts that are gone, or without a series: can't be read to the end ({c})",
     "receipts that are gone, or without a series: {n}",
     "the cancellations: can't be read to the end ({c})",
     "the cancelled document {u} is gone",
@@ -897,6 +951,8 @@ mod tests {
             "the series FT ?: can't be read to the end (code)",
             "every table: can't be read to the end (table_name)",
             "the registered keys: can't be read to the end (version)",
+            "receipts that are gone, or without a series: can't be read to the end (XX001)",
+            "documents that receipts settle and that are gone, or have more than their total: can't be read to the end (XX001)",
         ] {
             let said = known().say(sentence);
             assert_eq!(said.text.as_deref(), Some(sentence));
