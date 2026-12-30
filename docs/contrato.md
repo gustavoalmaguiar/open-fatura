@@ -285,7 +285,7 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
   | `total` | A fatura, menos as notas de crédito e mais as de débito. Não muda com o que se recebeu |
   | `outstanding` | O que falta receber da fatura |
   | `to_return` | O que há a devolver, quando o que já se liquidou passa do que a fatura vale. Soma as notas anteriores e inclui o que o cliente reteve (`withheld`). O programa não sabe se já foi devolvido, e o ecrã di-lo |
-  | `withheld` | O imposto que o cliente reteve nesta fatura, nos recibos que contam, ou `null` se não reteve nada. A nota não o muda |
+  | `withheld` | O imposto que o cliente reteve nesta fatura, nos recibos que contam, ou `null` se não reteve nada: nunca vem a zero. A nota não o muda |
   | `outstanding_in_debit_notes` | O que falta receber nas notas de débito dela, com esta. Cada uma recebe-se à parte, por isso não está em `outstanding` |
 
   Uma nota de crédito tira primeiro o que falta receber do IVA que as notas de débito acrescentaram, e só depois o da fatura. Por isso, `outstanding` pode não descer. O ecrã mostra os valores como vêm, sem os somar, e cala os que vierem a zero, menos `total`. As frases dele:

@@ -1341,7 +1341,8 @@ pub struct Document {
     /// What the credit notes and the receipts have above the total. The program doesn't know if it was
     /// already given back.
     pub to_return: Option<Decimal>,
-    /// The tax that the customer withheld of this invoice, in the receipts that count. `null` if they withheld nothing.
+    /// The tax that the customer withheld of this invoice, in the receipts that count. `null` if they withheld nothing, and never
+    /// zero.
     /// Whoever sold never received it, and it's in `to_return` as if they had. So nobody gives it back without asking an
     /// accountant: how it's put right depends on what the customer did with it, and the program doesn't know that.
     /// Nothing says how much of `to_return` it is, unless all of the invoice is to return.
