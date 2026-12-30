@@ -156,8 +156,9 @@ function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: Op
   }, [draft, step])
 
   const code = saving.is === 'refused' ? saving.problem.code : null
-  // It went out while they were writing, from another tab or from someone else.
-  if (code === 'draft_issued' || (isIssued && !hasAsker)) {
+  // It went out while they were writing, from another tab or from someone else. Whoever is issuing it hears that from the screen where they
+  // asked: a reading can know it before the answer comes, and would say that it was already issued.
+  if ((code === 'draft_issued' || isIssued) && !hasAsker) {
     return draft.hasUnsaved || draft.loose.length > 0 ? <WentOut draft={draft} /> : <AlreadyIssued id={draft.id} />
   }
   if (code === 'draft_deleted' || code === 'not_found') return <Gone code={code} draft={draft} />

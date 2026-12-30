@@ -152,6 +152,8 @@ export class OpenDraft {
       this.#joined = joinedFrom
       this.#steps = []
     }
+    const { customer } = this.saver.state.written
+    if (customer.is === 'record') this.#bringToSteps(customer.customer)
     this.#emit()
     if (saving.is === 'saved' && revision !== null && !this.#state.isCurrent) void this.check()
   }
@@ -177,7 +179,10 @@ export class OpenDraft {
   undo(): string | null {
     const step = this.#steps.pop()
     if (!step) return null
+    const before = this.saver.state.written.customer
     this.saver.write(step.written)
+    // Their record may have changed in another tab while someone else was chosen.
+    if (step.written.customer.is === 'record' && !isSameCustomer(before, step.written.customer)) void this.saver.refresh()
     this.#emit()
     return step.label
   }
@@ -231,14 +236,23 @@ export class OpenDraft {
    */
   recordChanged(customer?: Customer): void {
     if (customer) {
-      const isOf = ({ customer: it }: Written) => it.is === 'record' && it.customer.id === customer.id
-      for (const step of this.#steps) if (isOf(step.written)) step.written = { ...step.written, customer: { is: 'record', customer } }
+      this.#bringToSteps(customer)
+      const { customer: now } = this.saver.state.written
       // The invoice is already of someone else.
-      if (!isOf(this.saver.state.written)) return
+      if (now.is !== 'record' || now.customer.id !== customer.id) return
+      // Two answers can come in another order.
+      void this.saver.refresh()
     }
     this.#records += 1
     this.#emit()
     if (this.saver.state.saving.is === 'saved' && this.saver.state.revision !== null) void this.check()
+  }
+
+  #bringToSteps(customer: Customer): void {
+    for (const step of this.#steps) {
+      const { customer: before } = step.written
+      if (before.is === 'record' && before.customer.id === customer.id) step.written = { ...step.written, customer: { is: 'record', customer } }
+    }
   }
 
   /** Saves and checks what is on the screen. `true` if the server has it and said what it thinks. */

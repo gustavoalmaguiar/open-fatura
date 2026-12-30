@@ -41,6 +41,8 @@ export type Snapshot = {
 /** How long to wait after the last key, and after each request without an answer. */
 const PAUSE = 600
 const RETRIES = [2_000, 5_000, 15_000, 30_000]
+/** The same for a reading. One that fails this many times waits until someone asks again, as when they come back to the page. */
+const READ_AGAIN = [2_000, 5_000, 15_000]
 
 /** Also when nothing can be saved for now: whoever wrote it may be gone when it can. */
 const AGAIN: readonly Problem['code'][] = ['try_again', 'internal_error', 'second_copy_stopped']
@@ -56,6 +58,13 @@ export class Saver {
   #failures = 0
   #timer: ReturnType<typeof setTimeout> | undefined
   #running: Promise<void> | null = null
+  #reading: Promise<void> = Promise.resolve()
+  #isReading = false
+  /** Something may have changed on the server since the last reading began. */
+  #isBehind = false
+  /** How many readings in a row served for nothing: they failed, or came from before what was saved meanwhile. */
+  #misses = 0
+  #readTimer: ReturnType<typeof setTimeout> | undefined
   #listeners = new Set<() => void>()
 
   constructor(requests: Requests, start: Written | Draft) {
@@ -109,7 +118,11 @@ export class Saver {
     this.#set({ written, ...(!waits && (isDirty || !this.#running) && { saving }) })
     if (waits) return
     if (isDirty) this.#later(PAUSE)
-    else if (!this.#running) clearTimeout(this.#timer)
+    else if (!this.#running) {
+      clearTimeout(this.#timer)
+      // It's as it was, so nothing goes, and whoever was waiting for that can read now.
+      if (this.#isBehind) void this.#readNow()
+    }
   }
 
   #later(pause: number): void {
@@ -127,6 +140,7 @@ export class Saver {
     clearTimeout(this.#timer)
     this.#running ??= this.#run().finally(() => {
       this.#running = null
+      if (this.#isBehind) void this.#readNow()
     })
     return this.#running
   }
@@ -236,17 +250,50 @@ export class Saver {
     return this.flush()
   }
 
-  /** Someone may have changed it while nobody was looking at this page. */
-  async refresh(): Promise<void> {
-    if (this.#state.revision === null || this.isDirty || this.#running) return
-    const answer = await this.#requests.read()
-    // Whoever started to write in the meantime saves first, and then it's put together.
-    if (this.isDirty || this.#running) return
-    if (!answer.ok) {
-      if (answer.problem && !isAgain(answer.problem)) this.#settle({ is: 'refused', problem: answer.problem })
-      return
+  /** Someone may have changed it, or the record of its customer, while nobody was looking at this page. */
+  refresh(): Promise<void> {
+    this.#misses = 0
+    return this.#readNow()
+  }
+
+  #readNow(): Promise<void> {
+    if (this.#state.revision === null) return Promise.resolve()
+    clearTimeout(this.#readTimer)
+    this.#isBehind = true
+    if (!this.#isReading) this.#reading = this.#catchUp()
+    return this.#reading
+  }
+
+  /** More and more apart, so that whoever never stops writing isn't followed by a reading that is always too late. */
+  #readLater(): void {
+    const pause = READ_AGAIN[Math.min(this.#misses, READ_AGAIN.length - 1)]
+    this.#misses += 1
+    this.#readTimer = setTimeout(() => void this.#readNow(), pause)
+  }
+
+  async #catchUp(): Promise<void> {
+    // Not when the promise ends: whoever asked just before that would be asking someone who already left.
+    this.#isReading = true
+    try {
+      while (this.#isBehind) {
+        // Whoever is writing saves first, and then it's read.
+        if (this.isDirty || this.#running) return
+        this.#isBehind = false
+        const { revision } = this.#state
+        const answer = await this.#requests.read()
+        // It can be from before what changed in the meantime. The revision of the draft doesn't say it, if it was the record.
+        if (this.#isBehind) continue
+        // They wrote while it was on its way, and it may already be saved.
+        if (this.isDirty || this.#running || this.#state.revision !== revision) return this.#readLater()
+        if (answer.ok) {
+          this.#misses = 0
+          this.take(answer.body)
+        } else if (answer.problem && !isAgain(answer.problem)) this.#settle({ is: 'refused', problem: answer.problem })
+        else if ((answer.problem || !answer.outdated) && this.#misses < READ_AGAIN.length) this.#readLater()
+      }
+    } finally {
+      this.#isReading = false
     }
-    this.take(answer.body)
   }
 
   /** What the server has now, if there is nothing here that it doesn't have. */
