@@ -6,11 +6,11 @@
 pub mod made_up;
 mod producer;
 
-use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, parse_decimal};
+use open_fatura_motor::{Decimal, IssuedDocument, PublicKey, SeriesVerifier, parse_decimal};
 use open_fatura_servidor::{
     CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document,
-    DocumentWarning as Warning, IssueError, IssueRequest, IssuedReceipt, Issuer, Keys, Producer,
-    ReceiptError, ReceiptRequest, Session, SigningProgram, create_company,
+    DocumentWarning as Warning, InvoiceAfter, IssueError, IssueRequest, IssuedReceipt, Issuer,
+    Keys, Producer, ReceiptError, ReceiptRequest, Session, SigningProgram, create_company,
 };
 use open_fatura_servidor_protocol::signing::{SignRequest, listen};
 use open_fatura_testes::{Signer, key_to_keep, serve};
@@ -1310,6 +1310,38 @@ impl Setup {
 
     pub async fn try_issue(&self, draft: Uuid) -> Result<Document, IssueError> {
         self.try_issue_confirming(draft, &[]).await
+    }
+
+    /// What anyone reads of an invoice and of the notes that still count.
+    pub async fn invoice_as_read(&self, invoice: Uuid) -> InvoiceAfter {
+        let (issuer, company) = (&self.issuer, &self.company);
+        let read = async |id| {
+            let document = issuer.document(company.id, &company.ana, id);
+            document.await.unwrap()
+        };
+        let amount = |it: &str| parse_decimal(it).unwrap();
+        let found = read(invoice).await;
+        let mut total = amount(&found.issued.document.gross);
+        let mut debits = Decimal::new(0, 2);
+        let notes = issuer.correctable(company.id, &company.ana, invoice);
+        for note in notes.await.unwrap().notes {
+            let note = read(note.id).await;
+            let gross = amount(&note.issued.document.gross);
+            if note.issued.document.document_number.starts_with("NC ") {
+                total -= gross;
+            } else {
+                total += gross;
+                debits += amount(&note.outstanding.unwrap());
+            }
+        }
+        let owed = [&found.outstanding, &found.to_return].map(|it| amount(it.as_ref().unwrap()));
+        assert!(owed.contains(&Decimal::ZERO), "{owed:?}");
+        InvoiceAfter {
+            total: total.to_string(),
+            outstanding: found.outstanding.unwrap(),
+            to_return: found.to_return.unwrap(),
+            outstanding_in_debit_notes: debits.to_string(),
+        }
     }
 
     pub async fn try_issue_confirming(

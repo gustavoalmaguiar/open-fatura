@@ -301,7 +301,9 @@ export const SECRET = 'mais uma frase comprida'
 
 /** Someone else with access to the same company. */
 export async function another(someone: Someone, name: string, role: 'member' | 'reader' = 'member'): Promise<void> {
-  const { body } = await someone.ask<{ code: string }>('POST', `${someone.company}/invitations`, { user_code: name, name: `${name} Exemplo`, role })
+  const { status, body } = await someone.ask<{ code: string }>('POST', `${someone.company}/invitations`, { user_code: name, name: `${name} Exemplo`, role })
+  // Every journey asks the same server, so each one needs people of its own.
+  assert.equal(status, 200, `${name}: ${JSON.stringify(body)}`)
   const joined = await someone.ask('POST', `${someone.company}/codes/redeem`, { action: 'join', code: body.code, login: name, password: SECRET })
   assert.equal(joined.status, 200, JSON.stringify(joined.body))
 }

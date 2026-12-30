@@ -26,6 +26,10 @@ export type Route =
   | { at: 'outstanding'; company: string; customer: string | null; credited: boolean }
   /** The SAF-T file, for the AT. */
   | { at: 'saft'; company: string }
+  /** Who is in the company, and the invitations. A code that was just made is never in the address. */
+  | { at: 'people'; company: string }
+  | { at: 'invite'; company: string }
+  | { at: 'person'; company: string; id: string }
   | { at: 'nowhere' }
 
 /** What happened to a document, as it goes in the address. */
@@ -60,6 +64,9 @@ const CANCEL_RECEIPT = pattern('/empresas/:id/recibos/:id/anular')
 const OUTSTANDING = pattern('/empresas/:id/falta-recibo')
 const CREDITED = pattern('/empresas/:id/creditado-depois-de-pago')
 const SAFT = pattern('/empresas/:id/saft')
+const PEOPLE = pattern('/empresas/:id/pessoas')
+const INVITE = pattern('/empresas/:id/pessoas/convidar')
+const PERSON = pattern('/empresas/:id/pessoas/:id')
 
 export function readRoute(address: string): Route {
   const [path = '', search = ''] = address.split('?')
@@ -103,6 +110,12 @@ export function readRoute(address: string): Route {
   }
   const [saft] = of(SAFT) ?? []
   if (saft) return { at: 'saft', company: saft }
+  const [people] = of(PEOPLE) ?? []
+  if (people) return { at: 'people', company: people }
+  const [invite] = of(INVITE) ?? []
+  if (invite) return { at: 'invite', company: invite }
+  const person = of(PERSON)
+  if (person) return { at: 'person', company: person[0], id: person[1] }
   const document = of(DOCUMENT)
   return document ? { at: 'document', company: document[0], id: document[1] } : { at: 'nowhere' }
 }
@@ -132,6 +145,12 @@ export function addressOf(route: Exclude<Route, { at: 'nowhere' }>): string {
       return `${company}/${route.credited ? 'creditado-depois-de-pago' : 'falta-recibo'}${route.customer ? `?cliente=${route.customer}` : ''}`
     case 'saft':
       return `${company}/saft`
+    case 'people':
+      return `${company}/pessoas`
+    case 'invite':
+      return `${company}/pessoas/convidar`
+    case 'person':
+      return `${company}/pessoas/${route.id}`
     case 'correct':
       return `${company}/documentos/${route.id}/corrigir${route.why ? `?porque=${WHY[route.why]}` : ''}`
   }

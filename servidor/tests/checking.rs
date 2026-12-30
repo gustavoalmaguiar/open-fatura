@@ -9,7 +9,7 @@ use open_fatura_servidor::{
     Document, DocumentWarning as Warning, DraftCheck, DraftError, FieldProblem, IssueError,
     IssueRequest, LineAmounts, ProblemCode,
 };
-use sqlx::Executor;
+use sqlx::{AssertSqlSafe, Executor};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -815,10 +815,10 @@ async fn a_changed_document_stops_the_company() {
         .issuer
         .check_draft(it.company.id, &it.company.ana, draft)
         .await;
-    assert!(matches!(
-        result,
-        Err(DraftError::Other(IssueError::Stopped))
-    ));
+    assert!(
+        matches!(result, Err(DraftError::Other(IssueError::Stopped))),
+        "{result:?}"
+    );
     assert!(it.is_stopped().await);
     // From then on it's one more thing to tell, and whoever is writing sees the others too.
     run(&mut it, "update draft_lines set quantity = null").await;
@@ -1337,20 +1337,31 @@ async fn checks_again_if_the_day_changes_meanwhile() {
     let mut it = setup().await;
     let draft = it.company.draft(&mut it.app).await;
     let mut owner = it.server.connect(OWNER).await;
-    // The first time that someone reads the draft, it's still the day before.
-    let yesterday = "create sequence times_read;
-        grant usage on times_read to open_fatura_app;
-        alter function shown_draft_json rename to draft_today;
-        create function shown_draft_json(p_draft uuid) returns jsonb language sql volatile
-            return draft_today(p_draft) || case nextval('times_read')
-                when 1 then '{\"today\": \"2000-01-01\"}' else '{}' end::jsonb";
-    owner.execute(yesterday).await.unwrap();
+    // The first time that someone reads the draft, it's still the day before. Nothing can be written then, so what says
+    // that it was read is a lock, which stays with the connection.
+    let yesterday = |lock: i32| {
+        format!(
+            "create or replace function shown_draft_json(p_draft uuid) returns jsonb language plpgsql volatile as $$
+             declare
+                 was_read boolean := exists (
+                     select from pg_locks where locktype = 'advisory' and objid = {lock}
+                 );
+             begin
+                 perform pg_try_advisory_lock({lock});
+                 return draft_today(p_draft) || case when was_read then '{{}}' else '{{\"today\": \"2000-01-01\"}}' end::jsonb;
+             end $$"
+        )
+    };
+    let rename = "alter function shown_draft_json rename to draft_today";
+    owner.execute(rename).await.unwrap();
+    owner.execute(AssertSqlSafe(yesterday(1))).await.unwrap();
     let checked = check(&it, draft).await;
     assert_eq!(told(&checked.problems), []);
     assert_ne!(checked.draft.shown.today.as_deref(), Some("2000-01-01"));
+    let read = "select count(*) from pg_locks where locktype = 'advisory' and objid = 1";
+    assert_eq!(it.company.get::<i64>(&mut it.app, read).await, 1);
     // The other tests don't fail for this either.
-    let again = "alter sequence times_read restart";
-    owner.execute(again).await.unwrap();
+    owner.execute(AssertSqlSafe(yesterday(2))).await.unwrap();
     assert!(it.try_issue(draft).await.is_ok());
 }
 

@@ -23,6 +23,7 @@ import argparse
 import datetime
 import json
 import os
+import random
 import re
 import shutil
 import signal
@@ -71,17 +72,27 @@ def build():
     subprocess.run(["pnpm", "build"], cwd=ROOT / "web", check=True)
 
 
+# None of these goes to a connection on its way out: those get theirs from 32768 up in Linux, and from 49152 in macOS. The
+# server only listens in 127.0.0.1, and whoever asks for localhost tries [::1] first. When the port was one of theirs, once in
+# some thousands that connection went out from the same port, connected to itself, and got its own request as the answer.
+PORTS = range(20000, 32768)
+
+
 def free_port(wanted, is_for_a_person):
     # An address that is always the same is only good for people. Two runs at the same time would both take it.
-    for port in [wanted] if wanted else [8080, 0] if is_for_a_person else [0]:
+    always = [wanted] if wanted else [8080] if is_for_a_person else []
+    for port in [*always, *([] if wanted else random.sample(PORTS, 100))]:
         with socket.socket() as attempt:
-            attempt.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # To have it again right after stopping, as the server does. In macOS it also takes one that another program has in
+            # every address, so it's not for the ones that nobody asked for.
+            if port in always:
+                attempt.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 attempt.bind(("127.0.0.1", port))
             except OSError:
                 continue
-            return attempt.getsockname()[1]
-    sys.exit(f"port {wanted} is taken")
+            return port
+    sys.exit(f"port {wanted} is taken" if wanted else "no port is free")
 
 
 def wait_until(is_ready, process, log):

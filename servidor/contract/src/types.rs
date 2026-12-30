@@ -1088,6 +1088,27 @@ pub struct DraftCheck {
     /// how much a payment with a `null` amount is, so the screen shows it. `null` while nobody can tell, and if there is
     /// nothing left to receive.
     pub to_receive: Option<Decimal>,
+    /// Only in a note. `null` in an invoice, without `totals`, and while there is a problem that can change it: in the
+    /// lines, in the series or in what the note corrects.
+    pub invoice_after: Option<InvoiceAfter>,
+}
+
+/// What an invoice would have if the note was issued now, with what was received and with the notes that still count.
+/// It's the same that anyone reads after issuing it. `fingerprint` doesn't change with what someone receives in the
+/// meantime, so then this can be another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct InvoiceAfter {
+    /// The invoice less its credit notes, plus its debit notes. What was received doesn't change it.
+    pub total: Decimal,
+    /// Of the invoice, as `Document` will say it. The same for `to_return`. One of them is always zero.
+    pub outstanding: Decimal,
+    /// With what the notes before this one left to give back. It includes the tax that the customer withheld, which they
+    /// didn't pay: nobody gives that back without asking an accountant. Nothing says how much of this it is.
+    pub to_return: Decimal,
+    /// What is still to be received in all of its debit notes. Each one is received by itself, and isn't in
+    /// `outstanding`.
+    pub outstanding_in_debit_notes: Decimal,
 }
 
 /// What a line shows for its amount, already rounded: the same in the check of a draft, in the document and in

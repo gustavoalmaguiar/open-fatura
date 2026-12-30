@@ -709,7 +709,7 @@ impl Issuer {
     async fn checked(
         &self,
         mut tx: Transaction<'static, Postgres>,
-        company: Uuid,
+        (company, session): (Uuid, &Session),
         code: &str,
         id: Uuid,
         written: &DraftContent,
@@ -731,7 +731,10 @@ impl Issuer {
             Err(DraftError::Invalid(problems)) => return Ok((tx, Err(problems))),
             Err(error) => return Err(failed(error)),
         }
-        let (mut tx, mut open) = self.review_in(tx, company, id).await.map_err(failed)?;
+        let (mut tx, mut open) = self
+            .review_in(tx, company, session, id)
+            .await
+            .map_err(failed)?;
         if let Some(replaces) = &replaces {
             // The sale was what the wrong invoice said, and not what the records say now.
             for (line, copied) in open.shown.lines.iter_mut().zip(&replaces.lines) {
@@ -740,7 +743,7 @@ impl Issuer {
         }
         open.shown.replaces = replaces;
         let series = Series::read(&mut tx, written.series_id).await?;
-        let checked = self.check_open(tx, company, open, series).await;
+        let checked = self.check_open(tx, company, session, open, series).await;
         let (tx, check) = checked.map_err(failed)?;
         Ok((tx, Ok(check)))
     }
@@ -764,7 +767,9 @@ impl Issuer {
         }
         // Nobody else can be using these, so nobody waits.
         let ids = (Uuid::now_v7(), Uuid::now_v7());
-        let prepared = self.prepare(tx, company, &code, content, ids).await?;
+        let prepared = self
+            .prepare(tx, (company, session), &code, content, ids)
+            .await?;
         prepared.tx.rollback().await?;
         Ok(prepared.check)
     }
@@ -883,7 +888,9 @@ impl Issuer {
             check,
             note,
             invoice: draft,
-        } = self.prepare(tx, company, &code, content, ids).await?;
+        } = self
+            .prepare(tx, (company, session), &code, content, ids)
+            .await?;
         if check.fingerprint != request.seen {
             return Err(ReplacementError::Changed);
         }
@@ -959,7 +966,7 @@ impl Issuer {
     async fn prepare(
         &self,
         tx: Transaction<'static, Postgres>,
-        company: Uuid,
+        (company, session): (Uuid, &Session),
         code: &str,
         content: &ReplacementContent,
         (note_id, invoice_id): (Uuid, Uuid),
@@ -1129,7 +1136,7 @@ impl Issuer {
                 let written = written.as_draft(kind.as_deref(), Some(&invoice));
                 let kept = match written {
                     Ok(written) => {
-                        self.checked(tx, company, code, note_id, &written, None)
+                        self.checked(tx, (company, session), code, note_id, &written, None)
                             .await?
                     }
                     Err(problems) => (tx, Err(problems)),
@@ -1203,7 +1210,14 @@ impl Issuer {
         };
         let has_lines = !written.lines.is_empty();
         let (mut tx, found) = self
-            .checked(tx, company, code, invoice_id, &written, Some(replaces))
+            .checked(
+                tx,
+                (company, session),
+                code,
+                invoice_id,
+                &written,
+                Some(replaces),
+            )
             .await?;
         let mut draft = None;
         match found {

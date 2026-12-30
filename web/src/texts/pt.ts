@@ -47,6 +47,10 @@ const lineFields: Record<LineField | 'discount' | 'exemption' | 'product', strin
   product: 'artigo',
 }
 
+/** Of a code to send to someone. */
+type Letter = { inviter: string; company: string; address: string; everyCompany: string; code: string; until: string; isReader: boolean; isTraining: boolean }
+const ONLY_TEST = 'Só para desenvolver, com dados inventados. Os documentos não são faturas.'
+
 const roles: Record<Role, string> = { admin: 'Administrador', member: 'Passa faturas', reader: 'Só consulta' }
 
 const fields: Record<Field, string> = { series_id: 'a série', date: 'a data', customer: 'o cliente', lines: 'as linhas' }
@@ -78,6 +82,7 @@ export const pt = {
     loading: 'A abrir…',
     retry: 'Tentar outra vez',
     cancel: 'Cancelar',
+    working: 'Um momento…',
     back: 'Voltar',
     close: 'Fechar',
     choose: 'Escolher',
@@ -1427,6 +1432,164 @@ export const pt = {
     /** It isn't something that goes away by trying again. */
     stopped: 'Este ficheiro não se pode fazer',
     stoppedText: 'Um documento já emitido foi alterado, e o ficheiro não seria verdadeiro. Não vale a pena repetir. Avise já quem lhe instalou ou aloja este programa, e o contabilista, por causa dos prazos.',
+  },
+
+  roles,
+  moment: (day: Day, hour: string) => `${f.day(day)}, às ${hour}`,
+
+  /** docs/contrato.md, "Pessoas". */
+  people: {
+    title: 'Pessoas da empresa',
+    invite: 'Convidar',
+    notAllowed: 'Só quem administra a empresa vê e convida pessoas. Peça-o a um administrador.',
+    you: '(a sua conta)',
+    cannotSignIn: 'ainda não consegue entrar',
+    cameIn: (day: Day, withYear: boolean, by: 'me' | { code: string } | null) =>
+      `Entrou a ${withYear ? f.day(day) : f.dayAndMonth(day)}${by === null ? '' : by === 'me' ? ', por convite seu' : `, por convite de ${by.code}`}.`,
+    /** Nobody else could give them another code: `offerRecovery` is only for others, and `reset-access` is of whoever runs the server. */
+    alone: 'Mais ninguém administra esta empresa',
+    aloneText: 'Se perder a palavra-passe, só quem aloja este programa lha pode repor. Se puder, dê também esse acesso a alguém da sua confiança.',
+    invitations: 'Convites por aceitar',
+    until: (moment: string) => `o código serve até ${moment}`,
+    ended: (moment: string) => `o código deixou de servir a ${moment}, e ninguém o usou`,
+    newCode: 'Dar outro código',
+    newCodeText: 'O código anterior deixa logo de servir. O novo só aparece uma vez.',
+    withdraw: 'Retirar o convite',
+    withdrawText: 'O código deixa logo de servir. Faça isto se ele foi parar à pessoa errada, ou se o convite foi um engano.',
+    news: {
+      withdrawn: (name: string) => `Retirou o convite de ${stop(name)} O código já não serve.`,
+      came_in: (name: string) => `${name} já entrou com este convite, e está na lista de cima. Se não devia ter entrado, abra essa pessoa e tire-a da empresa.`,
+      gone: (name: string) => `O convite de ${name} já não existe: alguém o retirou. Se ainda o quer, convide outra vez.`,
+      changed: (name: string) => `Entretanto, alguém mudou o convite de ${stop(name)} Está aqui como ficou.`,
+    },
+    hasAnother: 'Mas esta pessoa tem outro convite, feito entretanto.',
+    /** Asking again does no harm in both. */
+    lost: {
+      code: 'O servidor não respondeu. Carregue outra vez: recebe outro código, e o anterior deixa de servir.',
+      withdraw: 'O servidor não respondeu, e o código ainda pode servir. Carregue outra vez.',
+    },
+    left: 'Já saíram',
+    leftText: 'O código de utilizador fica, porque nunca mais pode ser de outra pessoa.',
+  },
+  invite: {
+    title: 'Convidar uma pessoa',
+    isAccountant: 'É o contabilista?',
+    accountant: 'Sim, ou alguém que só precisa de consultar',
+    issues: 'Não, vai passar faturas',
+    /** An administrator is the one who can cancel and who sees this page. */
+    manages: 'Também pode anular faturas e gerir pessoas?',
+    yes: 'Sim',
+    no: 'Não',
+    can: {
+      reader: 'Vê toda a faturação, descarrega os PDF e faz o ficheiro SAF-T. Não emite nem muda nada: um documento emitido em nome da empresa não se desfaz.',
+      member: 'Emite faturas e notas, e regista o que os clientes pagam. Vê toda a faturação da empresa, e não só a sua.',
+      admin: 'Pode fazer tudo. Também pode tirar qualquer pessoa da empresa, incluindo quem lhe deu este acesso.',
+    },
+    name: 'Nome da pessoa',
+    code: 'Código de utilizador',
+    codeHint: 'Já está preenchido, e pode ficar assim. Vai em cada documento que esta pessoa emitir, para se saber quem foi. Depois de convidar, não se muda.',
+    submit: 'Convidar',
+    working: 'A convidar…',
+    missing: { answer: 'Escolha uma resposta.', name: 'Escreva o nome da pessoa.', user_code: 'Escreva um código, como «rita».' },
+    /** It only asks: two people can have the same name. */
+    same: (code: string) => `Já há alguém com este nome na empresa, com o código ${code}. Se é a mesma pessoa, não precisa de outro convite.`,
+    sameInvited: (code: string) => `Já há um convite por aceitar com este nome, com o código ${code}. Se é a mesma pessoa, peça outro código na lista, em vez de a convidar duas vezes.`,
+    cameBack: (code: string) => `Já esteve na empresa alguém com este nome, com o código ${code}. Se é a mesma pessoa, convide-a, e ela entra com o nome e a palavra-passe que tinha.`,
+    gone: 'O código já não está nesta página. Carregue outra vez em «Convidar», sem mudar nada: recebe outro, e o anterior deixa de servir.',
+    lost: 'O servidor não respondeu, e o convite pode já existir. Carregue outra vez em «Convidar», sem mudar nada: recebe outro código, e o anterior deixa de servir.',
+  },
+  person: {
+    nobody: 'Esta pessoa não está na lista',
+    gone: 'O código já não está nesta página. Se ainda não o entregou, dê outro: o anterior deixa de servir.',
+    code: (code: string) => `Código de utilizador: ${code}`,
+    /** It can only be whoever is reading, because they administer it. */
+    hasToStay: 'Para deixar de o fazer, ou para sair da empresa, dê primeiro este acesso a outra pessoa. A empresa não pode ficar sem ninguém que o tenha.',
+    can: 'O que pode fazer',
+    losesRole: (isMe: boolean) => (isMe ? 'Os convites que fez e ninguém usou deixam de servir. Deixa também de ver esta página.' : 'Os convites que esta pessoa fez e ninguém usou deixam de servir.'),
+    save: 'Gravar',
+    saved: 'Ficou gravado, e já vale.',
+    meanwhile: (name: string, role: string) => `Entretanto, alguém mudou isto. Agora está assim: ${name}, ${role.toLowerCase()}. O que pediu não ficou feito. Se ainda o quer, carregue outra vez.`,
+    left: (name: string) => `${name} já não está na empresa`,
+    leftText: 'Já não consegue entrar. O que já descarregou fica com essa pessoa. Para saber o que emitiu, abra cada documento: diz quem o emitiu.',
+    here: 'Quem está na empresa',
+    hereText: 'Comece por quem administra: pode convidar outras pessoas e tirar qualquer uma. Se houver aqui alguém que não conheça, abra essa pessoa e tire-a já.',
+    /** The rest of `known`, which was in the page before. */
+    leftKnown: 'Se foi porque outra pessoa pode saber a palavra-passe, peça agora a quem aloja este programa que lhe reponha o acesso. Só depois a convide, com outro código de utilizador.',
+    access: {
+      title: 'Não consegue entrar, ou a palavra-passe não é segura?',
+      what: 'O que aconteceu?',
+      happened: { forgot: 'Esqueceu-se da palavra-passe', known: 'Outra pessoa pode sabê-la, ou perdeu o telemóvel', time: 'É altura de a mudar' },
+      then: {
+        forgot: 'Dê-lhe um código, para escolher outra. Até o usar, nada muda: a palavra-passe antiga e as sessões abertas continuam a servir.',
+        time: 'As sessões abertas desta pessoa acabam já. Ela entra com a palavra-passe antiga, e só pode escolher outra.',
+      },
+      button: { forgot: 'Dar um código', time: 'Pedir outra palavra-passe' },
+      /** docs/contrato.md, "Recuperar o acesso ou pedir outra palavra-passe?". */
+      knownTitle: 'Um código não chega: quem a sabe continua a poder entrar',
+      known: [
+        'Tire já esta pessoa da empresa, aqui em baixo.',
+        'Veja, na página que se segue, quem está na empresa. Pode haver alguém que não conheça.',
+        'Peça a quem aloja este programa que lhe reponha o acesso. A pessoa recebe um código, e escolhe outra palavra-passe.',
+        'Convide-a outra vez, com outro código de utilizador. Ela usa o convite com o mesmo nome de entrada e a palavra-passe nova.',
+      ],
+      lost: {
+        forgot: 'O servidor não respondeu. Carregue outra vez: recebe outro código, e o anterior deixa de servir.',
+        time: 'O servidor não respondeu, e o pedido pode ter ficado feito. Carregue outra vez: pedir duas vezes não faz mal.',
+      },
+      asked: 'Ficou pedido. Da próxima vez que entrar, esta pessoa escolhe outra palavra-passe.',
+    },
+    remove: {
+      title: 'Tirar da empresa',
+      ask: 'Tirar esta pessoa da empresa',
+      askMe: 'Sair desta empresa de vez',
+      what: (isMe: boolean, isAdmin: boolean) => [
+        isMe ? 'Deixa já de entrar nesta empresa. Para voltar, precisa de um convite.' : 'Deixa já de entrar, mesmo com a sessão aberta. Para voltar, precisa de um convite.',
+        ...(isAdmin ? ['Os convites que fez e ninguém usou deixam de servir.'] : []),
+        'O que emitiu continua na empresa, com o código de utilizador.',
+      ],
+      button: (name: string) => `Tirar ${name}`,
+      buttonMe: 'Sair da empresa',
+      lost: 'O servidor não respondeu, e pode já ter saído. Carregue outra vez: pedir duas vezes não faz mal.',
+    },
+  },
+  /** A code that was just made. It never goes in a message about something that failed. */
+  given: {
+    title: (name: string) => `Convite para ${name}`,
+    onlyNow: 'Este código só aparece agora',
+    held: 'O código está pronto, mas falhou a ligação. Fique nesta página: aparece quando ela voltar.',
+    onlyFor: 'Entregue-o só a esta pessoa: quem o tiver entra no lugar dela.',
+    code: 'Código',
+    address: 'Onde se usa',
+    works: 'Serve',
+    until: (moment: string) => `uma só vez, até ${moment}`,
+    toSend: 'Texto para enviar',
+    toSendText: 'Leva o endereço e o código, e serve a quem nunca viu este programa.',
+    done: 'Já o copiei',
+    wrongPerson: 'Se o código for parar à pessoa errada, retire o convite, que fica na lista de pessoas. Se o perder, peça lá outro.',
+    recoveryTitle: (name: string) => `Código para ${name}`,
+    recoveryWrongPerson: 'Se o código for parar à pessoa errada, peça outro: este deixa de servir. Se alguém já o pode ter usado, tire esta pessoa da empresa e fale com quem aloja este programa.',
+    recovery: (it: Letter) =>
+      [
+        `${it.inviter}, de ${it.company}, deu-lhe um código para escolher outra palavra-passe. Na dúvida, telefone-lhe antes de abrir, para um número que já conheça.`,
+        [`1. Abra ${it.address}`, `2. Escreva o código: ${it.code}`, '3. Escolha outra palavra-passe, com 15 caracteres ou mais. O nome com que entra aparece nessa página.'].join('\n'),
+        `O código serve uma só vez, até ${it.until}. Ao usá-lo, acabam as sessões que tiver abertas. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.`,
+        ...(it.isTraining ? [ONLY_TEST] : []),
+      ].join('\n\n'),
+    letter: (it: Letter) =>
+      [
+        `${it.inviter}, de ${it.company}, deu-lhe acesso ao programa onde a empresa passa as faturas. Na dúvida, telefone-lhe antes de abrir, para um número que já conheça.`,
+        [
+          `1. Abra ${it.address} no computador ou no telemóvel. Não é preciso instalar nada.`,
+          `2. Escreva o código: ${it.code}`,
+          '3. Invente um nome para entrar e uma palavra-passe com 15 caracteres ou mais. Quatro palavras ao acaso são uma boa escolha. Mais ninguém fica a saber a palavra-passe, nem quem lhe deu o acesso. Se já trabalhou nesta empresa, use o nome e a palavra-passe que tinha.',
+          `4. Guarde o endereço: é por ele que volta a entrar. Se trabalha com várias empresas, também pode entrar em ${it.everyCompany}, com o NIF de cada uma. Cada empresa é uma entrada à parte, com a sua própria palavra-passe.`,
+        ].join('\n'),
+        `O código serve uma só vez, até ${it.until}. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.`,
+        ...(it.isReader
+          ? ['Vai poder ver os documentos da empresa, descarregar os PDF e fazer o ficheiro SAF-T. Não consegue emitir nem mudar nada. Só tem de ter cuidado com uma coisa: o primeiro PDF que alguém descarrega de cada documento é o original, que é para o cliente. O programa avisa quando ele ainda não saiu. Nesse caso, fale primeiro com a empresa.']
+          : []),
+        ...(it.isTraining ? [ONLY_TEST] : []),
+      ].join('\n\n'),
   },
 }
 

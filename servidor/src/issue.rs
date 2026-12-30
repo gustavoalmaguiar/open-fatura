@@ -799,6 +799,19 @@ impl Issuer {
         }
     }
 
+    /// The same as [`refuse`], for whoever only reads, or wrote something that can't stay.
+    pub(crate) async fn refuse_apart(
+        &self,
+        tx: Transaction<'static, Postgres>,
+        company: Uuid,
+        session: &Session,
+        problem: Problem,
+    ) -> Result<IssueError, sqlx::Error> {
+        drop(tx);
+        let tx = begin_for(&self.pool, company, session).await?;
+        refuse(tx, company, problem).await
+    }
+
     /// Why there is no such draft, if there is no document either.
     async fn not_there(tx: &mut PgConnection, draft: Uuid) -> Result<IssueError, sqlx::Error> {
         let fate: Option<String> = sqlx::query_scalar("select draft_fate($1)")

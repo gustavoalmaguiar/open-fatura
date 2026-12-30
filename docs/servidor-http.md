@@ -775,7 +775,7 @@ A resposta leva [`X-Accel-Buffering: no`](https://nginx.org/en/docs/http/ngx_htt
 
 ## Os ecrãs
 
-Estão em [`web/`](../web/src/app.tsx). Por agora servem para entrar, escolher a empresa, escrever uma fatura, emiti-la, descarregar o PDF, corrigi-la ou anulá-la, registar o que o cliente pagou, e fazer o ficheiro SAF-T. A gestão de pessoas ainda só se faz por pedidos. **Este comando compila o que falta, cria três empresas inventadas e diz o endereço e a palavra-passe:**
+Estão em [`web/`](../web/src/app.tsx). Por agora servem para entrar, escolher a empresa, escrever uma fatura, emiti-la, descarregar o PDF, corrigi-la ou anulá-la, registar o que o cliente pagou, e fazer o ficheiro SAF-T. Quem administra vê as pessoas da empresa, convida-as, muda o que podem fazer, ajuda-as a entrar e tira-as. **Este comando compila o que falta, cria três empresas inventadas e diz o endereço e a palavra-passe:**
 
 ```sh
 scripts/try-screens.py
@@ -825,6 +825,18 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | O mês que propõem conta-se pela hora do servidor, que vem em cada resposta (`Date`). Se o mês mudar com a página aberta, mostram o novo, e nada se pede antes de a pessoa o ver | Aberta em dezembro, a página ainda propunha novembro em janeiro |
 | Enquanto o servidor acaba outro ficheiro da empresa, dizem-no e voltam a pedir sozinhos, até um minuto | O servidor só faz um de cada vez, e quem muda de período não tem de saber porquê |
 | Se um documento foi alterado depois de emitido, o ecrã do SAF-T diz que não vale a pena repetir, e quem se avisa. Não mostra o botão | Parecia uma falha de rede, e alguém ficava a tentar |
+| Para convidar, perguntam se é o contabilista, e a quem vai passar faturas se também pode anular e gerir pessoas. Nada vem escolhido, e dizem antes de enviar o que cada um passa a poder | Com acesso a mais, um contabilista podia emitir em nome da empresa, e isso não se desfaz |
+| O código de um convite só aparece na página que o acabou de pedir, uma vez, e só a quem o pediu. Desaparece quando a sessão acaba ou é de outra pessoa, e ao sair da página. Não vai no endereço, nem numa mensagem de erro, nem fica no browser. Se alguém fechar a página antes de o copiar, o browser pergunta | Quem tiver o código entra no lugar da pessoa |
+| Antes de dar outro código a um convite, vêem se ele ainda existe. Se a pessoa já entrou, ou se alguém o retirou ou mudou, dizem-no, e não o fazem outra vez | Pedir um código refaz um convite que outro administrador tirou |
+| Se já houver alguém com o mesmo nome, avisam, e nunca impedem | Podem ser duas pessoas, ou a mesma convidada duas vezes |
+| Quando o servidor recusa uma coisa por falta de permissão, voltam a ler a sessão | O acesso pode ter mudado, e a página continuava a mostrar o que já não era para aquela pessoa |
+| A quem é a única pessoa que administra a empresa, dizem que só quem aloja o programa lhe pode repor a palavra-passe | Mais ninguém lhe pode dar um código, e só o descobria quando já não conseguia entrar |
+| À única pessoa que administra a empresa, não mostram como deixar de o fazer nem como sair. Dizem-lhe que dê primeiro esse acesso a outra | O servidor recusava, e ela só o sabia depois de tentar |
+| A quem não consegue entrar, perguntam o que aconteceu, e nunca que pedido fazer. Se outra pessoa puder saber a palavra-passe, não dão um código: dizem os três passos | Um código não tira de lá quem já a sabe |
+| Dizem quando cada pessoa entrou para a empresa e quem a convidou. Se não souberem quem foi, não dizem nada | Pode ter sido quem gere a instalação |
+| Depois de tirarem alguém, mostram quem está na empresa, com quem administra em primeiro lugar e depois quem entrou há menos tempo, e deixam tirar também quem não se conhece | Quem sabia a palavra-passe pode ter convidado outra pessoa, e essa já entrou |
+| O que o servidor já fez diz-se sempre, mesmo que a lista nova não chegue | Quem não visse que tirou uma pessoa pensava que ela ainda lá estava |
+| Se alguém mudou uma pessoa entretanto, mostram-na como está agora, e nada se grava nem se tira sem carregar outra vez | Um ecrã antigo devolvia um acesso que já se tinha tirado |
 | Se algo mudar depois da revisão, dizem o quê, e só emitem depois de a pessoa marcar que viu a versão nova | Um segundo toque no mesmo botão não é uma revisão |
 | Só mostram contas feitas pelo servidor. Enquanto não chegam, dizem "A calcular…" | Um total antigo ao lado de um preço novo é um engano à espera de acontecer |
 | Mostram os valores ao cêntimo, como o PDF, e o preço de cada unidade com as casas que alguém escreveu | O servidor faz a conta com até dez casas, e um total assim não se lê. Um preço de 0,335 € mostrado como 0,34 € era outro preço |

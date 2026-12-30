@@ -14,7 +14,7 @@ import { usePlaceOf } from './place.tsx'
 const SOURCE = 'https://github.com/gustavoalmaguiar/open-fatura'
 
 export function Frame({ children }: { children: ReactNode }) {
-  const { company, details, login, signOut } = usePlaceOf()
+  const { company, details, login, role, signOut } = usePlaceOf()
   const { leave, notice } = useLeaving(signOut)
   const { isOnlyHere, lookAgain } = useIsOnlyHere(company)
   return (
@@ -30,6 +30,7 @@ export function Frame({ children }: { children: ReactNode }) {
             label={t.account.label(login)}
             onOpen={lookAgain}
             actions={[
+              ...(role === 'admin' ? [{ label: t.people.title, run: () => go({ at: 'people', company }) }] : []),
               { label: t.account.change, run: () => go({ at: 'companies' }) },
               { label: t.account.source, href: SOURCE },
               { label: isOnlyHere ? t.common.signOut : t.account.signOutHere, run: leave },

@@ -278,6 +278,27 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 - **Os totais das notas de crédito somam o da fatura** ([dúvida 7.1](duvidas-at.md)). Por isso, a base de uma nota pode mexer-se, quase sempre menos de um cêntimo, e `checkDraft` já mostra os totais acertados. O preço continua a ser o da fatura. Quando se vê a diferença, `settled` diz quantos cêntimos a nota tem a mais do que as suas linhas, na base, no IVA e no total, ou a menos, se vierem com o sinal menos. O ecrã di-lo como o PDF, por palavras e sem o sinal, e cala o que vier a zero: "Esta nota acerta os cêntimos para que as notas somem o total da fatura: 0,01 € a mais no total." Numa nota emitida por uma versão anterior, podem vir todos a zero, porque os cêntimos só passaram de uma taxa para outra. Então a frase acaba em "somem o total da fatura, entre taxas de IVA." Se `lines_add_up` ou `totals_add_up` também vierem `false`, junta-se outra: "As parcelas que aqui se mostram estão arredondadas ao cêntimo." A dos valores exatos não se escreve numa nota com `settled`, porque o total dela não sai só das suas linhas.
 - **Dois avisos sobre os totais de uma nota de crédito**, com o valor em `value`. `base_moves`: a base fica a dois cêntimos ou mais do valor das suas linhas. `vat_does_not_fit`: a nota leva menos IVA do que faltava, porque não cabe no total que resta. Acontecem quando uma só nota leva o resto depois de muitas anuladas, ou de muitas notas só de IVA. O total está certo, e a nota pode sair. O ecrã mostra-os junto dos totais, e não pede confirmação.
 - **Num documento emitido antes das dez casas, o PDF fica como era.** As notas têm outras palavras ("Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram"), e não há frase sobre os valores exatos. O ecrã usa sempre as frases novas.
+- **`invoice_after` diz com quanto fica a fatura depois da nota**, já com os cêntimos acertados. É o mesmo que se lê depois de a emitir:
+
+  | Campo | O que tem |
+  |---|---|
+  | `total` | A fatura, menos as notas de crédito e mais as de débito. Não muda com o que se recebeu |
+  | `outstanding` | O que falta receber da fatura |
+  | `to_return` | O que há a devolver, quando o que já se liquidou passa do que a fatura vale. Soma as notas anteriores e inclui o que o cliente reteve: esse não se lhe devolve sem falar com o contabilista. O programa não sabe se já foi devolvido, e o ecrã di-lo |
+  | `outstanding_in_debit_notes` | O que falta receber nas notas de débito dela, com esta. Cada uma recebe-se à parte, por isso não está em `outstanding` |
+
+  Uma nota de crédito tira primeiro o que falta receber do IVA que as notas de débito acrescentaram, e só depois o da fatura. Por isso, `outstanding` pode não descer. O ecrã mostra os quatro valores como vêm, sem os somar, e cala os que vierem a zero, menos `total`. As frases dele:
+
+  | Quando | O que diz |
+  |---|---|
+  | Por pagar, ou paga em parte | "A fatura fica em 80,00 €. Falta receber 30,00 €." |
+  | Há o que devolver | "A fatura fica em 80,00 €. Há 20,00 € a devolver, se ainda não os devolveu." |
+  | Nem uma coisa nem outra | "A fatura fica em 80,00 €." |
+  | Falta receber em notas de débito, a seguir a qualquer das outras | "Nas notas de débito faltam 12,00 €, que se recebem à parte." |
+
+  De `outstanding` e `to_return`, um vem sempre a zero. Quanto de `to_return` é imposto retido não vem em nenhum campo: sabe-se quanto o cliente reteve na fatura, mas, numa nota de uma parte, nada diz quanto do que se devolve é desse imposto.
+
+  `invoice_after` vem `null` numa fatura e sempre que o valor pudesse não ser o certo: sem `totals`, e enquanto houver um problema nas linhas, na série ou no que se corrige. Se só faltar o motivo, a data ou a confirmação do preço sem IVA, já vem. Com `null` numa nota, o ecrã diz: "Corrija a nota para ver com quanto fica a fatura." Um recibo passado entretanto muda estes valores e não muda `fingerprint`: ao emitir, o que conta é o que se lê do documento.
 - **Se uma linha pedir mais do que resta, `totals` vem `null`**, em qualquer nota. O problema diz qual é a linha (`too_much_quantity`, `price_too_high` ou `too_much_value`).
 - **Um desconto que não chega a tirar um cêntimo é recusado** (`too_little`), e a nota não sai sem valor. Também acontece se as notas anteriores já levaram esse cêntimo. Uma linha que não tira mesmo nada, com o preço a zero, dá `changes_nothing`. Se voltarem unidades, a nota sai na mesma a 0,00 €.
 - **Se a pessoa devolver o que falta, o ecrã sugere `everything`.** Também o sugere quando ela escolhe uma parte: se o resto também for para devolver, mais vale ir já tudo.
@@ -328,7 +349,7 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 | `member` | Quem passa faturas | Gravar, emitir e receber. **Vê toda a faturação da empresa**, e não só a sua |
 | `reader` | O contabilista, ou quem só consulta | Ver toda a faturação, pedir os PDF e exportar o SAF-T |
 
-**Convidar o contabilista é o caso mais comum, e o papel certo é `reader`.** O trabalho dele é ler e exportar. Com `member`, podia emitir um documento em nome da empresa, e isso não se desfaz. Com `admin`, podia também anular documentos e retirar pessoas. O ecrã de convidar pergunta primeiro "É o contabilista?" e, se for, escolhe `reader` e explica porquê. Se um dia for preciso mais, muda-se o papel, e vale logo.
+**Convidar o contabilista é o caso mais comum, e o papel certo é `reader`.** O trabalho dele é ler e exportar. Com `member`, podia emitir um documento em nome da empresa, e isso não se desfaz. Com `admin`, podia também anular documentos e retirar pessoas. O ecrã de convidar pergunta primeiro "É o contabilista?", sem resposta marcada. Se for, ou se for alguém que só precisa de consultar, escolhe `reader` e explica porquê. Se não for, pergunta "Também pode anular faturas e gerir pessoas?": "Sim" é `admin`, e "Não" é `member`. Se um dia for preciso mais, muda-se o papel, e vale logo.
 
 O ecrã diz as duas frases a negrito da tabela a quem está a escolher o papel, antes de enviar o convite.
 
@@ -337,7 +358,7 @@ O ecrã diz as duas frases a negrito da tabela a quem está a escolher o papel, 
 **Mostrar um código.** Só aparece na resposta a `invitePerson` e a `offerRecovery`, e só serve no endereço da empresa. O ecrã mostra sempre os dois juntos. Além disso:
 
 1. mostra-o com o prazo (`ends_at`) e um botão para copiar, e diz: "Este código só aparece agora. Entregue-o só a esta pessoa: quem o tiver entra no lugar dela.";
-2. só fecha quando alguém carregar em "Já o copiei". Não o guarda no browser nem o põe no endereço da página, nem numa ligação para enviar;
+2. só fecha quando alguém carregar em "Já o copiei". Se alguém fechar ou recarregar a página antes, o browser pergunta. Quem for para outro ecrã do programa perde o código, e pede outro na lista de pessoas. O ecrã não o guarda no browser nem o põe no endereço da página, nem numa ligação para enviar, nem numa mensagem de erro;
 3. se se perder, volta a pedi-lo: para um convite, com o mesmo código de utilizador, o mesmo nome e o mesmo papel.
 
 **Se o código foi parar à pessoa errada**, o ecrã diz o que fazer, ao lado do convite e da pessoa:
@@ -353,12 +374,12 @@ Se já o usaram, é preciso também falar com quem gere a instalação, que pode
 
 **O texto para a pessoa convidada**, que o administrador copia e envia. Serve a quem nunca viu o programa:
 
-> **{nome de quem convida}**, de **{empresa}**, convidou-o para o programa onde a empresa passa as faturas. Na dúvida, telefone-lhe antes de abrir, para um número que já conheça.
+> **{nome de quem convida}**, de **{empresa}**, deu-lhe acesso ao programa onde a empresa passa as faturas. Na dúvida, telefone-lhe antes de abrir, para um número que já conheça.
 >
 > 1. Abra {endereço da empresa} no computador ou no telemóvel. Não é preciso instalar nada.
 > 2. Escreva o código: **{código}**
-> 3. Invente um nome para entrar e uma palavra-passe com 15 caracteres ou mais. Quatro palavras ao acaso são uma boa escolha. Mais ninguém fica a saber a palavra-passe, nem quem o convidou. **Se já trabalhou nesta empresa,** use o nome e a palavra-passe que tinha.
-> 4. Guarde o endereço: é por ele que volta a entrar. Se já usa este programa noutra empresa, esta é uma entrada à parte, com a sua própria palavra-passe.
+> 3. Invente um nome para entrar e uma palavra-passe com 15 caracteres ou mais. Quatro palavras ao acaso são uma boa escolha. Mais ninguém fica a saber a palavra-passe, nem quem lhe deu o acesso. **Se já trabalhou nesta empresa,** use o nome e a palavra-passe que tinha.
+> 4. Guarde o endereço: é por ele que volta a entrar. Se trabalha com várias empresas, também pode entrar em {endereço do programa}/entrar, com o NIF de cada uma. Cada empresa é uma entrada à parte, com a sua própria palavra-passe.
 >
 > O código serve uma só vez, até {dia e hora}. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.
 >
@@ -368,7 +389,7 @@ Se já o usaram, é preciso também falar com quem gere a instalação, que pode
 
 O nome de quem convida vem de `listPeople`, com o código de utilizador que está na sessão. A última frase só aparece enquanto `training`, em `getCompany`, for `true`.
 
-Para um `reader`, junta-se: "Vai poder ver os documentos da empresa e descarregar os PDF. Não consegue emitir nem mudar nada. Só tem de ter cuidado com uma coisa: o primeiro PDF que alguém descarrega de cada documento é o original, que é para o cliente. O programa avisa quando ele ainda não saiu. Nesse caso, fale primeiro com a empresa."
+Para um `reader`, junta-se: "Vai poder ver os documentos da empresa, descarregar os PDF e fazer o ficheiro SAF-T. Não consegue emitir nem mudar nada. Só tem de ter cuidado com uma coisa: o primeiro PDF que alguém descarrega de cada documento é o original, que é para o cliente. O programa avisa quando ele ainda não saiu. Nesse caso, fale primeiro com a empresa."
 
 O aviso é preciso porque, se for o contabilista a ficar com o original, o cliente recebe uma 2.ª via. O ecrã mostra-o também a ele, antes de pedir o PDF, quando `original_printed` for `false`.
 

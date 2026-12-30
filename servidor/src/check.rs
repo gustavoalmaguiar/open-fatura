@@ -13,11 +13,12 @@ use crate::draft::{Draft, DraftCustomer, DraftLine, added_up};
 use crate::integrity::Problem;
 use crate::issue::{
     CorrectionError, FINAL_CONSUMER_NIF, IssueError, Issuer, Series, check_qr, descriptions,
-    from_a_copy, is_recent, refuse,
+    from_a_copy, is_recent,
 };
 use crate::note::{NoteCorrection, debit_notes};
 use crate::paid::{Examined, Sale};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
+use crate::reading::InvoiceAfter;
 use crate::records::{customer_problems, customer_warnings, product_problems};
 use crate::warning::{DocumentWarning, free_lines, unusual_rates};
 use crate::writing::{DraftContent, DraftError, LineContent, OpenDraft};
@@ -52,6 +53,8 @@ pub struct DraftCheck {
     /// Only in an invoice-receipt: what the payments have to add up to, without what was withheld. It's how much a
     /// payment without an amount is. `None` while nobody can tell, and if there is nothing left to receive.
     pub to_receive: Option<String>,
+    /// Only in a note with totals, and without problems that can change them. Whoever only issues doesn't ask for it.
+    pub invoice_after: Option<InvoiceAfter>,
 }
 
 /// What the document would charge.
@@ -121,7 +124,31 @@ impl Issuer {
             }
             again = false;
         };
-        let (_, check) = self.check_open(tx, company, open, series).await?;
+        let kind = series.kind.clone();
+        let (mut tx, mut check) = self.check_open(tx, company, session, open, series).await?;
+        // Any other problem can be in what the note takes. In the wrong kind of series, a correction of VAT would even go
+        // the other way.
+        let changes_no_amount = |it: &FieldProblem| {
+            it.line.is_none()
+                && (matches!(
+                    it.code,
+                    ProblemCode::CompanyStopped | ProblemCode::NoProducer
+                ) || matches!(
+                    it.field,
+                    Some("date" | "corrects.reason" | "corrects.price_without_vat")
+                ))
+        };
+        if check.problems.iter().all(changes_no_amount)
+            && let Some(invoice) = &check.draft.shown.corrects
+            && let Some(gross) = check
+                .totals
+                .as_ref()
+                .and_then(|it| parse_decimal(&it.gross))
+        {
+            let is_credit = kind == InvoiceType::CreditNote.code();
+            let after = InvoiceAfter::read(&mut tx, invoice.id, is_credit, gross);
+            check.invoice_after = Some(after.await?);
+        }
         Ok(check)
     }
 
@@ -130,6 +157,7 @@ impl Issuer {
         &self,
         mut tx: Transaction<'static, Postgres>,
         company: Uuid,
+        session: &Session,
         open: OpenDraft,
         series: Series,
     ) -> Result<(Transaction<'static, Postgres>, DraftCheck), DraftError> {
@@ -144,7 +172,12 @@ impl Issuer {
         let last = match series.check_last(&self.keys) {
             Ok(last) => last,
             Err(Problem::Changed(_)) if series.stopped => None,
-            Err(problem) => return Err(refuse(tx, company, problem).await?.into()),
+            Err(problem) => {
+                return Err(self
+                    .refuse_apart(tx, company, session, problem)
+                    .await?
+                    .into());
+            }
         };
 
         found.check_head(&mut tx, written, shown, &series).await?;
@@ -269,6 +302,7 @@ impl Issuer {
                 }
             }),
             lines,
+            invoice_after: None,
             draft: open,
         };
         Ok((tx, check))

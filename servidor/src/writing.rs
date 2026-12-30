@@ -2,9 +2,10 @@
 //! Drafts, as people and other programs write them. Nothing here is a document: a draft has no
 //! number, and it can't be printed (Despacho n.º 8632/2014, 1.10).
 
-use crate::access::{Session, begin_for};
+use crate::access::{Session, begin_for, set_session};
 use crate::draft::Draft;
-use crate::issue::{IssueError, Issuer, is_too_long, refuse};
+use crate::integrity::snapshot;
+use crate::issue::{IssueError, Issuer, is_too_long};
 use crate::note::{Correctable, NoteCorrection};
 use crate::paid::Paid;
 use crate::problem::{FieldProblem, ProblemCode, amount, date, storable};
@@ -636,8 +637,11 @@ impl Issuer {
         session: &Session,
         draft: Uuid,
     ) -> Result<(Transaction<'static, Postgres>, OpenDraft), DraftError> {
-        let tx = begin_for(&self.pool, company, session).await?;
-        self.review_in(tx, company, draft).await
+        // Someone can issue another note of the same invoice in the meantime. With one half from before it and the other
+        // from after, what is left of the invoice would be an amount that it never had.
+        let mut tx = snapshot(&self.pool, company).await?;
+        set_session(&mut tx, session).await?;
+        self.review_in(tx, company, session, draft).await
     }
 
     /// The same, for whoever already started.
@@ -645,6 +649,7 @@ impl Issuer {
         &self,
         mut tx: Transaction<'static, Postgres>,
         company: Uuid,
+        session: &Session,
         draft: Uuid,
     ) -> Result<(Transaction<'static, Postgres>, OpenDraft), DraftError> {
         let invoice: Option<Option<Uuid>> = sqlx::query_scalar(
@@ -658,7 +663,10 @@ impl Issuer {
         if let Some(Some(invoice)) = invoice
             && let Err(problem) = self.check_related(&mut tx, invoice).await?
         {
-            return Err(refuse(tx, company, problem).await?.into());
+            return Err(self
+                .refuse_apart(tx, company, session, problem)
+                .await?
+                .into());
         }
         // Together, or the fingerprint could be of what someone else saved in between.
         let row =

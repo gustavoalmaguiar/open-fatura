@@ -840,6 +840,7 @@ export const examples = {
     "answer": {
       "date": "2026-12-28",
       "fingerprint": "5f1d7a84db00d2fce00b31a7fc73224f1d5f0a0d4c1b8e6f3a9c2b7d8e4f6a10",
+      "invoice_after": null,
       "lines": [
         {
           "corrected_vat": null,
