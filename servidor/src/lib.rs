@@ -101,7 +101,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 35] = [
+const MIGRATIONS: [(i64, &str, &str); 36] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -225,11 +225,12 @@ const MIGRATIONS: [(i64, &str, &str); 35] = [
         "balances",
         include_str!("../migrations/0035_balances.sql"),
     ),
+    (36, "cash", include_str!("../migrations/0036_cash.sql")),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "balances_together(uuid, uuid)";
+const LAST_MADE: &str = "sale_total(uuid)";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

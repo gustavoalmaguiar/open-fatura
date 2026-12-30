@@ -1330,7 +1330,7 @@ async fn what_was_received_stays_in_the_draft() {
     body["waives_withholding"] = json!(true);
     let draft = Uuid::now_v7();
     let saved = ana.save(draft, None, &body).await;
-    saved.answers(Request::SaveDraft);
+    saved.did(Request::SaveDraft);
     let read = ana.gets(Request::GetDraft, draft).await;
     for name in ["payments", "withholdings", "waives_withholding"] {
         assert_eq!(read[name], body[name], "{name}");
@@ -1362,7 +1362,7 @@ async fn what_was_received_stays_in_the_draft() {
     ]);
     body["withholdings"].as_array_mut().unwrap().pop();
     let saved = ana.save(draft, Some(1), &body).await;
-    saved.answers(Request::SaveDraft);
+    saved.did(Request::SaveDraft);
     let checked = ana.ask_about(Request::CheckDraft, draft, Value::Null).await;
     let checked = checked.answers(Request::CheckDraft);
     assert_eq!(checked["to_receive"], "19.60");
@@ -1377,7 +1377,7 @@ async fn what_was_received_stays_in_the_draft() {
     body["withholdings"] = json!([]);
     body["waives_withholding"] = json!(false);
     let saved = ana.save(draft, Some(2), &body).await;
-    saved.answers(Request::SaveDraft);
+    saved.did(Request::SaveDraft);
     let checked = ana.ask_about(Request::CheckDraft, draft, Value::Null).await;
     let checked = checked.answers(Request::CheckDraft);
     assert_eq!(checked["problems"][0]["code"], "only_in_invoice_receipts");
@@ -1400,9 +1400,7 @@ async fn an_invoice_receipt_answers_how_it_was_paid() {
     ]);
     body["waives_withholding"] = json!(true);
     let first = Uuid::now_v7();
-    ana.save(first, None, &body)
-        .await
-        .answers(Request::SaveDraft);
+    ana.save(first, None, &body).await.did(Request::SaveDraft);
     let seen = ana.seen(first).await;
     let issued = ana.issue(first, &seen).await;
     let issued = issued.answers(Request::IssueDraft);
@@ -1422,9 +1420,7 @@ async fn an_invoice_receipt_answers_how_it_was_paid() {
 
     // The same money again. It says of which one, and only goes on if someone confirms it.
     let second = Uuid::now_v7();
-    ana.save(second, None, &body)
-        .await
-        .answers(Request::SaveDraft);
+    ana.save(second, None, &body).await.did(Request::SaveDraft);
     let checked = ana
         .ask_about(Request::CheckDraft, second, Value::Null)
         .await;
@@ -1446,5 +1442,5 @@ async fn an_invoice_receipt_answers_how_it_was_paid() {
     let refused = ana.issue(second, &seen).await;
     refused.refuses(Request::IssueDraft, Code::NeedsConfirmation);
     seen["confirmed"] = json!(["repeated_payment"]);
-    ana.issue(second, &seen).await.answers(Request::IssueDraft);
+    ana.issue(second, &seen).await.did(Request::IssueDraft);
 }

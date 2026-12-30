@@ -219,12 +219,32 @@ impl Paid {
         let both = FieldProblem::new(ProblemCode::WithheldAndWaived, "waives_withholding");
         let has_both = self.waives_withholding
             && withholds_income(self.withholdings.iter().filter_map(|it| it.kind.as_deref()));
+        let paid_with = self
+            .payments
+            .iter()
+            .filter_map(|it| it.mechanism.as_deref());
+        let is_large = has_cash(paid_with) && sale.gross.is_some_and(is_too_large_for_cash);
+        let large = FieldProblem::new(ProblemCode::LargeSaleInCash, "payments");
+        let warnings = late.chain(has_both.then_some(both));
         Examined {
             problems: found.0,
-            warnings: late.chain(has_both.then_some(both)).collect(),
+            warnings: warnings.chain(is_large.then_some(large)).collect(),
             to_receive: left.filter(|it| *it > Decimal::ZERO),
         }
     }
+}
+
+/// Whether nobody may pay or receive any of this sale in cash (Lei Geral Tributária, article 63-E(1)): "transações de
+/// qualquer natureza que envolvam montantes iguais ou superiores a (euro) 3 000". That it's about the whole sale, and not
+/// only about the cash, is our reading of it and of (4), which adds up all the payments. The program never refuses: the
+/// limit is higher for some people who live abroad (3), and there are exceptions (6).
+pub(crate) fn is_too_large_for_cash(sale: Decimal) -> bool {
+    sale >= Decimal::from(3000)
+}
+
+/// Whether one of these payments is in notes and coins, as `PaymentMechanism` says it in SAF-T.
+pub(crate) fn has_cash<'a>(mut mechanisms: impl Iterator<Item = &'a str>) -> bool {
+    mechanisms.any(|it| it == "NU")
 }
 
 /// Whether one of these taxes is the one that the words of article 101-B(2) waive. Stamp duty isn't.
@@ -523,6 +543,38 @@ mod tests {
     }
 
     const LAW: &str = "Artigo 101.º, n.º 1, alínea b), do Código do IRS";
+
+    /// Of the whole sale, however little was in cash, and never a problem.
+    #[test]
+    fn cash_in_a_large_sale_is_to_confirm() {
+        let large = ("large_sale_in_cash", 0, "payments", None);
+        let transfer = |amount| payment("TB", Some(amount), None);
+        let kept = Paid {
+            withholdings: vec![withheld("IRS", LAW, "500")],
+            ..paid(vec![cash("2500")])
+        };
+        for (gross, paid, is_large) in [
+            (300_000, paid(vec![cash("3000")]), true),
+            (299_999, paid(vec![cash("2999.99")]), false),
+            (300_000, paid(vec![transfer("2999.99"), cash("0.01")]), true),
+            (300_000, paid(vec![transfer("3000")]), false),
+            // What was withheld is of the sale too.
+            (300_000, kept, true),
+            // All of it, without saying how much it is.
+            (300_000, paid(vec![payment("NU", None, None)]), true),
+            // Not notes and coins.
+            (300_000, paid(vec![payment("DE", None, None)]), false),
+        ] {
+            let of = Sale {
+                gross: Some(Decimal::new(gross, 2)),
+                ..sale()
+            };
+            let examined = paid.examine(&of);
+            assert_eq!(examined.problems, [], "{paid:?}");
+            let expected: Vec<_> = is_large.then(|| large.clone()).into_iter().collect();
+            assert_eq!(told(examined.warnings), expected, "{gross} {paid:?}");
+        }
+    }
 
     fn paid(payments: Vec<DraftPayment>) -> Paid {
         Paid {

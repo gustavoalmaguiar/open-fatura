@@ -343,6 +343,19 @@ impl Receipts {
         self.it.try_issue(draft).await.unwrap()
     }
 
+    /// An invoice with one line at 6%, that costs this without VAT.
+    async fn sale_of(&mut self, price: &str) -> Document {
+        let company = self.it.company.clone();
+        let draft = company.draft(&mut self.it.app).await;
+        let line = format!(
+            "delete from draft_lines where draft_id = '{draft}' and line_number = 3;
+             update draft_lines set quantity = 1, unit_price = {price}, vat_category = 'RED', vat_percent = 6
+                 where draft_id = '{draft}'"
+        );
+        company.run(&mut self.it.app, &line).await.unwrap();
+        self.it.try_issue(draft).await.unwrap()
+    }
+
     /// The same sale, in an invoice-receipt. The customer paid it, less what they withheld.
     async fn paid_at_reduced_rate(&mut self, series: Uuid, withheld: Option<&str>) -> Document {
         let company = self.it.company.clone();
@@ -915,6 +928,100 @@ async fn an_identifier_is_only_of_one_receipt() {
         "{one:?}\n{other:?}"
     );
     assert_eq!(it.count("receipts").await, 1);
+}
+
+/// The law looks at the whole sale, and not at what comes in each time (Lei Geral Tributária, article 63-E).
+#[tokio::test]
+async fn cash_in_a_large_sale_needs_confirmation() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    // With 6% of VAT: 3000.00 and 2999.99.
+    let at_limit = it.sale_of("2830.19").await;
+    let below = it.sale_of("2830.18").await;
+    assert_eq!([&*at_limit.gross, &*below.gross], ["3000.00", "2999.99"]);
+    let asks = async |it: &Receipts, content: &ReceiptContent| {
+        let id = Uuid::now_v7();
+        let check = issuer.check_receipt(company.id, &company.ana, id, content);
+        let check = check.await.unwrap();
+        assert_eq!(check.problems, []);
+        // Issuing asks for the same.
+        let to_confirm = match it.issue(content).await {
+            Err(ReceiptError::NeedsConfirmation { warnings, .. }) => warnings,
+            result => {
+                it.cancel(&result.unwrap().receipt).await.unwrap();
+                Vec::new()
+            }
+        };
+        assert_eq!(check.to_confirm, to_confirm);
+        to_confirm
+    };
+    let in_cash = |mut content: ReceiptContent| {
+        content.payments[0].mechanism = "NU".into();
+        content
+    };
+    let large = [ReceiptWarning::LargeSaleInCash];
+    let all = it.content(&[(&at_limit, "3000")]);
+    assert_eq!(asks(&it, &all).await, []);
+    assert_eq!(asks(&it, &in_cash(all)).await, large);
+    let all = in_cash(it.content(&[(&below, "2999.99")]));
+    assert_eq!(asks(&it, &all).await, []);
+    // The rest was, or will be, paid in another way, or withheld.
+    let part = in_cash(it.content(&[(&at_limit, "1")]));
+    assert_eq!(asks(&it, &part).await, large);
+    let mut kept = in_cash(withhold(it.content(&[(&at_limit, "3000")]), "500"));
+    kept.payments[0].amount = Some("2500".into());
+    assert_eq!(asks(&it, &kept).await, large);
+    let mut mixed = it.content(&[(&at_limit, "3000")]);
+    mixed.payments = vec![it.payment("2990"), it.payment("10")];
+    mixed.payments[1].mechanism = "NU".into();
+    assert_eq!(asks(&it, &mixed).await, large);
+    // Two sales aren't one, but each one counts.
+    let small = it.it.issue().await;
+    let two = in_cash(it.content(&[(&below, "2999.99"), (&small, "10")]));
+    assert_eq!(asks(&it, &two).await, []);
+    let two = in_cash(it.content(&[(&small, "10"), (&at_limit, "10")]));
+    assert_eq!(asks(&it, &two).await, large);
+
+    // In two times, and each one asks. Who confirmed it stays in the log.
+    for _ in 0..2 {
+        let content = in_cash(it.content(&[(&at_limit, "1500")]));
+        let request = ReceiptRequest {
+            confirmed: &[
+                ReceiptWarning::LargeSaleInCash,
+                ReceiptWarning::RepeatedReceipt,
+            ],
+            ..it.request(Uuid::now_v7(), &content)
+        };
+        assert_eq!(asks(&it, &content).await.last(), large.last());
+        issuer.issue_as_seen(request).await.unwrap();
+    }
+    let logged = "audit_log where action = 'confirmed cash in a large sale'";
+    assert_eq!(it.count(logged).await, 2);
+
+    // A sale is what stays of it, with what was charged later. A note that was cancelled doesn't count.
+    let ten = |price: &'static str| [(1, "1", price)];
+    let more = company
+        .note(&mut it.it.app, debit, below.id, &ten("10"))
+        .await;
+    let more = it.issue_note(more).await.unwrap();
+    assert_eq!(more.gross, "10.60");
+    let of_both = [&below, &more].map(|document| in_cash(it.content(&[(document, "1")])));
+    for content in &of_both {
+        assert_eq!(asks(&it, content).await, large);
+    }
+    let less = company
+        .note(&mut it.it.app, credit, below.id, &ten("10"))
+        .await;
+    let less = it.issue_note(less).await.unwrap();
+    for content in &of_both {
+        assert_eq!(asks(&it, content).await, []);
+    }
+    company.cancel(&issuer, less.id, "Engano").await.unwrap();
+    assert_eq!(asks(&it, &of_both[0]).await, large);
+    assert_eq!(it.verify().await, Vec::<String>::new());
 }
 
 /// Someone lost the answer, closed the page and started again.
