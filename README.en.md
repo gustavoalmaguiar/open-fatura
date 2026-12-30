@@ -7,7 +7,28 @@ Open source invoicing software, starting with Portugal. [Ler em português](READ
 
 ## Where it stands
 
-The project started in December 2026. There is nothing to install. The questions about the law, with the answers from the AT, are in [docs/duvidas-at.md](docs/duvidas-at.md) (in Portuguese). The engine can already add up the lines of a document and work out VAT. It gives the same totals as the 22 VAT invoices in the demo SAF-T published by the AT, and confirms that the 19 series in that file, with 36 signed documents, are complete and unchanged. It writes the ATCUD and the text of the QR code, checked against the seven examples from the AT. It exports invoices to SAF-T, validated with the official schema. It also runs in the browser, in about 93 KB compressed. Documents are signed by a separate program, the only one that reads the key. The one in this repository [is only for tests](docs/assinar-e-imprimir.md) (in Portuguese), and so is the one that makes the PDFs. The database exists and issues training invoices: it numbers, signs and saves them in a single step, and refuses to change or delete anything that was issued. It can also cancel them, with the reason and who did it, and issues credit and debit notes. The totals of the credit notes never add up to more than the total of the invoice. It can also correct only the VAT, when the rate was wrong. It issues, signs and cancels receipts, with the tax that the customer withheld, and never receives more than what is outstanding. It makes the PDF of each invoice, note and receipt, marked as training, with the ATCUD. The one for tests only has text: instead of the QR code, it has in writing what the code would say. It exports a year or a month to SAF-T, after checking that nothing was changed. Receipts go in that file too. People sign in with a password that only they know, and each administrator invites whoever works in their company. The companies share nothing, neither the database nor how to sign in. In the application, only people who work in a company and have signed in can issue, cancel or see its data. The program that will answer the screens serves many companies, lets people sign in to each one, saves customers, products and drafts, says what a draft is missing, and shows the documents. There are the first screens, to write, issue, correct and cancel a test invoice, and only in a build made for trying it out. How it works and what was measured is in [docs/base-de-dados.md](docs/base-de-dados.md) (in Portuguese). To work on it, with made-up data, follow the commands in [AGENTS.md](AGENTS.md#comandos) (in Portuguese).
+**There is nothing to install.** Real invoices only come after certification, and only on the paid hosting. What already works only issues test documents, worth nothing. The project started in December 2026.
+
+This already works, with made-up data:
+
+- **Calculations:** it adds up the lines and works out VAT. It gives the same as [the demo file of the AT](docs/fontes-da-lei.md#o-que-o-ficheiro-de-demonstração-mostra) (in Portuguese). It also runs in the browser.
+- **Issuing:** it saves customers, products and drafts, and says what a draft is missing. Then it numbers, signs and saves in a single step. What was issued can't be changed or deleted.
+- **Cancelling and correcting:** it cancels with the reason and who did it. It issues credit and debit notes, also for VAT alone, if the rate was wrong. If the invoice has the wrong customer, who kept it, it credits that one and issues another in its place, in one step, as long as it has no receipts yet. The totals of the credit notes never add up to more than the total of the invoice.
+- **Receipts:** with the tax that the customer withheld. They never receive more than what is outstanding, and they can be cancelled too.
+- **PDF:** of each invoice, note and receipt, with the ATCUD and marked as training. Here it only has text, and has in writing what the QR code would say.
+- **SAF-T:** a year or a month, with the receipts, validated with the official schema. It first checks that nothing was changed.
+- **People and companies:** each person signs in with their own password, and an administrator invites whoever works in the company. The companies share nothing. In the application, only people who work in a company and have signed in can issue, cancel or see its data.
+- **Screens:** to write, issue, correct and cancel a test invoice, see what is still to be received, and issue and cancel receipts. The ones for replacing an invoice, SAF-T and invitations are still missing.
+
+Documents are signed by a separate program, the only one that reads the key. The one in this repository, like the one that makes the PDFs, [is only for tests](docs/assinar-e-imprimir.md) (in Portuguese).
+
+To know more:
+
+- [the questions about the law](docs/duvidas-at.md), with the answers from the AT (in Portuguese);
+- [how it's built and what was measured](docs/base-de-dados.md) (in Portuguese);
+- [the commands to work on it](AGENTS.md#comandos), with made-up data (in Portuguese).
+
+To issue invoices, choose a program from the list above. Tell us [how you issue them today](#taking-part). To help, start with [CONTRIBUTING.md](CONTRIBUTING.md) (in Portuguese).
 
 ## What we want to build
 
