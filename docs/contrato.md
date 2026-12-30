@@ -191,7 +191,7 @@ Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mens
 - **O pedido leva o `fingerprint` do que a pessoa viu:** o endereço, o texto, para onde vão as respostas, se era o original e o que já tinha seguido. Se alguma dessas coisas mudou, ou se o documento foi anulado, responde `email_changed` e nada segue.
 - **Um endereço usado pela primeira vez confirma-se** (`is_new_address`, `address_confirmed`). Sem isso, `address_not_confirmed`. É a única coisa de `next` que não conta para o `fingerprint`: senão, o primeiro envio obrigava a rever todas as outras faturas já abertas para o mesmo cliente.
 - **A resposta pode demorar até 40 segundos, mais o tempo de fazer o PDF, e ninguém tem de esperar.** O envio continua mesmo que a pessoa mude de página ou feche o browser. O ecrã di-lo, e deixa seguir para a fatura seguinte. O resultado fica em `sent`, para quem voltar.
-- **Só seguem dois ao mesmo tempo em cada empresa, e quatro no programa todo.** O seguinte recebe logo `try_again`: nada seguiu, e repete-se com o mesmo `id`. Assim, um servidor de email que não responde nunca pára quem está a emitir.
+- **Só seguem dois ao mesmo tempo em cada empresa, e quatro no programa todo.** O seguinte recebe logo `try_again`, e repete-se com o mesmo `id`. Repetir um que já ia a caminho diz sempre o que se sabe dele. Assim, um servidor de email que não responde nunca pára quem está a emitir.
 - **Depois de a mensagem sair, nenhum erro diz que ela não seguiu.** Se a base de dados falhar nesse momento, a resposta é na mesma `200`, com `unknown`.
 - **Se falhar, a fatura está emitida na mesma**, e o ecrã começa por aí.
 
@@ -199,7 +199,7 @@ Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mens
 |---|---|
 | `accepted` | "O servidor de email aceitou a mensagem às 10:15. Não sabemos se chegou. Se o endereço não existir, este programa não o sabe: pergunte ao cliente." Nunca "entregue" nem "lida" |
 | `refused` | "Não seguiu", e o que fazer, segundo `because`: `address`, corrige-se a ficha ou, num teste, o email da empresa, que foi para onde seguia; `later`, tenta-se mais tarde; `message`, descarrega-se o PDF; `installation`, avisa-se quem gere o programa, com `detail`. Se era o original, continua por entregar |
-| `unknown` | "Pode ter seguido." Pergunta-se ao cliente antes de enviar outra vez, e a seguinte é uma 2.ª via. Já não muda |
+| `unknown` | "Pode ter seguido. Pergunte ao cliente se o recebeu. Se não o recebeu, envie outra vez: segue como 2.ª via." Já não muda, nem quando o servidor de email o tinha recusado e o programa não chegou a gravá-lo |
 | `sending` | "A enviar." Passado um minuto, passa a `unknown` |
 
 **O envio, sozinho, não dá direito a recuperar o IVA de uma nota de crédito.** A empresa tem de poder mostrar que o cliente a conheceu, ou que recebeu o imposto de volta ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx), artigo 78.º, n.º 5). Basta que ele responda ao email a confirmar aquele número. Se não disser nada, não conta ([ofício](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), exemplo 2 e ponto 14). O ecrã avisa: "Guarde a resposta do cliente a confirmar que recebeu esta nota, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota. Este programa não os vê."

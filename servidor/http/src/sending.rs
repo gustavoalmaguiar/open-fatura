@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Documents and receipts by email.
 
-use crate::answer::{Answer, Failure};
+use crate::answer::{Answer, Failure, busy};
 use crate::asked::Asked;
 use crate::documents::to_print;
+use crate::people::Places;
 use crate::refusals::{cannot_email, refused};
+use crate::serve::Limits;
 use crate::services::Services;
 use open_fatura_servidor::{
-    EmailMistake, EmailOutcome, Emails, Issuer, Mailer, NextEmail, Refusal, RefusedBecause,
-    SendRequest, SentEmail, ToSend,
+    EmailMistake, EmailOutcome, Emails, IssueError, Issuer, Mailer, NextEmail, Refusal,
+    RefusedBecause, SendRequest, SentEmail, ToSend,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::Day;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use uuid::Uuid;
 
 pub(crate) async fn get_document_emails(
     issuer: &Issuer,
@@ -33,10 +39,37 @@ pub(crate) async fn get_receipt_emails(
     Answer::json(&shown(emails.map_err(|error| refused(error, company))?))
 }
 
-/// It goes on, and is written down, even if whoever asked is gone (`work.rs`).
+/// The places for the emails on their way, of each company and of all of them.
+#[derive(Debug)]
+pub(crate) struct Mailing {
+    here: Places,
+    all: Arc<Semaphore>,
+}
+
+impl Mailing {
+    pub fn new(limits: &Limits) -> Self {
+        Self {
+            // Whoever sends can ask again, and nobody has to wait for the mail server of someone else.
+            here: Places::new(limits.mailing_of_company, Duration::ZERO),
+            all: Arc::new(Semaphore::new(limits.mailing)),
+        }
+    }
+
+    async fn place(&self, company: Uuid) -> Result<[OwnedSemaphorePermit; 2], Failure> {
+        let too_many = || busy().because("too many emails on their way");
+        let here = self.here.one_for(&company.to_string()).await;
+        let here = here.map_err(|_| too_many())?;
+        let all = Arc::clone(&self.all).try_acquire_owned();
+        Ok([here, all.map_err(|_| too_many())?])
+    }
+}
+
+/// Whoever has the messages, and the places for them.
+type Post<'a> = (Option<&'a dyn Mailer>, &'a Mailing);
+
 pub(crate) async fn send_document(
     services: &Services,
-    mailer: Option<&dyn Mailer>,
+    (mailer, mailing): Post<'_>,
     asked: &Asked,
 ) -> Result<Answer, Failure> {
     let (body, company) = (asked.body()?, asked.company()?);
@@ -44,17 +77,17 @@ pub(crate) async fn send_document(
     let Services {
         issuer, printing, ..
     } = services;
-    // It holds no connection while the paper is drawn.
-    let ready = services.save(false, async {
-        let ready = issuer.prepare_document(printing, mailer, request).await;
-        ready.map_err(|error| refused(error, company))
-    });
-    hand_over(issuer, ready.await?).await
+    let seen = issuer.document_emails(mailer, to_print(asked)?).await;
+    if let Some(answer) = asked_before(seen, &request, company)? {
+        return Ok(answer);
+    }
+    let ready = issuer.prepare_document(printing, mailer, request);
+    send(services, mailing, company, ready).await
 }
 
 pub(crate) async fn send_receipt(
     services: &Services,
-    mailer: Option<&dyn Mailer>,
+    (mailer, mailing): Post<'_>,
     asked: &Asked,
 ) -> Result<Answer, Failure> {
     let (body, company) = (asked.body()?, asked.company()?);
@@ -62,17 +95,44 @@ pub(crate) async fn send_receipt(
     let Services {
         issuer, printing, ..
     } = services;
-    let ready = services.save(false, async {
-        let ready = issuer.prepare_receipt(printing, mailer, request).await;
-        ready.map_err(|error| refused(error, company))
-    });
-    hand_over(issuer, ready.await?).await
+    let seen = issuer.receipt_emails(mailer, to_print(asked)?).await;
+    if let Some(answer) = asked_before(seen, &request, company)? {
+        return Ok(answer);
+    }
+    let ready = issuer.prepare_receipt(printing, mailer, request);
+    send(services, mailing, company, ready).await
 }
 
-async fn hand_over(issuer: &Issuer, ready: ToSend<'_>) -> Result<Answer, Failure> {
-    Answer::json(&shown(match ready {
+/// What happened to the same request. It comes before any place: without one, whoever lost the answer would hear that
+/// nothing was done.
+fn asked_before(
+    seen: Result<Emails, IssueError>,
+    request: &SendRequest<'_>,
+    company: Uuid,
+) -> Result<Option<Answer>, Failure> {
+    let seen = seen.map_err(|error| refused(error, company))?;
+    if seen.sent.iter().any(|it| it.id == request.id) {
+        return Answer::json(&shown(seen)).map(Some);
+    }
+    Ok(None)
+}
+
+/// It goes on, and is written down, even if whoever asked is gone (`work.rs`).
+///
+/// It keeps its place to save until the end. There are fewer places for emails than to save (`Limits::mailing_of_company`), so
+/// someone can always issue while the mail server is stuck.
+async fn send(
+    services: &Services,
+    mailing: &Mailing,
+    company: Uuid,
+    ready: impl Future<Output = Result<ToSend<'_>, IssueError>>,
+) -> Result<Answer, Failure> {
+    let _on_its_way = mailing.place(company).await?;
+    let _place = services.keep_a_place().await?;
+    let ready = async { ready.await.map_err(|error| refused(error, company)) };
+    Answer::json(&shown(match services.save(false, ready).await? {
         ToSend::Done(emails) => *emails,
-        ToSend::Ready(ready) => issuer.hand_over(*ready).await,
+        ToSend::Ready(ready) => services.issuer.hand_over(*ready).await,
     }))
 }
 

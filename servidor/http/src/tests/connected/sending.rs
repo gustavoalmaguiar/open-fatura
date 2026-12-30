@@ -3,6 +3,7 @@
 //! is in `servidor/tests/sending.rs`.
 
 use super::companies::{add_company, cookie};
+use super::drafting::since;
 use super::receiving::{self, Receiving};
 use super::second_copy::wait_for;
 use super::*;
@@ -186,6 +187,10 @@ async fn stuck(limits: Limits, most: usize) {
     assert!(start.elapsed() < limits.room, "{:?}", start.elapsed());
     let there = ana.ask_about(get, last, Value::Null).await.did(get);
     assert_eq!(there["sent"], json!([]));
+    // Whoever lost the answer to one of the others hears what is known about it, and never that it wasn't done.
+    let (id, body) = &documents[0];
+    let again = ana.ask_about(send, *id, body.clone()).await.did(send);
+    assert_eq!(again["sent"][0]["outcome"], "sending");
     // Everything else goes on, also for the same person.
     for _ in 0..3 {
         let draft = ana.draft().await;
@@ -271,6 +276,92 @@ async fn a_message_on_its_way_waits_for_the_answer_without_the_other_machine() {
     post.goes.notify_one();
     let got = read_all(&mut connection).await.remove(0).did(send);
     assert_eq!(got["sent"][0]["outcome"], "accepted");
+}
+
+/// Whoever saves leaves one connection of the company to whoever looks, and a message on its way counts as one that saves.
+/// With two of them waiting for the mail server, someone still issues. Then the other machine stops, and looking goes on.
+#[tokio::test]
+async fn messages_on_their_way_leave_a_connection_for_whoever_looks() {
+    let post = Arc::<Post>::default();
+    let place = Arc::new(Place::new().await);
+    let server = with_in(place, &post, Limits::default()).await;
+    let mut it = Issuing::new(&server).await;
+    let postgres = &server.place.postgres;
+    let receiver = common::Receiver::start(postgres).await;
+    wait_for(postgres, "other").await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut sending = Vec::new();
+    for number in 1..=Limits::default().mailing_of_company {
+        let id = it.issue().await.id;
+        let get = Request::GetDocumentEmails;
+        let seen = ana.ask_about(get, id, Value::Null).await.did(get);
+        let mut one = server.connect().await;
+        let ask = ana.asking(Request::SendDocument, id, &agreed(&seen));
+        one.write_all(&ask.bytes()).await.unwrap();
+        let limit = Instant::now() + LONG;
+        while post.got() < number {
+            assert!(Instant::now() < limit, "it never got to the mail server");
+            tokio::time::sleep(SHORT / 10).await;
+        }
+        sending.push(one);
+    }
+    let draft = ana.draft().await;
+    let seen = ana.seen(draft).await;
+    assert_eq!(ana.issue(draft, &seen).await.status, 200);
+
+    // Two more that save, stopped halfway.
+    let mut admin = postgres.connect(ADMIN).await;
+    let hold = "begin; lock table customers in exclusive mode";
+    admin.execute(hold).await.unwrap();
+    let customer = json!({"code": null, "name": "Cliente", "nif": null, "address": null, "city": null,
+        "postal_code": null, "country": "PT", "is_taxable_person": null});
+    let mut saving = Vec::new();
+    for _ in 0..2 {
+        let mut one = server.connect().await;
+        let ask = ana.asking(Request::SaveCustomer, Uuid::now_v7(), &customer);
+        one.write_all(&since(ask, None).bytes()).await.unwrap();
+        saving.push(one);
+    }
+    let mut look = postgres.connect(ADMIN).await;
+    let mut waiting = async |event: &str, most: i64| {
+        let count = "select count(*) from pg_stat_activity
+            where usename = 'open_fatura_app' and (wait_event = $1 or wait_event_type = $1)";
+        let limit = Instant::now() + LONG;
+        loop {
+            let there: i64 = sqlx::query_scalar(count)
+                .bind(event)
+                .fetch_one(&mut look)
+                .await
+                .unwrap();
+            if there >= most {
+                return;
+            }
+            assert!(
+                Instant::now() < limit,
+                "only {there} of {most} wait for {event}"
+            );
+            tokio::time::sleep(SHORT / 10).await;
+        }
+    };
+    waiting("Lock", 1).await;
+    // Any other one would be there by now.
+    tokio::time::sleep(5 * SHORT).await;
+    drop(receiver);
+    for _ in &sending {
+        post.goes.notify_one();
+        tokio::time::sleep(SHORT / 10).await;
+    }
+    admin.execute("rollback").await.unwrap();
+    waiting("SyncRep", 3).await;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        let got = ana
+            .ask_about(Request::GetCompany, Uuid::nil(), Value::Null)
+            .await;
+        assert_eq!(got.status, 200);
+        assert!(start.elapsed() < Duration::from_secs(5), "it had to wait");
+    }
+    wait_for(postgres, "").await;
 }
 
 /// From the page of a document until its address is gone.

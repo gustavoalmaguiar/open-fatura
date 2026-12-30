@@ -19,6 +19,7 @@ use crate::records;
 use crate::replacements;
 use crate::screens::Screens;
 use crate::sending;
+use crate::sending::Mailing;
 use crate::serve::Limits;
 use crate::services::Services;
 use crate::work::{NoResult, Work};
@@ -52,9 +53,7 @@ struct App {
     looked_at_here: Places,
     /// Whoever sees or leaves many companies at once waits for the slowest.
     lists: Arc<Semaphore>,
-    /// The emails on their way, of each company and of all of them.
-    mailing_here: Places,
-    mailing: Arc<Semaphore>,
+    mailing: Arc<Mailing>,
     /// One file for each person, until it left.
     files: Places,
     exports: Arc<Exports>,
@@ -86,9 +85,7 @@ pub(crate) fn router(
         arriving_here: Places::new(limits.arriving_here, limits.room),
         looked_at_here: Places::new(limits.arriving_here, limits.room),
         lists: Arc::new(Semaphore::new(limits.lists)),
-        // Whoever sends can ask again, and nobody has to wait for the mail server of someone else.
-        mailing_here: Places::new(limits.mailing_of_company, Duration::ZERO),
-        mailing: Arc::new(Semaphore::new(limits.mailing)),
+        mailing: Arc::new(Mailing::new(&limits)),
         files: Places::new(1, limits.room),
         exports: Arc::new(Exports::new(&limits)),
         strangers: Arc::new(Semaphore::new(limits.strangers)),
@@ -189,6 +186,7 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     // machine is too busy for that, whoever gives up first says it, and the other one is silent.
     let until = Instant::now() + left.saturating_sub(SOONER);
     let files = (Arc::clone(&app.exports), until);
+    let mailing = Arc::clone(&app.mailing);
     // Whoever makes the file may be too busy to give up, and then this is the answer. It has to say the same.
     let too_long = (request == Request::ExportSaft)
         .then(|| asked.body::<ExportSaft>().ok())
@@ -198,7 +196,7 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
         let _kept = kept;
         let places = std::mem::take(&mut asked.places);
         let company = asked.company().ok();
-        let answer = answer(&companies, &files, request, asked).await;
+        let answer = answer(&companies, &files, &mailing, request, asked).await;
         let until = answer.as_ref().err().and_then(|it| it.until);
         doubt(&companies, company, answer.as_ref().err());
         (hold(finish(&ending, answer, &limits), places), until)
@@ -282,19 +280,10 @@ impl App {
             .and_then(|it| it.company().ok())
             .map(|it| it.to_string());
         if needs_session(request) {
-            let Some(here) = here else {
-                return Ok(Vec::new());
+            return match here {
+                Some(here) => self.answering_here.one_for(&here).await.map(|it| vec![it]),
+                None => Ok(Vec::new()),
             };
-            let mut places = Vec::new();
-            // First, so that whoever has to come back later takes nothing from the others.
-            if [Request::SendDocument, Request::SendReceipt].contains(&request) {
-                let too_many = |_| busy().because("too many emails on their way");
-                places.push(self.mailing_here.one_for(&here).await.map_err(too_many)?);
-                let place = Arc::clone(&self.mailing).try_acquire_owned();
-                places.push(place.map_err(|_| busy().because("too many emails on their way"))?);
-            }
-            places.push(self.answering_here.one_for(&here).await?);
-            return Ok(places);
         }
         let mut places = Vec::new();
         if let Some(here) = here {
@@ -375,6 +364,7 @@ impl From<NoResult> for Failure {
 async fn answer(
     companies: &Arc<Companies>,
     files: &(Arc<Exports>, Instant),
+    mailing: &Mailing,
     request: Request,
     asked: Asked,
 ) -> Result<Answer, Failure> {
@@ -399,7 +389,9 @@ async fn answer(
         ..
     } = &**services;
     let mailer = companies.mailer();
-    let doing = async {
+    let post = (mailer, mailing);
+    // Away from the stack, because it has room for the largest request and is moved some times until it starts.
+    let doing = Box::pin(async {
         match request {
             Request::GetInstallation
             | Request::SignIn
@@ -448,11 +440,11 @@ async fn answer(
             Request::GetDocumentEmails => {
                 sending::get_document_emails(issuer, mailer, &asked).await
             }
-            Request::SendDocument => sending::send_document(services, mailer, &asked).await,
+            Request::SendDocument => sending::send_document(services, post, &asked).await,
             Request::MarkEmailMistake => sending::mark_email_mistake(issuer, &asked).await,
             Request::EraseSentAddress => sending::erase_sent_address(issuer, &asked).await,
             Request::GetReceiptEmails => sending::get_receipt_emails(issuer, mailer, &asked).await,
-            Request::SendReceipt => sending::send_receipt(services, mailer, &asked).await,
+            Request::SendReceipt => sending::send_receipt(services, post, &asked).await,
             Request::GetCorrectable => documents::get_correctable(issuer, &asked).await,
             Request::CancelDocument => documents::cancel_document(issuer, &asked).await,
             Request::ExportSaft => {
@@ -469,7 +461,7 @@ async fn answer(
             Request::IssueReplacement => replacements::issue_replacement(issuer, &asked).await,
             Request::PrintReceipt => documents::print_receipt(issuer, printing, &asked).await,
         }
-    };
+    });
     match request.spec().effect {
         Effect::Reads => doing.await,
         Effect::Writes | Effect::Issues => {

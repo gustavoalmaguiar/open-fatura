@@ -18,6 +18,7 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -162,6 +163,20 @@ impl SendNow for Issuer {
         let ready = self.prepare_receipt(program, mailer, request).await?;
         Ok(finish(self, ready).await)
     }
+}
+
+/// It only draws after someone takes away the file that it creates.
+fn slow_program(folder: &Path) -> (PrintingProgram, PathBuf) {
+    let drawing = folder.join("drawing");
+    let slow = folder.join("slow");
+    let run = format!(
+        "#!/bin/sh\ntouch '{0}'\nwhile [ -e '{0}' ]; do sleep 0.01; done\nexec '{1}'\n",
+        drawing.display(),
+        folder.join("print").display()
+    );
+    fs::write(&slow, run).unwrap();
+    fs::set_permissions(&slow, fs::Permissions::from_mode(0o700)).unwrap();
+    (PrintingProgram::new(slow), drawing)
 }
 
 struct Sender {
@@ -967,6 +982,70 @@ async fn an_address_that_was_a_mistake_is_not_known() {
     assert!(!it.emails(document.id).await.next.unwrap().is_new_address);
 }
 
+/// Without the address, nobody knows any more which one it was. So everything that went to this customer before is in doubt.
+#[tokio::test]
+async fn a_mistake_without_its_address_still_counts() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let document = it.it.issue().await;
+    it.send(document.id).await;
+    let wrong = it.send(document.id).await;
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id);
+    marked.await.unwrap();
+    let erased = issuer.erase_sent_address(company.id, &company.chefe, wrong.id, true);
+    assert_eq!(erased.await.unwrap().to, None);
+    let emails = it.emails(document.id).await;
+    assert!(emails.next.unwrap().is_new_address);
+    let request = SendRequest {
+        address_confirmed: false,
+        ..it.request(document.id, &emails.fingerprint)
+    };
+    let error = it.try_send(request).await.unwrap_err();
+    assert!(
+        matches!(error, IssueError::AddressNotConfirmed),
+        "{error:?}"
+    );
+    // Someone said since then that it's right.
+    it.send(document.id).await;
+    assert!(!it.emails(document.id).await.next.unwrap().is_new_address);
+}
+
+/// The person didn't confirm it, because it was known when they looked.
+#[tokio::test]
+async fn an_address_marked_while_it_is_drawn_has_to_be_confirmed() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    // It went there with another invoice, so what they saw of this one stays the same.
+    let other = it.it.issue().await;
+    let sent = it.send(other.id).await;
+    let document = it.it.issue().await;
+    let seen = it.emails(document.id).await.fingerprint;
+    let request = SendRequest {
+        address_confirmed: false,
+        ..it.request(document.id, &seen)
+    };
+    let (slow, drawing) = slow_program(it.it.server.folder());
+    let mark = async {
+        while !drawing.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id);
+        marked.await.unwrap();
+        fs::remove_file(&drawing).unwrap();
+    };
+    let sending = issuer.send_document(&slow, Some(&*it.post), request);
+    let (got, ()) = tokio::join!(sending, mark);
+    let error = got.unwrap_err();
+    assert!(
+        matches!(error, IssueError::AddressNotConfirmed),
+        "{error:?}"
+    );
+    assert_eq!(it.got().len(), 1);
+    assert_eq!(it.emails(document.id).await.sent, []);
+}
+
 /// Each function of what is sent by email says where it looks for the tables.
 #[tokio::test]
 async fn the_functions_have_a_fixed_search_path() {
@@ -1123,17 +1202,7 @@ async fn whatever_changed_since_the_person_saw_it_stops_it() {
     // Also if it changes while the paper is drawn, when nothing is locked.
     let document = it.it.issue().await;
     let seen = it.emails(document.id).await.fingerprint;
-    let drawing = it.it.server.folder().join("drawing");
-    let slow = it.it.server.folder().join("slow");
-    let print = it.it.server.folder().join("print");
-    let run = format!(
-        "#!/bin/sh\ntouch '{0}'\nwhile [ -e '{0}' ]; do sleep 0.01; done\nexec '{1}'\n",
-        drawing.display(),
-        print.display()
-    );
-    fs::write(&slow, run).unwrap();
-    fs::set_permissions(&slow, fs::Permissions::from_mode(0o700)).unwrap();
-    let slow = PrintingProgram::new(slow);
+    let (slow, drawing) = slow_program(it.it.server.folder());
     let request = it.request(document.id, &seen);
     let changes = async {
         while !drawing.exists() {

@@ -571,6 +571,12 @@ impl Issuer {
                 // The start of the loop says what changed. This PDF is never given to anyone.
                 continue;
             }
+            // It isn't in the fingerprint, and someone may have said in the meantime that another document went to the wrong
+            // person there.
+            let is_new_address = again.next.as_ref().is_none_or(|it| it.is_new_address);
+            if is_new_address && !request.address_confirmed {
+                return Err(IssueError::AddressNotConfirmed);
+            }
             // The database looks at all of it again, and nobody changes what the customer agreed to in the meantime.
             if let Some(customer) = facts.customer {
                 CustomerEmail::lock(&mut tx, customer).await?;
@@ -681,14 +687,15 @@ impl Issuer {
                     email.to_string()
                 };
                 let is_known: bool = sqlx::query_scalar(
-                    // What went to the wrong person doesn't count, nor does anything before someone said it.
+                    // What went to the wrong person doesn't count, nor does anything before someone said it. Once its address
+                    // was erased, nobody knows which one it was.
                     "select exists (
                          select from sent_emails e where e.company_id = current_company() and e.customer_id = $1
                              and lower(e.email) = lower($2) and e.outcome is distinct from 'refused'
                              and e.at > coalesce((
                                  select max(m.mistake_at) from sent_emails m
                                  where m.company_id = current_company() and m.customer_id = $1
-                                     and lower(m.email) = lower($2)
+                                     and (m.email is null or lower(m.email) = lower($2))
                              ), '-infinity')
                      )",
                 )
