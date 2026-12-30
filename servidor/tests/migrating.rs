@@ -173,6 +173,39 @@ async fn a_record_with_the_word_for_no_name_does_not_stop_the_update() {
     assert_eq!(place, "loja");
 }
 
+/// Nobody knows when they came. An update in December asks nothing about the year that ends, and one in January or later
+/// still asks about the one that began. Whoever has a record open can still save it.
+#[tokio::test]
+async fn the_records_from_before_are_from_no_later_than_2026() {
+    let server = before_migration("0045_review_rates.sql").await;
+    let mut admin = server.connect(ADMIN).await;
+    let add = |code: &str| {
+        let insert = format!(
+            "set session_replication_role = replica;
+             insert into products (company_id, code, kind, description, unit, revision)
+                 values (uuidv7(), '{code}', 'S', 'Consultoria', 'h', 7)"
+        );
+        sqlx::raw_sql(AssertSqlSafe(insert))
+    };
+    admin.execute(add("OLD")).await.unwrap();
+    let before: String = admin.fetch_one("select now()::text").await.unwrap().get(0);
+    let mut owner = server.connect(OWNER).await;
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    admin.execute(add("NEW")).await.unwrap();
+    let last = "'2026-12-31 12:00Z'::timestamptz";
+    let right = format!(
+        "select array_agg(revision = 7 and case code
+                 when 'OLD' then added_at between least('{before}', {last}) and least(now(), {last})
+                 else added_at between '{before}' and clock_timestamp() end order by code)
+             from products"
+    );
+    let right: Vec<bool> = sqlx::query_scalar(AssertSqlSafe(right))
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(right, [true, true]);
+}
+
 /// The program asks this before it starts. The folder has every migration, so a new one that forgets to
 /// change what `is_migrated` looks for fails here.
 #[tokio::test]

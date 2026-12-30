@@ -315,6 +315,17 @@ requests! {
             PreconditionRequired, ChangedMeanwhile
         ],
     }
+    /// Someone looked at the rates in the records of the products. Only for administrators, who can correct them: an
+    /// accountant sees `rates_to_review` too, and tells them what to change. Saying it twice is the same as once. Read
+    /// the company again afterwards: a page that was open since December said the year before.
+    ReviewRates: Post "/app/companies/{company}/rates/review" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: ReviewRates,
+        answer: [204] (),
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+    }
     /// Who is in the company. Only for administrators: the others see their own role in the session.
     ListPeople: Get "/app/companies/{company}/people" {
         effect: Reads,

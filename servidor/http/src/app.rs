@@ -398,6 +398,7 @@ async fn answer(
             Request::ChangeCompany => company::change_company(access, &asked).await,
             Request::ChangeCompanyEmail => company::change_company_email(access, &asked).await,
             Request::ChangeParticulars => company::change_particulars(access, &asked).await,
+            Request::ReviewRates => company::review_rates(access, &asked).await,
             Request::ListPeople => company::list_people(access, &asked).await,
             Request::InvitePerson => company::invite_person(access, &asked).await,
             Request::WithdrawInvitation => company::withdraw_invitation(access, &asked).await,
