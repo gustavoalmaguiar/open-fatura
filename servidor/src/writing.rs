@@ -34,10 +34,15 @@ pub(crate) async fn begin_to_write(
     session: &Session,
 ) -> Result<(Transaction<'static, Postgres>, String), IssueError> {
     let mut tx = begin_for(pool, company, session).await?;
-    let code = sqlx::query_scalar("select session_code() where may_write()")
-        .fetch_one(&mut *tx)
-        .await?;
+    let code = writer(&mut tx).await?;
     Ok((tx, code))
+}
+
+/// The code of whoever is asking, if they can write here.
+pub(crate) async fn writer(tx: &mut PgConnection) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("select session_code() where may_write()")
+        .fetch_one(tx)
+        .await
 }
 
 /// Saves it, if whoever asked can still do it. That may have changed while this waited for someone else, and

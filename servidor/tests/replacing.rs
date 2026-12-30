@@ -7,6 +7,7 @@ mod common;
 use common::{
     ADMIN, APP, OWNER, Setup, TELL_WHAT_IT_READ, assert_intact, message, producer, setup,
 };
+use open_fatura_motor::{Decimal, parse_decimal};
 use open_fatura_servidor::{
     CancelRequest, CorrectionError, CustomerChoice, Document, DocumentWarning, ExportRequest,
     FieldProblem, IssueError, IssueReplacement, Issued, Issuer, Keys, NewNote, Period,
@@ -1128,6 +1129,47 @@ async fn the_file_prefers_the_customer_of_the_other_invoices() {
     let cancelled = company.cancel(&it.it.issuer, right.id, "Engano").await;
     cancelled.unwrap();
     assert_eq!(of_january(&it).await, [1, 0, 1]);
+}
+
+/// Someone else goes on correcting the same invoice. What the check says is all from one moment: with a half from before a
+/// note and the other from after, it would refuse what is right, or take twice what the other one took.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_while_others_correct_the_invoice_adds_up() {
+    let mut it = wrong().await;
+    it.invoice_of(&[("1000", "1")]).await;
+    let company = it.it.company.clone();
+    // In another series, so nobody waits for it.
+    let other = company.add_series(&mut it.it.app, "NC", "O").await;
+    let mut drafts = Vec::new();
+    for _ in 0..80 {
+        let note = company.note(&mut it.it.app, other, it.invoice.id, &[(1, "1", "1")]);
+        drafts.push(note.await);
+        // Whoever uses the series of the new invoice doesn't make the check fail either.
+        drafts.push(company.draft(&mut it.it.app).await);
+    }
+    let issuing = tokio::spawn({
+        let (issuer, company) = (it.it.issuer.clone(), company);
+        async move {
+            for draft in drafts {
+                company.issue(&issuer, draft).await.unwrap();
+            }
+        }
+    });
+    let mut asked = 0;
+    while !issuing.is_finished() {
+        let check = it.check(&it.content()).await;
+        assert_eq!(told(&check), []);
+        let earlier = check.earlier_notes.iter().map(|it| &*it.gross);
+        let note = check.note.unwrap();
+        let all = earlier.chain([&*note.gross]).filter_map(parse_decimal);
+        assert_eq!(all.sum::<Decimal>().to_string(), it.invoice.gross);
+        // Nothing came between the two.
+        assert_eq!(check.invoice.unwrap().gross, note.gross);
+        asked += 1;
+    }
+    issuing.await.unwrap();
+    assert!(asked > 10, "{asked}");
+    assert!(!it.it.is_stopped().await);
 }
 
 /// It takes the same time in a large company, where thousands of invoices were already replaced.

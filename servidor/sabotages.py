@@ -918,6 +918,7 @@ SABOTAGES = [
     ("a reason has to be valid for the last invoice of a sale", "servidor/src/replace.rs", "where d.replaces_document_id is null\",\n    )\n    .bind(invoice)", "where d.id = $1\",\n    )\n    .bind(invoice)", ["--test", "replacing"]),
     ("the new invoice is for the same customer", "servidor/src/replace.rs", "customer == said_of_customer(&shown)", "false && customer == said_of_customer(&shown)", ["--test", "replacing"]),
     ("what someone accepted is not in the log", "servidor/src/replace.rs", "        if !accepted.is_empty() {", "        if false && !accepted.is_empty() {", ["--test", "replacing"]),
+    ("the check of a replacement reads from several moments", "servidor/src/replace.rs", "begin_as(&self.pool, \"repeatable read\", company)", "begin_as(&self.pool, \"read committed\", company)", ["--test", "replacing"]),
     ("trying to issue leaves part of the transaction open", "servidor/src/check.rs", "rollback to savepoint rehearsal; release savepoint rehearsal", "rollback to savepoint rehearsal", ["--test", "replacing"]),
     ("the note is cancelled under the new invoice", "servidor/src/cancel.rs", "        if let Some(number) = replacement {", "        if let Some(number) = replacement.filter(|_| false) {", ["--test", "replacing"]),
     ("nobody hears that the invoice was replaced", "servidor/src/check.rs", "        if let Some(number) = replacement {", "        if let Some(number) = replacement.filter(|_| false) {", ["--test", "replacing"]),

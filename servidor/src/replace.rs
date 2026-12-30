@@ -9,18 +9,19 @@
 //! Nobody sends lines or amounts: the new invoice has the ones of the wrong one, with the units that didn't come back.
 //! `check_replacement`, in the database, checks all of it again.
 
-use crate::access::{Session, begin_for};
+use crate::access::{Session, begin_for, set_session};
 use crate::check::{DraftCheck, DraftTotals};
 use crate::document::{Document, DocumentTax, LineAmounts, MotorLine, sha256};
 use crate::draft::{Draft, DraftLine, DraftProduct, Replaced, ReplacedLine};
 use crate::issue::{
-    CorrectionError, FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, Series, refuse,
+    CorrectionError, FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, Series, begin_as,
+    refuse,
 };
 use crate::note::{Correctable, CorrectableLine, NoteContent, NoteCorrection, debit_notes};
 use crate::problem::{FieldProblem, ProblemCode, decimal};
 use crate::warning::DocumentWarning;
 use crate::writing::{
-    CustomerChoice, DraftContent, DraftError, LineContent, begin_to_write, finish_writing,
+    CustomerChoice, DraftContent, DraftError, LineContent, begin_to_write, finish_writing, writer,
 };
 use open_fatura_motor::saft::Address;
 use open_fatura_motor::{Decimal, line_net, to_cents, totals as motor_totals};
@@ -712,7 +713,11 @@ impl Issuer {
         invoice: Uuid,
         content: &ReplacementContent,
     ) -> Result<ReplacementCheck, ReplacementError> {
-        let (mut tx, code) = begin_to_write(&self.pool, company, session).await?;
+        // All of it from the same moment. Nobody holds the invoice here, so someone can issue another note of it in the
+        // meantime, and what is left would be an amount that it never had.
+        let mut tx = begin_as(&self.pool, "repeatable read", company).await?;
+        set_session(&mut tx, session).await?;
+        let code = writer(&mut tx).await?;
         if is_document(&mut tx, invoice).await? {
             return Err(ReplacementError::AlreadyReplaced);
         }
