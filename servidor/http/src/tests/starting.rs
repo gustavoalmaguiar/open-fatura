@@ -84,8 +84,8 @@ fn a_code_that_postgres_never_writes_is_not_shown() {
         ("", false),
     ] {
         let said = told(&sqlx::Error::Database(Box::new(Fake(code.into()))), OWNER);
-        assert_eq!(said.contains("código"), shown, "{code}: {said}");
-        assert!(said.len() < 300, "{said}");
+        assert_eq!(said.contains("código"), shown, "{code}");
+        assert!(said.len() < 300, "{code}");
     }
 }
 
@@ -103,14 +103,14 @@ async fn whoever_is_refused_by_a_busy_postgres_knows_its_code() {
     let full = connect(&place.outside.database, APP, Patience::None).await;
     for (said, code) in [(ended, "57014"), (full.unwrap_err(), "53300")] {
         let expected = format!("nos registos do Postgres, a esta hora. O código do erro é {code}.");
-        assert!(said.ends_with(&expected), "{said}");
+        assert!(said.ends_with(&expected), "{code}");
         for text in ["canceling", "too many", APP] {
-            assert!(!said.contains(text), "{said}");
+            assert!(!said.contains(text), "{code}: {text}");
         }
     }
     // It said nothing, so there is no code.
     let lost = told(&sqlx::Error::PoolTimedOut, APP);
-    assert!(!lost.contains("código"), "{lost}");
+    assert!(!lost.contains("código"));
 }
 
 /// It would only say what the migration says, in English and with nothing to do about it.
