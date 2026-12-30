@@ -96,6 +96,8 @@ pub enum Ending {
     /// It was done, and then the screen or the file for the code failed. With what to say. Whoever asks again as
     /// if it had failed would undo it, such as with another code.
     DoneBut(String),
+    /// This version would stop some company. With what to say.
+    DoNotInstall(String),
 }
 
 impl Options {

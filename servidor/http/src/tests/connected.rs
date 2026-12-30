@@ -13,6 +13,7 @@ mod replacing;
 mod restoring;
 mod second_copy;
 mod sending;
+mod trying;
 
 pub(super) use self::second_copy::at_the_lock;
 use super::common::made_up::made_up;

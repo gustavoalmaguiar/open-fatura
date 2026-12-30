@@ -50,7 +50,7 @@ pub use check::{DraftCheck, DraftTotals};
 pub use company_lines::CompanyLines;
 pub use describe::{
     Check, ClosedFailure, Description, Finding, KeyState, NamedDocument, OpenFailure, Restoration,
-    Said, SeriesState, SignatureState, last_migration,
+    Said, SeriesState, SignatureState, last_migration, without_names,
 };
 pub use document::{
     Document, DocumentLine, DocumentTax, DocumentWithholding, Issued, LineAmounts, Settled,

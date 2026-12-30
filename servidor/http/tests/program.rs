@@ -627,6 +627,22 @@ async fn nobody_waits_for_postgres_without_knowing() {
     }
 }
 
+/// Whoever writes a script stops there, and nothing changes in what isn't a copy.
+#[tokio::test]
+async fn a_version_is_only_tried_in_copies() {
+    let postgres = Server::new().await;
+    let keys = postgres.folder().join("keys");
+    std::fs::create_dir(&keys).unwrap();
+    let mut program = program();
+    program.arg("try-update");
+    program.env("OPEN_FATURA_DATABASE", postgres.address());
+    program.env("OPEN_FATURA_KEYS", &keys);
+    let output = program.output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("Nada mudou em nenhuma"), "{said}");
+}
+
 /// The two commands of a new installation, one after the other.
 #[tokio::test]
 async fn the_tables_are_made_with_a_command() {

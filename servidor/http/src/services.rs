@@ -39,7 +39,7 @@ pub(crate) const OWNER: &str = "open_fatura_owner";
 /// The database that every server of Postgres has. We only ask there which others exist. Other people can use it
 /// too, so nothing of theirs is looked for.
 pub(crate) const COMMON: &str = "postgres";
-const APP: &str = "open_fatura_app";
+pub(crate) const APP: &str = "open_fatura_app";
 pub(crate) const CHECKS: &str = "open_fatura_checks";
 
 /// Of each company that is open, and `companies.rs` says how many can be.
@@ -685,16 +685,37 @@ pub(crate) async fn owner_of_any(database: &Database) -> Result<PgConnection, St
 /// The same, for a copy that is being put back.
 pub(crate) async fn update_copy(copy: &Database) -> Result<(), String> {
     let mut owner = connect(copy, OWNER, Patience::Little).await?;
-    check_encoding(&mut owner, OWNER).await?;
+    let updated = update_copy_in(&mut owner, copy).await;
+    updated.map_err(|error| match error {
+        NotUpdated::Migration(_, _, reason) | NotUpdated::Other(reason) => reason,
+    })
+}
+
+/// Why the tables weren't updated.
+pub(crate) enum NotUpdated {
+    /// This migration doesn't work with what is there, with the code of Postgres and what to say.
+    Migration(i64, String, String),
+    /// Nobody knows yet if it does, because of something around it.
+    Other(String),
+}
+
+/// With the connection of whoever already looked at what is there.
+pub(crate) async fn update_copy_in(
+    owner: &mut PgConnection,
+    copy: &Database,
+) -> Result<(), NotUpdated> {
+    let encoding = check_encoding(owner, OWNER).await;
+    encoding.map_err(NotUpdated::Other)?;
     // Nobody works in a copy before this, so whoever holds a table forgot that they are there, and could be there for days.
-    let set = sqlx::query("set lock_timeout = '5s'").execute(&mut owner);
-    set.await.map_err(|error| refused(&error, OWNER))?;
-    let updated = migrate_copy(&mut owner).await;
-    if let Err(MigrateError::Execute(why) | MigrateError::ExecuteMigration(why, _)) = &updated
+    let set = sqlx::query("set lock_timeout = '5s'").execute(&mut *owner);
+    set.await
+        .map_err(|error| NotUpdated::Other(refused(&error, OWNER)))?;
+    let result = migrate_copy(owner).await;
+    if let Err(MigrateError::Execute(why) | MigrateError::ExecuteMigration(why, _)) = &result
         && why.as_database_error().and_then(|it| it.code()).as_deref() == Some("55P03")
     {
         let name = copy.name();
-        return Err(format!(
+        return Err(NotUpdated::Other(format!(
             "Não se perdeu nada. Há alguém ligado à cópia {name}, que não deixa mudar uma tabela. {}\n\
              Depois corra este comando outra vez.",
             who_it_is(
@@ -702,16 +723,46 @@ pub(crate) async fn update_copy(copy: &Database) -> Result<(), String> {
                 &format!("datname = '{name}' and pid <> pg_backend_pid()"),
                 "<pid>"
             )
-        ));
+        )));
     }
-    not_updated(updated)?;
-    say_what_is_missing(&mut owner, copy).await;
+    let of_the_migration = match &result {
+        Err(MigrateError::ExecuteMigration(Error::Database(error), number)) => {
+            // No room, no memory, someone who stopped Postgres, or a machine that is gone.
+            let code = error.code().unwrap_or_default();
+            let is_around = ["53", "57", "58", "08"];
+            let is_around = is_around.iter().any(|it| code.starts_with(it));
+            (!is_around).then(|| (*number, code.into_owned()))
+        }
+        _ => None,
+    };
+    not_updated(result).map_err(|reason| match of_the_migration {
+        Some((number, code)) => NotUpdated::Migration(number, code, reason),
+        None => NotUpdated::Other(reason),
+    })?;
+    say_what_is_missing(owner, copy).await;
     Ok(())
 }
 
 /// Whether every document of a copy is as it was issued. What puts it back goes on after an error, and can leave half
 /// of it out.
 pub(crate) async fn check_whole(copy: &Database, keys: &Path, company: Uuid) -> Result<(), String> {
+    let problems = problems_in(copy, keys, company).await?;
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "A cópia não está inteira, ou alguém a alterou:\n  {}\nReponha outra, noutra base de dados, e veja se o \
+         pg_restore disse algum erro.",
+        problems.join("\n  ")
+    ))
+}
+
+/// What this version would stop the company for. Nothing is written there.
+pub(crate) async fn problems_in(
+    copy: &Database,
+    keys: &Path,
+    company: Uuid,
+) -> Result<Vec<String>, String> {
     let options = options(copy, CHECKS)?;
     let pool = pool_with(options, CONNECTIONS_TO_CHECK, WAIT_FOR_CONNECTION);
     let failed = |error| refused(&error, CHECKS);
@@ -719,12 +770,7 @@ pub(crate) async fn check_whole(copy: &Database, keys: &Path, company: Uuid) -> 
     let result = checker.verify_copy(company).await;
     checker.close().await;
     match result {
-        Ok(problems) if problems.is_empty() => Ok(()),
-        Ok(problems) => Err(format!(
-            "A cópia não está inteira, ou alguém a alterou:\n  {}\nReponha outra, noutra base de dados, e veja se o \
-             pg_restore disse algum erro.",
-            problems.join("\n  ")
-        )),
+        Ok(problems) => Ok(problems),
         Err(IssueError::UnknownKey(version)) => Err(format!(
             "Falta em OPEN_FATURA_KEYS a chave pública da versão {version}, ou não é a certa, e sem ela não se pode \
              conferir a cópia."

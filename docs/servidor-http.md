@@ -198,6 +198,7 @@ O programa dá-o em [`getInstallation`](contrato.md#com-quem-falar). A resposta 
 |---|---|---|
 | `serve` | Responde aos ecrãs | `open_fatura_app` e `open_fatura_checks` |
 | `migrate` | Atualiza as tabelas de todas as empresas. Se uma falhar, as outras seguem | `open_fatura_owner` |
+| `try-update` | [Experimenta esta versão em cópias das empresas](#experimentar-uma-versão), antes de a instalares | `open_fatura_owner` e `open_fatura_checks` |
 | `create-company` | Cria uma empresa, com uma base de dados só para ela, e dá o código do primeiro administrador | `open_fatura_owner` |
 | `invite-administrator` | Dá o código de outro administrador, ou outro código a quem perdeu o primeiro | `open_fatura_owner` |
 | `create-series` | Cria uma série de formação. Um administrador da empresa também a pode criar, sem este comando ([`createSeries`](contrato.md#criar-uma-série)) | `open_fatura_owner` |
@@ -217,7 +218,7 @@ O programa dá-o em [`getInstallation`](contrato.md#com-quem-falar). A resposta 
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe. Se parou depois de criar a base de dados, com ou sem tabelas, acaba essa. Se houver uma base que não se consegue ler, não cria nenhuma empresa, porque ela pode já ter esse NIF. Se o que se perdeu foi o código, `invite-administrator`, com o mesmo código de utilizador, dá outro, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
 
-**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, ou se a empresa a descrever não está parada, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código, escrever no ecrã ou juntar a empresa ao ficheiro de `OPEN_FATURA_COMPANIES`. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
+**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, ou se a empresa a descrever não está parada, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código, escrever no ecrã ou juntar a empresa ao ficheiro de `OPEN_FATURA_COMPANIES`. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`. O `try-update` acaba ainda com `5` se a versão [não se deve instalar](#experimentar-uma-versão).
 
 **Sem ninguém a responder**, as respostas vão num ficheiro JSON e o código fica noutro, que o comando cria e só o dono lê:
 
@@ -422,6 +423,52 @@ pg_archivecleanup /copias/registo <nome>
 ```
 
 Um teste emite, pára a outra máquina, apaga o servidor e recupera tudo, a cada mudança do programa (`servidor/tests/second_copy.rs`). As duas máquinas são lá duas pastas: ensaia-o uma vez com as tuas.
+
+### Experimentar uma versão
+
+Uma versão com um defeito na verificação podia dar por alterados documentos que estão certos, e parar todas as empresas ao mesmo tempo. **Antes de cada `migrate`, experimenta a versão nova em cópias.** O `serve` antigo continua a trabalhar. Se só tens empresas inventadas, que podes voltar a criar, podes saltar isto.
+
+**Antes de começar:**
+
+- **O espaço.** É preciso lugar para outra cópia inteira de cada empresa, no disco do Postgres onde as repuseres. Se ele encher, a instalação a sério também pára. Na dúvida, usa outro servidor.
+- **O tempo.** Conferir demora cerca de 8 segundos por cada 100 mil documentos, depois do tempo de repor.
+- **Os dados.** As cópias têm nomes, moradas e NIF de clientes. Guarda-as como a base verdadeira, e apaga-as no fim.
+
+1. Faz uma cópia de cada empresa e repõe-na noutra base, com outro começo de nome e o mesmo resto. Como administrador do Postgres, em `bash`, este ciclo trata de todas, no mesmo servidor. Se a tua instalação não começa por `open_fatura`, muda-o nos dois sítios:
+
+   ```text
+   (
+     set -eo pipefail
+     psql -d postgres -Atc "select datname from pg_database where datname ~ '^open_fatura(_[0-9a-f]{32})?$'" |
+     while read -r base; do
+       copia="ensaio${base#open_fatura}"
+       createdb --owner=open_fatura_owner "$copia"
+       pg_dump -Fc "$base" | pg_restore --single-transaction --dbname="$copia"
+     done
+   )
+   ```
+
+2. Com o programa da versão **nova**, a pasta das chaves de sempre e sem `OPEN_FATURA_COMPANIES`, que é da instalação a sério. Liga-te diretamente ao Postgres, e não através do PgBouncer:
+
+   ```text
+   OPEN_FATURA_DATABASE=postgres://localhost/ensaio open-fatura try-update
+   ```
+
+3. Faz o que ele disser, conforme acabar:
+
+   | Acaba com | Quer dizer | O que fazes |
+   |---|---|---|
+   | `0` | A versão lê todos os documentos das cópias | Vê se estão lá todas as empresas do `list-companies`, e segue |
+   | `5` | **Não a instales** | A versão que tens continua a servir. Avisa quem produz o programa |
+   | `1` | Não se chegou a saber: falta uma cópia, uma chave ou uma palavra-passe, ou um nome está errado | Corrige e corre-o outra vez |
+
+   **Para avisar,** usa a [comunicação privada do GitHub](https://github.com/gustavoalmaguiar/open-fatura/security/advisories/new), e nunca um issue, que é público. Se não tens conta no GitHub, basta não a instalares e esperares pela versão seguinte. Envia só a parte que começa por `PARA ENVIAR`: não tem NIF, nomes nem números de documentos. Lê-a antes. A parte `SÓ PARA SI` tem-nos.
+
+4. Apaga as cópias, com os `dropdb` que ele mostra. Faz outra cópia de segurança, e só depois corre o `migrate` a sério.
+
+**Só trabalha em cópias, porque lhes atualiza as tabelas.** Antes de mexer em alguma, confere todas as que têm aquele começo de nome, e volta a conferir cada uma na ligação com que a atualiza. Se uma puder ser a verdadeira, ou se o `serve` estiver ligado a ela, não muda nenhuma. Só dá por cópia a que foi feita com o `pg_restore` ou a partir de outra base. Uma recuperada com os ficheiros do servidor inteiro não conta, porque pode ser a única que resta. Também recusa as de versões de antes de uma base saber dizer se é uma cópia.
+
+**O que isto não prova:** esta versão só leu e conferiu os documentos. Não emitiu, não imprimiu nem exportou, e as cópias não têm o que se emitiu depois delas.
 
 ### Repor uma cópia
 

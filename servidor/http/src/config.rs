@@ -223,6 +223,23 @@ impl KeyPlace {
                 .into()),
         }
     }
+
+    /// The same, for a command that only works in copies. The file with the companies is of the real ones, and whoever has it
+    /// here may also have the name of theirs.
+    pub fn read_for_copies(
+        variables: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> Result<Self, String> {
+        let variables: Vec<_> = variables.into_iter().collect();
+        if variables
+            .iter()
+            .any(|(name, _)| name == "OPEN_FATURA_COMPANIES")
+        {
+            return Err("OPEN_FATURA_COMPANIES é da instalação a sério, e este comando só trabalha em cópias. Tire-a, e veja \
+                        se OPEN_FATURA_DATABASE tem o começo de nome das cópias."
+                .into());
+        }
+        Self::read(variables)
+    }
 }
 
 impl Variables {
