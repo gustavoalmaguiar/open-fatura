@@ -112,8 +112,9 @@ jobs:
   first:
     name: Say how many are caught
     needs: [plan, run]
-    # Also when a machine failed, because the others found something.
-    if: always() && needs.plan.result == 'success'
+    # Also when a machine failed, because the others found something. With `always()`, this one and the next would go on
+    # after someone cancels the run, and the next one takes many machines for a long time.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -141,8 +142,8 @@ jobs:
   rest:
     name: Run all the tests (${{ matrix.number }})
     needs: [plan, first]
-    # Without `always()`, one machine that failed before would leave all of these out.
-    if: always() && needs.first.result == 'success' && needs.first.outputs.rest != '[]'
+    # Without `!cancelled()`, one machine that failed before would leave all of these out.
+    if: ${{ !cancelled() && needs.first.result == 'success' && needs.first.outputs.rest != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -197,7 +198,7 @@ jobs:
   report:
     name: Say what happened
     needs: [plan, run, first, rest]
-    # Also when one of them isn't caught, or when a job stops half way.
+    # Also when one of them isn't caught, when a job stops half way, and when someone cancels the run. It takes seconds.
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

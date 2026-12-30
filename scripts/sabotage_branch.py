@@ -332,7 +332,10 @@ def first(folder, file):
     if others:
         said.append(f"{others} with something to look at. The table at the end says which.")
     if again:
-        said.append(f"{again} have to run again, because the machine failed. Nobody knows anything about those.")
+        said.append(
+            f"{again} have to run again: the machine failed, or their tests already fail with nothing broken. Nobody knows "
+            "anything about those."
+        )
     text = "\n\n".join(said)
     print(text)
     if waiting:
@@ -375,15 +378,21 @@ def weight(found):
 
 def read(folder):
     """What every job found, and the files that nobody can read."""
-    results, unread = {}, []
+    results, unread, stopped = {}, [], {}
     # Someone can repeat everything after the branch goes on, and what was found in the old code isn't about this.
     for file in sorted(Path(folder).glob(f"**/{os.environ['COMMIT']}-*.json")):
         try:
             for name, found in json.loads(file.read_text()).items():
                 if name not in results or weight(found) > weight(results[name]):
                     results[name] = found
+                if "-all-" in file.name and not says_something(found):
+                    stopped[name] = found["result"]
         except (ValueError, AttributeError, KeyError, TypeError) as error:
             unread.append(f"{file.name}: {type(error).__name__}")
+    for name, why in stopped.items():
+        # It still waits, and this is why. Only the person can do something about a test that already fails.
+        if waits(results[name]):
+            results[name] = {**results[name], "stopped": why}
     return results, unread
 
 
@@ -394,7 +403,8 @@ def report(folder):
     for name in names:
         found = results.get(name, {"result": "NO RESULT, its job stopped before", "seconds": 0})
         if waits(found):
-            found = {**found, "result": "NO ANSWER YET, the job with all the tests stopped before"}
+            why = found.get("stopped", "their job stopped before")
+            found = {**found, "result": f"NO ANSWER YET, with all the tests: {why}"}
         first, *others = found["result"].splitlines()
         caught = is_caught(found)
         missed += not caught
