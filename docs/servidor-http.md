@@ -1063,14 +1063,28 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
 - **A lista de empresas de uma pessoa só tem aquelas em que entrou neste browser**, com o nome, o NIF, o código e o papel. Não diz quais estão paradas: só se vê ao abrir cada uma.
 - **Quem trabalha em muitas empresas entra uma a uma**, com uma palavra-passe em cada. [É a nossa leitura do que a AT exige](duvidas-at.md) (4.4).
-- **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Os 55 segundos chegam ao fim perto destes números:
+- **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Os 55 segundos chegam ao fim perto destes números de documentos, contados desde o primeiro ano:
 
-  | O que se pede | Documentos | Porquê |
+  | O que se pede | Servidor pequeno | Máquina rápida |
   |---|---|---|
-  | Um ano que tenha todos os documentos da empresa | 300 mil | Confere-os e escreve-os, em cerca de 18 segundos por 100 mil |
-  | Um mês com poucos | 650 mil, desde o primeiro ano | Quase só confere, em cerca de 8 segundos por 100 mil |
+  | Um ano que tenha todos os documentos da empresa | 125 mil | 300 mil |
+  | Um mês com poucos | 250 mil | 650 mil |
 
-  **São estimativas para uma máquina livre**, feitas com [medições](base-de-dados.md#conferir-a-cadeia) mais pequenas ou de uma máquina ocupada, e arredondadas para baixo. Num servidor mais lento ou ocupado falha antes. Quem pede um ano recebe `year_takes_too_long`, e pode tirá-lo mês a mês. Mas cada mês também confere tudo: quando só isso já não couber, recebe `month_takes_too_long` e nunca tem o ficheiro. Vê-se nos registos, em `the file took too long, and was given up`. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
+  **Para saberes se estás perto, vê quanto demora um mês.** Se já leva 30 segundos, muda de máquina antes de a empresa crescer mais. Os registos dizem o tempo de cada pedido, na linha que tem `/saft`.
+
+  **São contas em proporção, arredondadas para baixo, e não medidas.** Num servidor ocupado falha antes. Saíram daqui:
+
+  - **O servidor pequeno** é uma máquina do GitHub (AMD EPYC 9V74), com o Postgres e o programa dentro dos mesmos limites e mais nada a correr. Medida a 30 de dezembro de 2026, em três rondas, com 1% de diferença entre elas:
+
+    | Limites | Documentos | Conferir | Um mês | O ano inteiro |
+    |---|---|---|---|---|
+    | 2 processadores e 2 GB | 100 mil, com 8 mil no mês | 15,6 s | 19,0 s | 41,3 s |
+    | 1 processador e 1 GB | 50 mil, com 4 mil no mês | 8,9 s | 10,4 s | 21,8 s |
+
+    Em proporção, os dois dão quase o mesmo limite.
+  - **A máquina rápida** é um MacBook com M5 Pro. As contas dela partem de [medições](base-de-dados.md#conferir-a-cadeia) mais pequenas, ou com ele ocupado: cerca de 18 segundos por 100 mil documentos para o ano, e 8 para um mês com poucos.
+
+  **Quem passar do limite do ano** recebe `year_takes_too_long`, e tira-o mês a mês. Mas cada mês também confere tudo. **Quem passar do limite do mês** recebe `month_takes_too_long`, e nesse servidor nunca tem o ficheiro. Vê-se nos registos, em `the file took too long, and was given up`. Por agora, a saída que conhecemos é uma máquina mais rápida, por isso muda antes de lá chegar. Falta separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
 - **O contabilista ainda não tem tudo o que precisa no SAF-T.** O ecrã não mostra os totais do período, para os conferir com o ficheiro. Não diz que períodos já foram exportados, embora a empresa o tenha registado, nem o que mudou desde então, como uma fatura anulada depois. E um trimestre são três pedidos.
 - **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação. O aviso que vai dentro do ficheiro já se decide pelo número do certificado (`servidor/src/mode.rs`), e o nome e o ecrã por `training`. Hoje dizem sempre o mesmo. Ao separá-los, os três têm de passar a depender do certificado, ou um ficheiro podia avisar no nome e não lá dentro.
 - **O SAF-T não leva faturas trazidas de outro programa**, porque ainda não se podem importar. Quando puderem, têm de sair neste ficheiro (Despacho, 2.6.6; [dúvida 6.4](duvidas-at.md)).
