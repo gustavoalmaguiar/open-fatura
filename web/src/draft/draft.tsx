@@ -14,6 +14,7 @@ import { useLoaded } from '../parts/loaded.ts'
 import { Notice, type Refusal } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { useTurn } from '../parts/turn.ts'
+import { whoIs } from '../parts/who.ts'
 import { go } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { emptyDraft } from './content.ts'
@@ -303,7 +304,7 @@ function ReadOnly({ draft, check }: { draft: Draft; check: DraftCheck | null }) 
       {day && (
         <Paper
           label={t.review.label}
-          name={customer?.name ?? (draft.customer_missing ? t.company.noCustomer : t.draft.customer.final)}
+          name={customer ? whoIs(customer) : draft.customer_missing ? t.company.noCustomer : t.draft.customer.final}
           details={customer ? customerDetails(customer) : null}
           lines={draft.lines.map((it, index) => ofDraft(it, check?.lines[index] ?? null))}
           totals={check?.totals ?? null}

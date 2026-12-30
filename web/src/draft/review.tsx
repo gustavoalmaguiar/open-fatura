@@ -13,6 +13,7 @@ import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { say } from '../parts/say.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { useTurn, type Still } from '../parts/turn.ts'
+import { whoIs } from '../parts/who.ts'
 import { addressOf, go, goBackTo } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { pairs } from './compare.ts'
@@ -337,7 +338,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
       </>
     )
   }
-  const name = customer?.name ?? t.draft.customer.final
+  const name = customer ? whoIs(customer) : t.draft.customer.final
   const isBusy = phase !== 'ready'
   const isStopped = details.stopped || isOfStopped(refusal) || isOfStopped(unknown)
 
