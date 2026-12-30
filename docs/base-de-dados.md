@@ -11,7 +11,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `companies` | Empresa, NIF, morada, fuso horário | Sim, menos o NIF |
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
 | `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
-| `customers`, `products` | Fichas, com a revisão. A de um artigo tem também o preço e o IVA habituais | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
+| `customers`, `products` | Fichas, com a revisão. A de um artigo tem também o preço e o IVA habituais, e quando se juntou ([só para uma pergunta](#rever-as-taxas-uma-vez-por-ano)) | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
 | `customer_emails` | O email de cada cliente, e o que ele respondeu sobre receber lá os documentos | Só para apagar um endereço que não prova nada. Cada mudança é uma linha nova, e conta a última |
 | `drafts`, `draft_lines`, `draft_payments`, `draft_withholdings` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu. Os de uma venda também têm o que já se recebeu e o que o cliente reteve | Sim, e apagam-se |
 | `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
@@ -486,6 +486,15 @@ Um administrador escreve um rascunho igual ao papel, com a data dele, e à parte
 - **Uma cópia mais antiga esquece o que já se recuperou**, como esquece o resto. O papel de uma recuperada diz qual é o original, e é esse que se volta a recuperar.
 - **O mês pode já estar entregue.** O SAF-T de um período muda quando se recupera uma fatura dele, e nada avisa. Não sabemos se conta duas vezes no e-Fatura ([4.11](duvidas-at.md)).
 - **Se alguém criou uma série com o código de uma que se perdeu**, as faturas dessa já não se recuperam.
+
+## Rever as taxas, uma vez por ano
+
+`vat_rates_to_review` diz o ano cujas taxas ninguém reviu ainda, se alguma ficha de artigo de antes de ele começar tiver a taxa reduzida, a intermédia ou a normal. Uma empresa parada não o vê. É só para o [aviso de janeiro](contrato.md#rever-as-taxas-de-iva-uma-vez-por-ano).
+
+- **Quem reviu fica em `audit_log`**, com o ano, e uma só vez por ano. A base de dados só aceita essa linha de um administrador.
+- **`products.added_at` não é a data de criação dos artigos antigos.** Ninguém guardou essa data. Os que já existiam quando a migração 0045 correu têm o dia da atualização ou, se for depois, o fim de 2026. Assim, a primeira pergunta é sempre sobre 2027 ou depois. **Nesses, a data é a de um dia em que não aconteceu nada.** Por isso, só esta função a pode ler: nenhum ecrã, ficheiro ou documento a mostra, e um teste falha se mais alguma coisa a usar.
+- **Uma ficha sem taxa escrita não conta**, mesmo que o artigo já se tenha vendido. Nesse caso, a proposta vem da [última venda](#o-preço-e-o-iva-habituais), que também pode ter a taxa antiga.
+- **Repor uma cópia de segurança** de antes da resposta faz a pergunta voltar.
 
 ## Exportar o SAF-T
 

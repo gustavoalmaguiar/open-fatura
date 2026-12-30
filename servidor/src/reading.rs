@@ -48,6 +48,8 @@ pub struct CompanyCard {
     /// Every series is for training, and so is every document. A company without series isn't ready for
     /// anything else either.
     pub training: bool,
+    /// The year whose VAT rates nobody looked at yet, for [`Access::review_rates`]. Always `None` for whoever only issues.
+    pub rates_to_review: Option<i32>,
 }
 
 /// A series that isn't closed.
@@ -229,7 +231,10 @@ impl Access {
                      where a.company_id = current_company() and a.action = 'changed the email of the company'
                      order by a.at desc, a.id desc limit 1
                  ) as email_changed,
-                 company_email_is_from_a_copy() as email_is_from_a_copy
+                 company_email_is_from_a_copy() as email_is_from_a_copy,
+                 -- Whoever only issues can't correct the records, and it would only be in their way.
+                 case when (current_session()).role in ('admin', 'reader')
+                     then vat_rates_to_review(statement_timestamp()) end as rates_to_review
              from companies where id = current_company()",
         )
         .fetch_one(&mut *tx)
@@ -256,6 +261,7 @@ impl Access {
             role: Role::from_name(row.try_get("role")?)?,
             stopped: row.try_get("stopped")?,
             training: row.try_get("training")?,
+            rates_to_review: row.try_get("rates_to_review")?,
         })
     }
 
