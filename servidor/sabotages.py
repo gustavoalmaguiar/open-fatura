@@ -36,6 +36,7 @@ ONLY_WHILE_MIGRATING = {
     "nobody knows which keys there were",
     "the update refuses receipts without tax",
     "nobody writes down which documents have no sheet",
+    "an update in December asks about the year that ends",
 }
 
 SABOTAGES = [
@@ -653,7 +654,7 @@ SABOTAGES = [
     ("a note is told to go to another region", "servidor/src/warning.rs", ".filter(|it| *it != region && !is_note)", ".filter(|it| *it != region && (!is_note || true))", ["--test", "checking"]),
     ("a note tells about the price of its invoice", "servidor/src/warning.rs", "    if draft.corrects.is_some() {\n        return Vec::new();\n    }\n    let is =", "    let is =", ["--test", "checking"]),
     ("a line with everything discounted is not told", "servidor/src/warning.rs", "is(&line.discount_percent, Decimal::ONE_HUNDRED)", "false && is(&line.discount_percent, Decimal::ONE_HUNDRED)", ["--test", "checking"]),
-    ("the log refuses who confirmed a VAT rate", "servidor/migrations/0036_cash.sql", " 'confirmed an unusual VAT rate',", "", ["--test", "access"]),
+    ("the log refuses who confirmed a VAT rate", "servidor/migrations/0045_review_rates.sql", " 'confirmed an unusual VAT rate',", "", ["--test", "access"]),
     ("a VAT warning without the usual rate", "servidor/contract/src/problem.rs", "                | Self::UnusualVatRate\n", "", ["--lib"]),
     ("check waits for the series", "servidor/src/issue.rs", "             from series s join companies c on c.id = current_company()\n             where s.company_id = current_company() and s.id = $1\"", "             from series s join companies c on c.id = current_company()\n             where s.company_id = current_company() and s.id = $1 for no key update of s\"", ["--test", "checking"]),
     ("character that XML does not have", "servidor/src/problem.rs", "_ => it < ' ' || matches!(it, '\\u{fffe}' | '\\u{ffff}'),", "_ => it == '\\0' || matches!(it, '\\u{fffe}' | '\\u{ffff}'),", ["--test", "checking"]),
@@ -826,7 +827,7 @@ SABOTAGES = [
     ("tax with the name that the user gives it", "servidor/src/print.rs", "        after_total.push((tax.name.clone(), money(tax.sum)));\n", "        after_total.push((tax.laws[0].text.clone(), money(tax.sum)));\n", ["--test", "printing"]),
     ("receipt that only has the last amount of a tax", "servidor/src/print.rs", "            sum = add(sum, amount)?;\n", "            sum = amount;\n", ["--test", "printing"]),
     ("receipt and invoice share the original", "servidor/src/print.rs", "Kind::Receipt => \"printed the original receipt\",", "Kind::Receipt => \"printed the original\",", ["--test", "printing"]),
-    ("the log refuses the original of a receipt", "servidor/migrations/0036_cash.sql", "        'printed the original receipt', 'confirmed", "        'confirmed", ["--test", "access"]),
+    ("the log refuses the original of a receipt", "servidor/migrations/0045_review_rates.sql", "        'printed the original receipt', 'confirmed", "        'confirmed", ["--test", "access"]),
     ("receipt looks for the original of an invoice", "servidor/migrations/0021_receipt_originals.sql", "            and action = 'printed the original receipt'\n", "            and action like 'printed the original%'\n", ["--test", "printing"]),
     ("payment that looks like one more document", "servidor/src/print.rs", "\"Recebido {mechanism}, {}\"", "\"{mechanism}, {}\"", ["--test", "printing"]),
     ("withheld amount before the total", "servidor/src/print.rs", "true => format!(\"{name}, lei {place}: {text}\"),", "true => format!(\"{name}, lei {place}: {text}, {}\", money(law.sum)),", ["--test", "printing"]),
@@ -2197,7 +2198,7 @@ SABOTAGES = [
     ("a sale forgets its notes", "servidor/migrations/0036_cash.sql", "from active_notes(d.id) n", "from active_notes(null) n", ["--test", "receipts"]),
     ("a credit note makes the sale larger", "servidor/migrations/0036_cash.sql", "case when is_credit_note(n.document_number) then -n.gross else n.gross end", "n.gross", ["--test", "receipts"]),
     ("a debit note is a sale by itself", "servidor/src/receipt.rs", "select distinct invoice_of(id) as invoice", "select id as invoice", ["--test", "receipts"]),
-    ("the log refuses who confirmed cash in a large sale", "servidor/migrations/0036_cash.sql", ",\n        'confirmed cash in a large sale'\n", "\n", ["--test", "receipts"]),
+    ("the log refuses who confirmed cash in a large sale", "servidor/migrations/0045_review_rates.sql", ",\n        'confirmed cash in a large sale'\n", "\n", ["--test", "receipts"]),
     ("nobody can confirm cash in a large sale", "servidor/http/src/receipts.rs", "Warning::LargeSaleInCash => Some(ReceiptWarning::LargeSaleInCash),", "Warning::LargeSaleInCash => Some(ReceiptWarning::FutureDate),", ["--lib", "receiving"]),
     ("nobody hears why cash is to confirm", "servidor/http/src/receipts.rs", "                found.push(FieldProblem::in_field(\n                    \"payments\",\n                    FieldCode::LargeSaleInCash,\n                ));\n", "", ["--lib", "receiving"]),
     ("an invoice-receipt loses the payment without a day", "servidor/src/paid.rs", "date: it.date.clone().unwrap_or_else(|| date.to_string()),", "date: it.date.clone().unwrap_or_default(),", ["--test", "paying"]),
@@ -2275,7 +2276,7 @@ SABOTAGES = [
     ("a new company is asked about the rates of before", "servidor/migrations/0045_review_rates.sql", "                and added_at < make_timestamptz(this.year, 1, 1, 0, 0, 0, c.time_zone)\n", "", ["--test", "records"]),
     ("the year of the rates starts early in the Azores", "servidor/migrations/0045_review_rates.sql", "extract(year from p_now at time zone c.time_zone)", "extract(year from p_now at time zone 'Europe/Lisbon')", ["--test", "records"]),
     ("a record of December is from January in the Azores", "servidor/migrations/0045_review_rates.sql", "1, 1, 0, 0, 0, c.time_zone)", "1, 1, 0, 0, 0, 'Europe/Lisbon')", ["--test", "records"]),
-    ("an update in December asks about the year that ends", "servidor/migrations/0045_review_rates.sql", "least(now(), '2026-12-31 12:00Z'::timestamptz)", "least(now(), '2025-12-31 12:00Z'::timestamptz)", ["--test", "records"]),
+    ("an update in December asks about the year that ends", "servidor/migrations/0045_review_rates.sql", "least(now(), '2026-12-31 12:00Z'::timestamptz)", "least(now(), '2025-12-31 12:00Z'::timestamptz)", ["--test", "migrating"]),
     ("an accountant hides the rates in the database", "servidor/migrations/0045_review_rates.sql", "    with check (case when action = 'reviewed the VAT rates' then (select may_review_rates()) else true end);", "    with check (true);", ["--test", "records"]),
     ("an accountant hides the rates", "servidor/src/access.rs", "        if !is_admin {", "        if false && !is_admin {", ["--test", "records"]),
     ("two people review the same rates twice", "servidor/migrations/0045_review_rates.sql", "create unique index audit_log_rates", "create index audit_log_rates", ["--test", "records"]),
