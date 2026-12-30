@@ -1529,7 +1529,8 @@ impl Issuer {
         // Each sale by itself. Nobody knows which one the cash was for, so any of them is enough.
         let mut is_large_in_cash = false;
         if has_cash(content.payments.iter().map(|it| &*it.mechanism)) {
-            let largest = "select max(sale_total(id))::text from unnest($1) as id";
+            let largest = "select max(sale_total(invoice))::text
+                 from (select distinct invoice_of(id) as invoice from unnest($1) as id) as sales";
             let largest = sqlx::query_scalar(largest).bind(&documents);
             let largest: Option<String> = largest.fetch_one(&mut *tx).await?;
             let largest = largest.and_then(|it| parse_decimal(&it));
