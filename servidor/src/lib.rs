@@ -76,7 +76,7 @@ pub use records::{
 pub use recover::{Original, OriginalError, RecoverRequest};
 pub use replace::{
     EarlierNote, IssueReplacement, NewNote, ReplacementCheck, ReplacementContent, ReplacementError,
-    ReplacementLine, ReplacementNote, ReplacementWarning, ReturnedUnits,
+    ReplacementLine, ReplacementNote, ReplacementWarning, ReturnedUnits, ShownReplacement,
 };
 pub use restored::{
     Restored, RestoredCopy, SeriesInUse, is_same_database, knows_itself, migrate_copy,

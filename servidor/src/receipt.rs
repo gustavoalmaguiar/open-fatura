@@ -10,11 +10,12 @@ use crate::cancel::{check_in_saft, check_original};
 use crate::document::{kind_of, sha256};
 use crate::integrity::{self, Keys, Problem, name_of, snapshot, unless_changed};
 use crate::issue::{
-    FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse, refuse_to_save,
+    FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, just_saved, log_confirmed, refuse,
+    refuse_to_save,
 };
 use crate::letters::{is_blank, missing_from_font};
 use crate::problem::FieldProblem;
-use crate::received::ReceiptTotals;
+use crate::received::{ReceiptTotals, ShownReceipt};
 use crate::rows::Rows;
 use crate::saft::decimal;
 use crate::warning::DocumentWarning;
@@ -1628,6 +1629,15 @@ impl Issuer {
         &self,
         request: ReceiptRequest<'_>,
     ) -> Result<IssuedReceipt, ReceiptError> {
+        let shown = self.issue_receipt_to_show(request).await;
+        shown.map(|it| it.issued)
+    }
+
+    /// The same, with all that whoever asked has to see, as in [`Self::issue_to_show`].
+    pub async fn issue_receipt_to_show(
+        &self,
+        request: ReceiptRequest<'_>,
+    ) -> Result<ShownReceipt, ReceiptError> {
         let ReceiptRequest {
             company,
             session,
@@ -1652,14 +1662,9 @@ impl Issuer {
             _ => None,
         };
         // Only now, because the same request may have been issued while this one waited.
-        let stored: Option<Json<StoredReceipt>> =
-            sqlx::query_scalar("select issued_receipt_json($1)")
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?;
-        if let Some(Json(stored)) = stored {
-            return match stored.check(&self.keys) {
-                Ok(issued) if issued.receipt.is_from(content) => Ok(issued),
+        if let Some(shown) = self.show_receipt_in(&mut tx, id).await? {
+            return match shown {
+                Ok(shown) if shown.issued.receipt.is_from(content) => Ok(shown),
                 Ok(_) => Err(ReceiptError::AlreadyIssued),
                 Err(problem) => Err(refuse(tx, company, problem).await?.into()),
             };
@@ -1757,11 +1762,10 @@ impl Issuer {
             .execute(&mut *tx)
             .await?;
         }
+        let shown = self.show_receipt_in(&mut tx, id).await?;
+        let shown = just_saved(&mut tx, shown).await?;
         tx.commit().await?;
-        Ok(IssuedReceipt {
-            receipt,
-            cancellation: None,
-        })
+        Ok(shown)
     }
 
     /// Cancels a receipt, and what it settled is outstanding again. If it already is, gives the

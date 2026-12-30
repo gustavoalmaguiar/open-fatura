@@ -716,7 +716,8 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
 - **Os 8 lugares são da pessoa em cada empresa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que a sessão é conferida até a resposta sair toda. Como um rascunho tem no máximo 2 MB, os de uma pessoa nunca ocupam mais de 16 MB. Um PDF pode ter até 64 MB, e quem o lê devagar fica com o lugar ocupado até ao fim.
 - **Quem já entrou tem sempre lugares.** Dos 64, os pedidos sem sessão só usam 16, e conferir as sessões outros 16. Usar um convite conta como pedido sem sessão, mesmo para quem já entrou. Ver em que empresas se entrou e sair de todas contam com as sessões a conferir.
-- **Uma recusa só fala do pedido que a recebeu.** Nenhuma diz que o anterior não emitiu. Se o documento já existir e não se conseguir mostrar, a resposta é `internal_error`, que faz o ecrã procurá-lo.
+- **Uma recusa só fala do pedido que a recebeu.** Nenhuma diz que o anterior não emitiu.
+- **O que se emite lê-se para responder antes de ficar gravado**, na mesma transação. Se não se conseguir ler, nada se emitiu. Por isso, quem for retirado da empresa nesse instante recebe o documento que emitiu, ou nada saiu. Se a rede falhar, continua a não se saber. Quem saiu já não tira o PDF: pede-o a outra pessoa. Custa à série mais 2 a 3 ms por fatura, e cerca de 50 ms numa com 1900 linhas. Esta leitura não prende nada, por isso não muda a ordem por que as emissões esperam umas pelas outras.
 - **Quando um rascunho não pode ser emitido**, a emissão pára no primeiro problema. O programa valida-o a seguir, para `invalid_draft` os trazer todos.
 - **Sem ligação à base de dados**, a resposta é `try_again`, porque nada se fez. Se a ligação cair a meio, é `internal_error`, porque ninguém sabe.
 - **Cada ligação tem memória para um corpo de 64 KB**, que nunca espera pelos outros. O que um rascunho tiver a mais sai de 64 MB que todos partilham.
@@ -912,7 +913,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Segue | O programa de assinatura está parado | `signing_unavailable`. O número não se gasta, e o rascunho fica |
 | Segue | O mesmo, ao passar um recibo, que não tem rascunho | `signing_unavailable`, e nada se grava. O ecrã guarda o que a pessoa escreveu e repete com o mesmo identificador |
 | Encontra | Atualizar uma base de dados com recibos sem assinatura, de uma compilação para experimentar | `migrate` pára sem mudar nada, e diz o que fazer: muda-se o nome a essa base de dados e cria-se a empresa outra vez |
-| Segue | O documento foi emitido, mas já não se consegue ler para responder | `internal_error`, e nunca uma recusa que pareça dizer que não saiu |
+| Segue | Não se consegue ler o documento para responder | Nada se emite, e o número não se gasta |
+| Segue | Um administrador retira a pessoa enquanto ela emite | Recebe o documento que emitiu, ou `not_found` e nada saiu |
 | Segue | O relógio do servidor muda | As sessões e as tentativas usam a hora da base de dados. A verificação diária conta o tempo que passou |
 | Acaba | Um documento foi alterado | Quem o pede recebe `company_stopped`, e a empresa pára. Os outros documentos continuam a ver-se |
 | Encontra | Dois separadores a gravar o mesmo rascunho | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile` |

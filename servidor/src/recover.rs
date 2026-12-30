@@ -490,7 +490,8 @@ impl Issuer {
     /// Only for administrators.
     pub async fn recover(&self, request: RecoverRequest<'_>) -> Result<Issued, IssueError> {
         let original = request.original;
-        let issued = self.issue_or_recover(request.issue, Some(original)).await?;
+        let shown = self.issue_or_recover(request.issue, Some(original)).await?;
+        let issued = shown.issued;
         let document = &issued.document;
         // Someone may have issued the draft before.
         if document.recovers_number.as_ref() != Some(&original.number) {

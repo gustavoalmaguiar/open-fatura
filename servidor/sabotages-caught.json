@@ -192,7 +192,6 @@
 "a receipt doesn't ask about the waiver": "tests::every_field_of_every_body_has_to_be_there",
 "a receipt reads many receipts together": "a_receipt_looks_at_each_receipt_of_the_invoice_before_the_next",
 "a receipt without a NIF brings another customer": "a_receipt_without_a_nif_has_one_customer",
-"a refusal after issuing looks like nothing was issued": "tests::connected::drafting::a_document_that_can_not_be_shown_was_still_issued",
 "a refused VAT rate also needs confirmation": "a_vat_rate_that_is_not_the_usual_one_needs_confirmation",
 "a refused draft has all the time": "tests::a_refused_draft_has_as_little_time_as_the_others",
 "a request that creates a person": "tests::connected::managing::each_refusal_about_people_has_its_code",

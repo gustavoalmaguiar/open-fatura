@@ -4,9 +4,10 @@
 
 use crate::access::{Access, AccessError, Role, Session, begin_for};
 use crate::document::Issued;
-use crate::integrity::Stored;
+use crate::integrity::{Problem, Stored};
 use crate::issue::{IssueError, Issuer, refuse};
 use crate::list::DocumentReference;
+use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Row};
 use uuid::Uuid;
@@ -153,6 +154,19 @@ impl Issuer {
         document: Uuid,
     ) -> Result<ShownDocument, IssueError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
+        match self.show_in(&mut tx, document).await? {
+            None => Err(IssueError::NotFound),
+            Some(Ok(shown)) => Ok(shown),
+            Some(Err(problem)) => Err(refuse(tx, company, problem).await?),
+        }
+    }
+
+    /// The same, in a transaction that already started. `None` if it isn't there.
+    pub(crate) async fn show_in(
+        &self,
+        tx: &mut PgConnection,
+        document: Uuid,
+    ) -> Result<Option<Result<ShownDocument, Problem>>, IssueError> {
         // Safe, because the text is always written in the code.
         let row = sqlx::query(AssertSqlSafe(format!(
             "select issued_json(d.id) as issued,
@@ -170,33 +184,34 @@ impl Issuer {
         .bind(document)
         .fetch_optional(&mut *tx)
         .await?;
-        let row = row.ok_or(IssueError::NotFound)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
         let Json(stored): Json<Stored> = row.try_get("issued")?;
         // Without its series, which nobody can delete, it's shown as what every document is for now.
         let training: Option<bool> = row.try_get("training")?;
-        match stored.check(&self.keys) {
-            Ok(issued) => {
-                let is_cancelled = issued.cancellation.is_some();
-                let number = &issued.document.document_number;
-                let kind = number.split(' ').next().unwrap_or_default();
-                let is_paid = is_paid(kind, is_cancelled);
-                let new_id: Option<Uuid> = row.try_get("new_id")?;
-                let new_number: Option<String> = row.try_get("new_number")?;
-                let replaced_by = new_id.zip(new_number);
-                let amount = |name| is_paid.then(|| row.try_get(name)).transpose();
-                Ok(ShownDocument {
-                    training: training.unwrap_or(true),
-                    original_printed: row.try_get("original_printed")?,
-                    outstanding: amount("outstanding")?,
-                    to_return: amount("to_return")?,
-                    replaced_by: replaced_by.map(|(id, document_number)| DocumentReference {
-                        id,
-                        document_number,
-                    }),
-                    issued,
-                })
-            }
-            Err(problem) => Err(refuse(tx, company, problem).await?),
-        }
+        let issued = match stored.check(&self.keys) {
+            Ok(issued) => issued,
+            Err(problem) => return Ok(Some(Err(problem))),
+        };
+        let is_cancelled = issued.cancellation.is_some();
+        let number = &issued.document.document_number;
+        let kind = number.split(' ').next().unwrap_or_default();
+        let is_paid = is_paid(kind, is_cancelled);
+        let new_id: Option<Uuid> = row.try_get("new_id")?;
+        let new_number: Option<String> = row.try_get("new_number")?;
+        let replaced_by = new_id.zip(new_number);
+        let amount = |name| is_paid.then(|| row.try_get(name)).transpose();
+        Ok(Some(Ok(ShownDocument {
+            training: training.unwrap_or(true),
+            original_printed: row.try_get("original_printed")?,
+            outstanding: amount("outstanding")?,
+            to_return: amount("to_return")?,
+            replaced_by: replaced_by.map(|(id, document_number)| DocumentReference {
+                id,
+                document_number,
+            }),
+            issued,
+        })))
     }
 }
