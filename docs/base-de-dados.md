@@ -491,7 +491,7 @@ Um administrador escreve um rascunho igual ao papel, com a data dele, e à parte
 
 ## Rever as taxas, uma vez por ano
 
-`vat_rates_to_review` diz o ano cujas taxas ninguém reviu ainda, se algum artigo de antes de ele começar tiver a taxa reduzida, a intermédia ou a normal. Conta o que está na ficha e, se ela não disser nenhuma, o que se vendeu antes desse ano com uma delas. O dia da venda é o da operação (`tax_point_date`), que é o que decide a taxa. Uma empresa parada não o vê. É só para o [aviso de janeiro](contrato.md#rever-as-taxas-de-iva-uma-vez-por-ano).
+`vat_rates_to_review` diz o ano cujas taxas ninguém reviu ainda, se algum artigo de antes de ele começar tiver a taxa reduzida, a intermédia ou a normal. Conta o que está na ficha e, se ela não disser nenhuma, o que se vendeu antes desse ano com uma delas. O dia da venda é o da operação (`tax_point_date`), que é o que decide a taxa. Só conta se a última venda do artigo ainda tiver uma destas taxas. Se a última venda da empresa for ao abrigo do artigo 53.º (`M10`), não se pergunta nada: esse regime é da empresa, em tudo o que vende. Uma empresa parada não o vê. É só para o [aviso de janeiro](contrato.md#rever-as-taxas-de-iva-uma-vez-por-ano).
 
 - **Quem reviu fica em `audit_log`**, com o ano, e uma só vez por ano. A base de dados só aceita essa linha de um administrador.
 - **`products.added_at` não é a data de criação dos artigos antigos.** Ninguém guardou essa data. Os que já existiam quando a migração 0045 correu têm o dia da atualização ou, se for depois, o fim de 2026. Assim, a primeira pergunta é sempre sobre 2027 ou depois. **Nesses, a data é a de um dia em que não aconteceu nada.** Por isso, só esta função a pode ler: nenhum ecrã, ficheiro ou documento a mostra, e um teste falha se mais alguma coisa a usar.
@@ -719,20 +719,26 @@ Um artigo pode ter um preço, uma categoria de IVA e um motivo de isenção habi
 - não há o limite de 200 documentos;
 - a de um consumidor final também conta.
 
+Um artigo que se vende todos os dias tem milhares de linhas. Por isso, a última venda procura-se primeiro nos 300 documentos mais recentes (`newest_documents`), e só se lêem todas as vendas dos artigos que lá não estiverem.
+
 As regras do que é uma venda que vale estão numa função só, `standing_sales`. Os testes de `proposing.rs` comparam-na com `last_sale` em cada proposta que pedem, para as duas não se afastarem.
 
-Com 20 mil artigos, quase todos com a ficha vazia, e 100 mil linhas em 40 mil documentos:
+Com 100 mil linhas de venda em 40 mil documentos, e as fichas vazias. A mediana:
 
-| O que se pede | Mediana | A pior |
-|---|---|---|
-| Uma página, sem escolher a taxa | 24 ms | 38 ms |
-| Uma página da taxa normal, que a maioria tem | 56 ms | 113 ms |
-| Uma página de uma taxa que poucos artigos têm, ou nenhum | 0,5 s | 1,6 s |
-| Uma pesquisa que não encontra nada, com uma taxa escolhida | 37 ms | 41 ms |
-| Uma pesquisa que encontra todos, com uma taxa que nenhum tem | 0,6 s | 1,6 s |
-| Quantos há de cada taxa (`count_products`) | 0,3 s | 2,1 s |
+| O que se pede | 20 mil artigos | 5 artigos, que se vendem todos os dias | Esses 5, com notas em 20% das linhas |
+|---|---|---|---|
+| Uma página, sem escolher a taxa | 36 ms | 17 ms | 36 ms |
+| O que aparece ao escrever uma linha | 67 ms | 29 ms | 31 ms |
+| Abrir uma ficha | 46 ms | 23 ms | 15 ms |
+| Uma página da taxa que a maioria tem | 77 ms | 0,4 s | 0,6 s |
+| Uma página de uma taxa que nenhum artigo tem | 0,6 s | 0,3 s | 0,6 s |
+| Uma pesquisa que não encontra nada, com uma taxa escolhida | 37 ms | por medir | por medir |
+| Quantos há de cada taxa (`count_products`) | 0,4 s | 0,3 s | 0,6 s |
+| Abrir a empresa, com a pergunta de janeiro por responder | 53 ms | 41 ms | 38 ms |
 
-Medido a 30 de dezembro de 2026, 15 vezes cada, num MacBook com M5 Pro ocupado com outros trabalhos (carga de 16 a 24). Uma página só lê as vendas dos artigos dela, pelo índice `document_lines_of_product`. Para uma taxa que poucos têm, e para as contar a todas, é preciso ler todas as vendas uma vez, e isso cresce com elas: **com um milhão de linhas, conte com alguns segundos.** Por isso a contagem é um pedido à parte.
+Medido a 30 de dezembro de 2026, 7 vezes cada, num MacBook com M5 Pro ocupado com outros trabalhos (carga de 19 a 23). A pesquisa sem resultados mediu-se à parte, 15 vezes. O pior dos casos foi uma taxa que nenhum artigo tem, numa empresa que só vende para fora do país: 1,3 s.
+
+Para uma taxa que poucos têm, e para as contar a todas, é preciso ler todas as vendas uma vez, e isso cresce com elas: **com um milhão de linhas, conte com alguns segundos.** Se todas as fichas tiverem a taxa escrita, não se lê venda nenhuma, e a contagem demora 17 ms. Por isso a contagem é um pedido à parte.
 
 **Quem só lê** vê os valores habituais, como o resto da ficha, mas não pede propostas, porque não fatura.
 

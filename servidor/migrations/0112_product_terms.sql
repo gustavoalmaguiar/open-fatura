@@ -2,29 +2,37 @@
 -- The VAT and the price that a product has now: what its record says or, if it says nothing, the ones of its last sale. Nobody
 -- has to fill in a record to sell, so many are empty, and whoever reviews the rates has to find those products too.
 
--- The first is for the sales of the products of a page. The second lets the question of January find something that was
--- taxed before a day, or that nothing was, without reading every sale. It also has the notes, which can correct the rate.
+-- The first is for the sales of the products of a page. The second lets the question of January see if anything was taxed
+-- before a day, without reading every sale.
 create index document_lines_of_product on document_lines (company_id, product_id) where corrects_line is null;
 create index document_lines_taxed on document_lines (company_id, tax_point_date)
-    where vat_category in ('RED', 'INT', 'NOR');
+    where vat_category in ('RED', 'INT', 'NOR') and tax_region in ('PT', 'PT-AC', 'PT-MA');
 
 -- What was sold and still stands, in any document: not what was cancelled, and not what has nothing left. As in
 -- `last_sale`, the VAT is the one that a note may have corrected, a price that a note corrected is no guide, and what was
 -- recovered or issued again was sold when it was sold the first time.
 --
--- Almost no line has a note, and asking what is left of each one takes long. So the two are apart.
-create function standing_sales() returns table (
+-- `last_sale` asks what the notes did to each line, one at a time. Here all the notes are read once, or a company that
+-- credits many sales would wait. Only the lines whose VAT was corrected ask, because there the order of the notes counts.
+-- `p_documents` leaves out all the other documents, unless it's null.
+create function standing_sales(p_documents uuid[]) returns table (
     product_id uuid, document_id uuid, line_number smallint, tax_point_date date, unit text, unit_price numeric,
     discount_percent numeric, tax_region text, vat_category text, vat_percent numeric, exemption_code text,
     price_was_corrected boolean, sold_at timestamptz, saved_at timestamptz, series_id uuid, number bigint, date date
 ) language sql stable as $$
-    select s.product_id, s.document_id, s.line_number, s.tax_point_date, s.unit, s.unit_price, s.discount_percent,
-        s.tax_region, s.vat_category, s.vat_percent, s.exemption_code,
-        s.price_was_corrected or (d.replaces_document_id is not null and exists (
+    select l.product_id, l.document_id, l.line_number, l.tax_point_date, l.unit, l.unit_price, l.discount_percent,
+        l.tax_region,
+        case when n.has_vat then (select t.vat_category from current_tax(l.document_id, l.line_number, null) t)
+            else l.vat_category end,
+        case when n.has_vat then (select t.vat_percent from current_tax(l.document_id, l.line_number, null) t)
+            else l.vat_percent end,
+        case when n.has_vat then (select t.exemption_code from current_tax(l.document_id, l.line_number, null) t)
+            else l.exemption_code end,
+        coalesce(n.has_price, false) or (d.replaces_document_id is not null and exists (
             select from replaced_by_this(d.id) b
-                cross join lateral active_notes(b.invoice) n
-                join document_lines c on c.company_id = current_company() and c.document_id = n.id
-            where n.id <> all(b.undone) and c.product_id = s.product_id
+                cross join lateral active_notes(b.invoice) a
+                join document_lines c on c.company_id = current_company() and c.document_id = a.id
+            where a.id <> all(b.undone) and c.product_id = l.product_id
                 and not c.units_returned and c.charged_vat_percent is null
         )),
         case when d.replaces_document_id is null and d.recovers_number is null then d.saved_at else least(
@@ -34,119 +42,221 @@ create function standing_sales() returns table (
             ) end,
             (select min(b.saved_at) from replaced_by_this(d.id) b)
         ) end, d.saved_at, d.series_id, d.number, d.date
-    from (
-        select l.product_id, l.document_id, l.line_number, l.tax_point_date, l.unit, l.unit_price,
-            l.discount_percent, l.tax_region, l.vat_category, l.vat_percent, l.exemption_code, false
-        from document_lines l
-        where l.company_id = current_company() and l.corrects_line is null and not exists (
-            select from document_lines n
-            where n.company_id = current_company() and n.corrects_document_id = l.document_id
-                and n.corrects_line = l.line_number
+    from document_lines l
+        join documents d on d.company_id = current_company() and d.id = l.document_id
+            and (p_documents is null or d.id = any(p_documents))
+        left join (
+            select c.corrects_document_id, c.corrects_line,
+                sum(c.quantity) filter (where c.units_returned and is_credit_note(a.document_number)) as returned,
+                bool_or(not c.units_returned and c.charged_vat_percent is null) as has_price,
+                bool_or(c.charged_vat_percent is not null) as has_vat
+            from document_lines c
+                join documents a on a.company_id = current_company() and a.id = c.document_id
+            where c.company_id = current_company() and c.corrects_document_id is not null
+                and (p_documents is null or c.corrects_document_id = any(p_documents))
+                and not exists (
+                    select from cancellations x
+                    where x.company_id = current_company() and x.document_id = a.id
+                )
+            group by c.corrects_document_id, c.corrects_line
+        ) n on n.corrects_document_id = l.document_id and n.corrects_line = l.line_number
+    where l.company_id = current_company() and l.corrects_line is null
+        and (p_documents is null or l.document_id = any(p_documents))
+        and coalesce(n.returned, 0) < l.quantity
+        and not exists (
+            select from cancellations x
+            where x.company_id = current_company() and x.document_id = l.document_id
         )
-        union all
-        select l.product_id, l.document_id, l.line_number, l.tax_point_date, l.unit, l.unit_price,
-            l.discount_percent, l.tax_region, t.vat_category, t.vat_percent, t.exemption_code, exists (
-                select from corrections_of_line(l.document_id, l.line_number, null) c
-                where not (c.line).units_returned and (c.line).charged_vat_percent is null
-            )
-        from (
-            select distinct n.corrects_document_id, n.corrects_line from document_lines n
-            where n.company_id = current_company() and n.corrects_document_id is not null
-        ) c
-            join document_lines l on l.company_id = current_company()
-                and l.document_id = c.corrects_document_id and l.line_number = c.corrects_line
-            cross join lateral current_tax(l.document_id, l.line_number, null) t
-        where l.corrects_line is null
-            and (credited_line(l.document_id, l.line_number, null)).returned < l.quantity
-    ) s (product_id, document_id, line_number, tax_point_date, unit, unit_price, discount_percent, tax_region,
-        vat_category, vat_percent, exemption_code, price_was_corrected)
-        join documents d on d.company_id = current_company() and d.id = s.document_id
-    where not exists (
-        select from cancellations c
-        where c.company_id = current_company() and c.document_id = s.document_id
-    )
 $$;
 
--- The VAT of these products, or of all of them if it's null, and the day of the sale that says it. Without a category,
--- nobody knows it.
+-- The sales of these products that could say their VAT, or of all of them if it's null, and only in some documents if
+-- `p_documents` says which.
 --
 -- It's about the product and not about a customer. So what was sold without VAT because of who bought it, which are the
--- reasons in `p_customer_reasons`, says nothing, and neither does the rate of another country. What was given for free only
--- counts with a rate: it can have a reason just because it was free.
-create function vat_of_products(p_products uuid[], p_customer_reasons text[]) returns table (
-    product_id uuid, vat_category text, sold_on date
+-- reasons in `p_customer_reasons`, says nothing, and neither does the rate of another country: `says` is which of the two
+-- it was. What was given for free only counts with a rate, because it can have a reason just because it was free.
+create function vat_sales(p_products uuid[], p_documents uuid[], p_customer_reasons text[]) returns table (
+    product_id uuid, says text, vat_category text, exemption_code text, sold_on date, sold_at timestamptz,
+    saved_at timestamptz, series_id uuid, number bigint, line_number smallint
 ) language sql stable as $$
-    select p.id, coalesce(p.usual_vat_category, last.vat_category),
-        case when p.usual_vat_category is null then last.date end
-    from products p
-        left join (
-            select distinct on (s.product_id) s.product_id, s.vat_category, s.date
-            from standing_sales() s
-            where (p_products is null or s.product_id = any(p_products))
-                and s.tax_region in ('PT', 'PT-AC', 'PT-MA')
-                and ((s.unit_price > 0 and s.discount_percent < 100) or s.vat_percent > 0)
-                and (s.exemption_code is null or s.exemption_code <> all(p_customer_reasons))
-            order by s.product_id, s.sold_at desc, s.saved_at desc, s.series_id desc, s.number desc, s.line_number
-        ) last on last.product_id = p.id
-    where p.company_id = current_company() and (p_products is null or p.id = any(p_products))
+    select s.product_id, case when s.tax_region not in ('PT', 'PT-AC', 'PT-MA') then 'abroad'
+            when s.exemption_code = any(p_customer_reasons) then 'buyer' else 'last_sale' end,
+        s.vat_category, s.exemption_code, s.date, s.sold_at, s.saved_at, s.series_id, s.number, s.line_number
+    from standing_sales(p_documents) s
+    where (p_products is null or s.product_id = any(p_products))
+        and ((s.unit_price > 0 and s.discount_percent < 100) or s.vat_percent > 0)
 $$;
+
+-- The last one of each product. One that says nothing is only there if there is no other.
+create function last_vat_sales(p_products uuid[], p_documents uuid[], p_customer_reasons text[]) returns table (
+    product_id uuid, says text, vat_category text, exemption_code text, sold_on date, sold_at timestamptz
+) language sql stable as $$
+    select distinct on (s.product_id) s.product_id, s.says, s.vat_category, s.exemption_code, s.sold_on, s.sold_at
+    from vat_sales(p_products, p_documents, p_customer_reasons) s
+    order by s.product_id, s.says = 'last_sale' desc, s.sold_at desc, s.saved_at desc, s.series_id desc,
+        s.number desc, s.line_number
+$$;
+
+-- The same for the price. A price is one whoever bought it.
+create function last_price_sales(p_products uuid[], p_documents uuid[]) returns table (
+    product_id uuid, unit text, unit_price numeric, sold_on date, sold_at timestamptz
+) language sql stable as $$
+    select distinct on (s.product_id) s.product_id, s.unit, s.unit_price, s.date, s.sold_at
+    from standing_sales(p_documents) s
+    where s.product_id = any(p_products) and s.unit_price > 0 and s.discount_percent < 100
+        and not s.price_was_corrected
+    order by s.product_id, s.sold_at desc, s.saved_at desc, s.series_id desc, s.number desc, s.line_number
+$$;
+
+-- The newest documents, and since when they are. What is sold every day has its last sale here, and nobody has to read the
+-- others: no sale in an older document can be newer than `since`.
+create function newest_documents(out documents uuid[], out since timestamptz) language sql stable as $$
+    select array_agg(n.id), min(n.saved_at) from (
+        select d.id, d.saved_at from documents d where d.company_id = current_company()
+        order by d.saved_at desc, d.series_id desc, d.number desc limit 300
+    ) n
+$$;
+
+-- The VAT that these products have now, or all of them if it's null: the one of the record or, if it has none, the one of
+-- the last sale. `source` says which of them, or why nobody knows it. It's null if the product was never sold.
+create function vat_of_products(p_products uuid[], p_customer_reasons text[]) returns table (
+    product_id uuid, vat_category text, source text, sold_on date
+) language plpgsql stable as $$
+declare
+    newest record;
+    recent uuid[];
+    rest uuid[] := p_products;
+    to_ask uuid[];
+begin
+    if p_products is not null then
+        newest := newest_documents();
+        recent := array(
+            select s.product_id from last_vat_sales(p_products, newest.documents, p_customer_reasons) s
+            where s.says = 'last_sale' and s.sold_at > newest.since
+        );
+        rest := array(select i from unnest(p_products) i where i <> all(recent));
+        return query select p.id, coalesce(p.usual_vat_category, s.vat_category),
+                case when p.usual_vat_category is null then s.says else 'record' end,
+                case when p.usual_vat_category is null then s.sold_on end
+            from products p join last_vat_sales(recent, newest.documents, p_customer_reasons) s on s.product_id = p.id
+            where p.company_id = current_company();
+    end if;
+    to_ask := rest;
+    if rest is null and not exists (
+        select from products p
+        where p.company_id = current_company() and p.usual_vat_category is null and p.has_documents
+    ) then
+        -- Every record says it, so nobody reads the sales.
+        to_ask := '{}';
+    end if;
+    return query select p.id, case when p.usual_vat_category is not null then p.usual_vat_category
+                when s.says = 'last_sale' then s.vat_category end,
+            case when p.usual_vat_category is null then s.says else 'record' end,
+            case when p.usual_vat_category is null then s.sold_on end
+        from products p left join last_vat_sales(to_ask, null, p_customer_reasons) s on s.product_id = p.id
+        where p.company_id = current_company() and (rest is null or p.id = any(rest));
+end $$;
 
 -- The same for the price, without VAT and before the discount. The last sale may have been in another unit, and then its
 -- price isn't the one of this.
 create function price_of_products(p_products uuid[]) returns table (
     product_id uuid, unit_price numeric, sold_on date
-) language sql stable as $$
-    select p.id, coalesce(p.usual_price, last.unit_price), case when p.usual_price is null then last.date end
-    from products p
-        left join (
-            select distinct on (s.product_id) s.product_id, s.unit, s.unit_price, s.date
-            from standing_sales() s
-            where s.product_id = any(p_products) and s.unit_price > 0 and s.discount_percent < 100
-                and not s.price_was_corrected
-            order by s.product_id, s.sold_at desc, s.saved_at desc, s.series_id desc, s.number desc, s.line_number
-        ) last on last.product_id = p.id and last.unit = p.unit
-    where p.company_id = current_company() and p.id = any(p_products)
-$$;
-
--- The same as before, and also if something was sold with one of these rates before the year started, and its record still
--- doesn't say which one it has. The day is the one that decides the rate.
-create or replace function vat_rates_to_review(p_now timestamptz) returns integer language sql stable
-    return (
-        select this.year
-        from companies c
-            cross join lateral (
-                select extract(year from p_now at time zone c.time_zone)::integer as year
-            ) as this
-        where c.id = current_company() and not exists (
-            select from audit_log
-            where company_id = current_company() and action = 'reviewed the VAT rates'
-                and details ->> 'year' = this.year::text
-        ) and (exists (
-            select from products
-            where company_id = current_company() and usual_vat_category in ('RED', 'INT', 'NOR')
-                and added_at < make_timestamptz(this.year, 1, 1, 0, 0, 0, c.time_zone)
-        ) or (
-            -- Whoever never sold with VAT, or only this year, gets the answer here.
-            (
-                select min(tax_point_date) from document_lines
-                where company_id = current_company() and vat_category in ('RED', 'INT', 'NOR')
-            ) < make_date(this.year, 1, 1) and exists (
-                select from document_lines l
-                    join products p on p.company_id = current_company() and p.id = l.product_id
-                    -- One at a time, because the first one is usually enough.
-                    cross join lateral (
-                        select from standing_sales() s
-                        where s.document_id = coalesce(l.corrects_document_id, l.document_id)
-                            and s.line_number = coalesce(l.corrects_line, l.line_number)
-                            and s.tax_region in ('PT', 'PT-AC', 'PT-MA')
-                            and s.vat_category in ('RED', 'INT', 'NOR')
-                        limit 1
-                    ) s
-                where l.company_id = current_company() and l.vat_category in ('RED', 'INT', 'NOR')
-                    and l.tax_point_date < make_date(this.year, 1, 1) and p.usual_vat_category is null
-            )
-        )) and not exists (
-            select from integrity_failures
-            where company_id = current_company() and closed_at is null
-        )
+) language plpgsql stable as $$
+declare
+    newest record := newest_documents();
+    recent uuid[];
+    rest uuid[];
+begin
+    recent := array(
+        select s.product_id from last_price_sales(p_products, newest.documents) s where s.sold_at > newest.since
     );
+    rest := array(select i from unnest(p_products) i where i <> all(recent));
+    return query select p.id, coalesce(p.usual_price, s.unit_price), case when p.usual_price is null then s.sold_on end
+        from products p left join (
+            select * from last_price_sales(recent, newest.documents) union all select * from last_price_sales(rest, null)
+        ) s on s.product_id = p.id and s.unit = p.unit
+        where p.company_id = current_company() and p.id = any(p_products);
+end $$;
+
+-- The reasons for not having VAT that say something about who buys. A test compares them with the ones of the engine.
+create function reasons_of_customers() returns text[] language sql immutable
+    return array[
+        'M05', 'M16', 'M30', 'M31', 'M32', 'M33', 'M34', 'M35', 'M40', 'M41', 'M42', 'M43', 'M44', 'M46'
+    ];
+
+-- Whether a product was sold with a rate before a day, whatever its notes did.
+create function was_taxed_before(p_product uuid, p_day date) returns boolean language sql stable
+    return exists (
+        select from document_lines l
+        where l.company_id = current_company() and l.product_id = p_product and l.corrects_line is null
+            and l.vat_category in ('RED', 'INT', 'NOR') and l.tax_region in ('PT', 'PT-AC', 'PT-MA')
+            and l.tax_point_date < p_day and not exists (
+                select from cancellations x
+                where x.company_id = current_company() and x.document_id = l.document_id
+            )
+    );
+
+-- The same as before, and also if something was sold with one of these rates before the year started, and still is sold
+-- with one: its record doesn't say which it has, and its last sale does. The day is the one that decides the rate.
+--
+-- Whoever now sells without VAT under article 53 has nothing to look at, whatever they sold before. It's about everything
+-- that the company sells, so its last sale says it.
+--
+-- Every page of the application asks this. So the fast questions come first, and most companies stop at one of them.
+create or replace function vat_rates_to_review(p_now timestamptz) returns integer language plpgsql stable as $$
+declare
+    zone text := (select c.time_zone from companies c where c.id = current_company());
+    this_year integer := extract(year from p_now at time zone zone);
+    its_start date := make_date(this_year, 1, 1);
+    newest record;
+    reason text;
+begin
+    if zone is null or exists (
+        select from audit_log
+        where company_id = current_company() and action = 'reviewed the VAT rates'
+            and details ->> 'year' = this_year::text
+    ) or exists (
+        select from integrity_failures
+        where company_id = current_company() and closed_at is null
+    ) then
+        return null;
+    end if;
+    newest := newest_documents();
+    select s.exemption_code into reason from standing_sales(newest.documents) s
+        order by s.sold_at desc, s.saved_at desc, s.series_id desc, s.number desc, s.line_number limit 1;
+    if reason = 'M10' then
+        return null;
+    end if;
+    if exists (
+        select from products
+        where company_id = current_company() and usual_vat_category in ('RED', 'INT', 'NOR')
+            and added_at < make_timestamptz(this_year, 1, 1, 0, 0, 0, zone)
+    ) then
+        return this_year;
+    end if;
+    if coalesce((
+        select min(tax_point_date) from document_lines
+        where company_id = current_company() and vat_category in ('RED', 'INT', 'NOR')
+            and tax_region in ('PT', 'PT-AC', 'PT-MA')
+    ) >= its_start, true) or not exists (
+        select from products
+        where company_id = current_company() and usual_vat_category is null and has_documents
+    ) then
+        return null;
+    end if;
+    -- What is sold now nearly always says it.
+    if exists (
+        select from last_vat_sales(null, newest.documents, reasons_of_customers()) s
+            join products p on p.company_id = current_company() and p.id = s.product_id
+        where s.sold_at > newest.since and p.usual_vat_category is null and s.says = 'last_sale'
+            and s.vat_category in ('RED', 'INT', 'NOR') and was_taxed_before(s.product_id, its_start)
+    ) or exists (
+        select from last_vat_sales(null, null, reasons_of_customers()) s
+            join products p on p.company_id = current_company() and p.id = s.product_id
+        where p.usual_vat_category is null and s.says = 'last_sale' and s.vat_category in ('RED', 'INT', 'NOR')
+            and was_taxed_before(s.product_id, its_start)
+    ) then
+        return this_year;
+    end if;
+    return null;
+end $$;

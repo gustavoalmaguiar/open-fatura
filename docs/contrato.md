@@ -134,12 +134,18 @@ Quem vende não é obrigado a preencher a ficha. Por isso, `listProducts`, `getP
 Vêm a `null` se ninguém souber. O preço é sem IVA e antes do desconto. Os dois podem vir de vendas diferentes: uma oferta diz a taxa, e não o preço.
 
 - **Não é o que uma linha propõe.** `proposeLine` é para um cliente, e nunca usa o que outro pagou. Isto é sobre o artigo, para quem o procura ou o corrige.
-- **Uma venda sem IVA por causa de quem comprou**, como a autoliquidação ou uma exportação, não diz a taxa do artigo. A taxa de outro país também não. Um artigo que só se vendeu assim fica com `vat` a `null`, e o ecrã não pode dizer que nunca se vendeu.
+- **Uma venda sem IVA por causa de quem comprou**, como a autoliquidação ou uma exportação, não diz a taxa do artigo. A taxa de outro país também não.
+- **Sem taxa quer dizer duas coisas, e o ecrã distingue-as.** Se `vat` vier a `null`, o artigo nunca se vendeu, ou só se ofereceu sem IVA. Se vier com `vat_category` a `null`, já se vendeu, e `source` diz porque é que não se sabe:
+
+  | `source` | O ecrã diz |
+  |---|---|
+  | `buyer` | "Só se vendeu sem IVA por causa do cliente. Escreva a taxa para os outros." |
+  | `abroad` | "Só se vendeu com a taxa de outro país, ou sem IVA por causa do cliente. Escreva a taxa para os outros." |
 - **Se a unidade mudou desde a venda**, `price` vem a `null`, porque uma hora não é um dia.
 
 ### Ver os artigos de cada taxa
 
-`listProducts` com `vat_category` mostra só os artigos cuja `vat` é essa: `NOR`, `INT`, `RED`, `ISE` ou `NS`. Com `none`, mostra os que a têm a `null`. Junta-se à pesquisa, e a página seguinte pede-se com os mesmos `q` e `vat_category`.
+`listProducts` com `vat_category` mostra só os artigos cuja `vat` é essa: `NOR`, `INT`, `RED`, `ISE` ou `NS`. Com `none`, mostra os que não têm nenhuma, já se tenham vendido ou não. Junta-se à pesquisa, e a página seguinte pede-se com os mesmos `q` e `vat_category`.
 
 **A ordem é a da descrição, com qualquer filtro.** Gravar outra taxa não muda um artigo de sítio na lista de todos. Na de uma taxa, deixa de lá estar, e a página seguinte continua de onde ia.
 
@@ -657,7 +663,8 @@ Em janeiro, o Orçamento do Estado pode passar produtos de uma taxa para outra. 
 | Quem pergunta, e quando | `rates_to_review` |
 |---|---|
 | Quem só emite (`member`) | Sempre `null`: não corrige fichas, e não é a ele que se pede |
-| Uma empresa sem nenhum artigo de antes deste ano com a taxa reduzida, a intermédia ou a normal, na ficha ou, se ela não a disser, numa venda | `null`: quem só vende sem IVA não tem nada para rever |
+| Uma empresa sem nenhum artigo de antes deste ano com a taxa reduzida, a intermédia ou a normal, na ficha ou, se ela não a disser, na última venda | `null`: quem só vende sem IVA não tem nada para rever |
+| Uma empresa que passou a vender ao abrigo do artigo 53.º | `null`, também se antes vendia com IVA |
 | Uma empresa parada | `null`, até voltar a trabalhar |
 | Um administrador, ou quem só consulta, a partir de 1 de janeiro | O ano, até alguém o rever. A hora é a da empresa: nos Açores começa uma hora depois |
 | Quem só volta em março, ou anos depois | O ano em que está, e nunca os que passaram |

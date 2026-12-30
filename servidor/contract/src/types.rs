@@ -879,18 +879,33 @@ pub struct CurrentPrice {
     pub sold_on: Option<Day>,
 }
 
-/// The same for the VAT. The two can be from different sales. A sale without VAT because of who bought it, or with the
-/// rate of another country, says nothing about the product, so it can be `null` in one that was sold.
+/// The same for the VAT. The two can be from different sales. It's `null` in a product that was never sold, or only given
+/// for free without VAT, and whose record says nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CurrentVat {
-    pub vat_category: VatCategory,
-    pub source: ProposalSource,
+    /// `null` if nobody knows it, although it was sold. `source` says why.
+    pub vat_category: Option<VatCategory>,
+    pub source: VatSource,
     /// As in a price. If a note corrected the VAT, it's still the date of the invoice.
     pub sold_on: Option<Day>,
 }
 
-/// As in `VatCategory`, and `none` for the products whose `vat` is `null`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VatSource {
+    /// The record of the product.
+    Record,
+    /// The last sale that says it, to any customer.
+    LastSale,
+    /// It was only sold without VAT because of who bought it, so nobody knows the one of the others.
+    Buyer,
+    /// The same, and the last sale had the VAT of another country.
+    Abroad,
+}
+
+/// As in `VatCategory`, and `none` for the products that nobody knows, sold or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub enum KnownVat {

@@ -2,9 +2,9 @@
 //! The records of customers and products. The first document locks part of each one (Despacho n.º
 //! 8632/2014, 3.3.3 to 3.3.5), and the database is what keeps it.
 
-use crate::access::{Session, begin_for};
+use crate::access::{Session, set_session};
 use crate::draft::{DraftCustomer, DraftProduct};
-use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
+use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer, begin_as};
 use crate::letters::{has_unseen, missing_letters};
 use crate::list::LONGEST_PAGE;
 use crate::problem::{FieldProblem, ProblemCode, check_letters, storable, text_in, text_problem};
@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, Postgres, Transaction};
+use sqlx::{AssertSqlSafe, PgPool, Postgres, Transaction};
 use std::{error, fmt};
 use uuid::Uuid;
 
@@ -589,6 +589,18 @@ fn patterns(search: &str) -> Option<Vec<String>> {
     (!words.is_empty()).then(|| words.iter().map(pattern).collect())
 }
 
+/// All of it from the same moment. What a product has comes from more than one query, and someone can save it in the
+/// meantime: it would be in the list of a VAT that isn't the one that it shows.
+async fn begin_to_read(
+    pool: &PgPool,
+    company: Uuid,
+    session: &Session,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = begin_as(pool, "repeatable read read only", company).await?;
+    set_session(&mut tx, session).await?;
+    Ok(tx)
+}
+
 /// Records in the order of a list, after one of them. It reads every record of the company, which has thousands and
 /// not millions.
 async fn next_records<T: Record>(
@@ -840,7 +852,7 @@ impl Issuer {
         session: &Session,
         id: Uuid,
     ) -> Result<T, IssueError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_read(&self.pool, company, session).await?;
         T::read(&mut tx, id).await?.ok_or(IssueError::NotFound)
     }
 
@@ -950,7 +962,7 @@ impl Issuer {
         if search.is_some_and(|it| storable(it).is_err()) {
             return Err(IssueError::InvalidSearch);
         }
-        let tx = begin_for(&self.pool, company, session).await?;
+        let tx = begin_to_read(&self.pool, company, session).await?;
         let is_too_long = search.is_some_and(|it| it.chars().count() > LONGEST_SEARCH);
         Ok((tx, (!is_too_long).then(|| search.and_then(patterns))))
     }

@@ -9,6 +9,7 @@ use crate::refusals::{fields, refused, refused_record};
 use axum::http::StatusCode;
 use open_fatura_servidor::{
     CustomerContent, Found, Issuer, ProductContent, SavedCustomer, SavedProduct, UsualTerms,
+    VatSource,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, Day, Decimal, KnownVat, Search};
@@ -240,8 +241,13 @@ fn listed_product(saved: SavedProduct) -> Result<contract::ListedProduct, Failur
         }),
         vat: match saved.vat {
             Some(it) => Some(contract::CurrentVat {
-                vat_category: named(&it.vat_category)?,
-                source: source(it.source),
+                vat_category: it.vat_category.as_deref().map(named).transpose()?,
+                source: match it.source {
+                    VatSource::Record => contract::VatSource::Record,
+                    VatSource::LastSale => contract::VatSource::LastSale,
+                    VatSource::Buyer => contract::VatSource::Buyer,
+                    VatSource::Abroad => contract::VatSource::Abroad,
+                },
                 sold_on: it.sold_on.map(Day),
             }),
             None => None,

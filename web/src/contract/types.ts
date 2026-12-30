@@ -439,12 +439,15 @@ export type CurrentPrice = {
 };
 
 /**
- * The same for the VAT. The two can be from different sales. A sale without VAT because of who bought it, or with the
- * rate of another country, says nothing about the product, so it can be `null` in one that was sold.
+ * The same for the VAT. The two can be from different sales. It's `null` in a product that was never sold, or only given
+ * for free without VAT, and whose record says nothing.
  */
 export type CurrentVat = {
-  vat_category: VatCategory,
-  source: ProposalSource,
+  /**
+   * `null` if nobody knows it, although it was sold. `source` says why.
+   */
+  vat_category: VatCategory | null,
+  source: VatSource,
   /**
    * As in a price. If a note corrected the VAT, it's still the date of the invoice.
    */
@@ -1421,7 +1424,7 @@ export type IssuedReplacement = {
 };
 
 /**
- * As in `VatCategory`, and `none` for the products whose `vat` is `null`.
+ * As in `VatCategory`, and `none` for the products that nobody knows, sold or not.
  */
 export type KnownVat = "NOR"
   | "INT"
@@ -3023,6 +3026,11 @@ export type VatCorrection = {
   charged_vat: Decimal,
   due_vat: Decimal,
 };
+
+export type VatSource = "record"
+  | "last_sale"
+  | "buyer"
+  | "abroad";
 
 /**
  * Someone has to confirm it. The codes are the same as in `FieldCode`.

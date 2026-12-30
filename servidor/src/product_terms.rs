@@ -19,10 +19,35 @@ pub struct CurrentPrice {
     pub sold_on: Option<String>,
 }
 
+/// Where the VAT of a product comes from, or why nobody knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum VatSource {
+    Record,
+    /// To any customer.
+    LastSale,
+    /// It was only sold without VAT because of who bought it.
+    Buyer,
+    /// It was only sold with the VAT of another country, or this was the last of the sales that say nothing.
+    Abroad,
+}
+
+impl VatSource {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "record" => Some(Self::Record),
+            "last_sale" => Some(Self::LastSale),
+            "buyer" => Some(Self::Buyer),
+            "abroad" => Some(Self::Abroad),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CurrentVat {
-    pub vat_category: String,
-    pub source: ProposalSource,
+    /// `None` if it was only sold in ways that say nothing about the product, and `source` is which one.
+    pub vat_category: Option<String>,
+    pub source: VatSource,
     /// As in a price. The two can be from different sales.
     pub sold_on: Option<String>,
 }
@@ -30,6 +55,9 @@ pub struct CurrentVat {
 fn source(sold_on: Option<&String>) -> ProposalSource {
     sold_on.map_or(ProposalSource::Record, |_| ProposalSource::LastSale)
 }
+
+/// The product, the category, where it comes from and the day of the sale.
+type VatRow = (Uuid, Option<String>, Option<String>, Option<String>);
 
 pub(crate) async fn fill_terms(
     tx: &mut PgConnection,
@@ -45,8 +73,8 @@ pub(crate) async fn fill_terms(
     .bind(&ids)
     .fetch_all(&mut *tx)
     .await?;
-    let vat: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
-        "select product_id, vat_category, sold_on::text from vat_of_products($1, $2)",
+    let vat: Vec<VatRow> = sqlx::query_as(
+        "select product_id, vat_category, source, sold_on::text from vat_of_products($1, $2)",
     )
     .bind(&ids)
     .bind(customer_reasons())
@@ -62,13 +90,15 @@ pub(crate) async fn fill_terms(
                 sold_on,
             })
         });
-        product.vat = vat.remove(&product.id).and_then(|(_, category, sold_on)| {
-            Some(CurrentVat {
-                vat_category: category?,
-                source: source(sold_on.as_ref()),
-                sold_on,
-            })
-        });
+        product.vat = vat
+            .remove(&product.id)
+            .and_then(|(_, vat_category, source, sold_on)| {
+                Some(CurrentVat {
+                    vat_category,
+                    source: VatSource::from_name(&source?)?,
+                    sold_on,
+                })
+            });
     }
     Ok(())
 }
