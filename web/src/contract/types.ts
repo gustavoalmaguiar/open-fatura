@@ -70,6 +70,17 @@ export type ChangeCompany = {
   time_zone: string,
 };
 
+/**
+ * The screen says that this is where the customers answer. By itself, so that a screen that doesn't show it never erases
+ * it.
+ */
+export type ChangeCompanyEmail = {
+  /**
+   * Only one. `null` to take it away.
+   */
+  email: string | null,
+};
+
 export type ChangePassword = {
   current: Secret,
   new: Secret,
@@ -161,6 +172,21 @@ export type Company = {
   city: string,
   postal_code: string,
   /**
+   * Where the customers answer, when they get a document by email. `null` while nobody wrote it, and then nothing can be
+   * sent. `ChangeCompanyEmail` changes it.
+   */
+  email: string | null,
+  /**
+   * Whoever changed it last, or took it away. The screen says it beside the address: whoever changes it gets the answers.
+   * `null` if nobody ever did.
+   */
+  email_changed: CompanyEmailChange | null,
+  /**
+   * Nothing can be sent. It came with a copy of the database that was put back, and someone may have changed it after the
+   * copy was made. An administrator says that it's still right by saving it again, also with the same address.
+   */
+  email_is_from_a_copy: boolean,
+  /**
    * Such as `Europe/Lisbon`. Documents have the local time of the company.
    */
   time_zone: string,
@@ -177,6 +203,14 @@ export type Company = {
    * Documents aren't real invoices. The screens always have to say so.
    */
   training: boolean,
+};
+
+export type CompanyEmailChange = {
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
 };
 
 /**

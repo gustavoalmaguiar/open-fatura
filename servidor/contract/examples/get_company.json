@@ -12,6 +12,12 @@
     "address": "Avenida Inventada, 2",
     "city": "Porto",
     "postal_code": "4000-001",
+    "email": "geral@empresa.example",
+    "email_changed": {
+      "user_code": "chefe",
+      "at": 1798452780
+    },
+    "email_is_from_a_copy": false,
     "time_zone": "Europe/Lisbon",
     "cash_vat": false,
     "role": "admin",

@@ -23,6 +23,12 @@ pub struct CompanyCard {
     pub address: String,
     pub city: String,
     pub postal_code: String,
+    /// Where the customers answer. `None` while nobody wrote it.
+    pub email: Option<String>,
+    /// Whoever changed it last, or took it away, and when, in seconds since 1970 (UTC). `None` if nobody ever did.
+    pub email_changed: Option<(String, i64)>,
+    /// It came with a copy of the database that was put back, and no administrator said since then that it's still right.
+    pub email_is_from_a_copy: bool,
     /// Such as `Europe/Lisbon`.
     pub time_zone: String,
     /// Some open series is in the cash accounting scheme. The company itself can't be, because it also has
@@ -195,7 +201,7 @@ impl Access {
     ) -> Result<CompanyCard, AccessError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
         let row = sqlx::query(
-            "select revision, nif, name, address, city, postal_code, time_zone,
+            "select revision, nif, name, address, city, postal_code, email, time_zone,
                  (current_session()).role,
                  exists (
                      select from series
@@ -207,7 +213,13 @@ impl Access {
                  ) as stopped,
                  not exists (
                      select from series where company_id = current_company() and not training
-                 ) as training
+                 ) as training,
+                 (
+                     select jsonb_build_array(a.user_code, epoch(a.at)) from audit_log a
+                     where a.company_id = current_company() and a.action = 'changed the email of the company'
+                     order by a.at desc, a.id desc limit 1
+                 ) as email_changed,
+                 company_email_is_from_a_copy() as email_is_from_a_copy
              from companies where id = current_company()",
         )
         .fetch_one(&mut *tx)
@@ -219,6 +231,11 @@ impl Access {
             address: row.try_get("address")?,
             city: row.try_get("city")?,
             postal_code: row.try_get("postal_code")?,
+            email: row.try_get("email")?,
+            email_changed: row
+                .try_get::<Option<Json<(String, i64)>>, _>("email_changed")?
+                .map(|Json(it)| it),
+            email_is_from_a_copy: row.try_get("email_is_from_a_copy")?,
             time_zone: row.try_get("time_zone")?,
             cash_vat: row.try_get("cash_vat")?,
             role: Role::from_name(row.try_get("role")?)?,

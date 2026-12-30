@@ -563,6 +563,18 @@ async fn new_data_of_a_company_changes_no_document() {
     // the same time as Lisbon.
     assert_eq!(ana.issue(open, &seen).await.status, 200);
 
+    // Where the customers answer is by itself, and `ChangeCompany` leaves it there.
+    let email = json!({"email": "geral@empresa.example"});
+    let asking = chefe.asking(Request::ChangeCompanyEmail, Uuid::nil(), &email);
+    let got = server.send(&since(asking, Some(2))).await;
+    assert_eq!(
+        got.answers(Request::ChangeCompanyEmail),
+        json!({"revision": 3})
+    );
+    let company = ana.gets(Request::GetCompany, Uuid::nil()).await;
+    assert_eq!(company["email"], email["email"]);
+    assert_eq!(company["email_changed"]["user_code"], "chefe");
+
     // The NIF isn't something that a request can say.
     let mut with_nif = body.clone();
     with_nif["nif"] = json!("599999993");

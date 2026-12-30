@@ -280,6 +280,18 @@ requests! {
             PreconditionRequired, ChangedMeanwhile
         ],
     }
+    /// Only for administrators. The revision is the one of the company. Saving the same twice gives the same answer.
+    ChangeCompanyEmail: Put "/app/companies/{company}/email" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: ChangeCompanyEmail,
+        answer: [200] NewRevision,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
+    }
     /// Who is in the company. Only for administrators: the others see their own role in the session.
     ListPeople: Get "/app/companies/{company}/people" {
         effect: Reads,

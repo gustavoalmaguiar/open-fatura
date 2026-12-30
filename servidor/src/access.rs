@@ -2,9 +2,10 @@
 //! Signing in, and the people of each company. The rules are in the database, in
 //! `0007_access.sql`. This makes the random values and works out Argon2id.
 
+use crate::emails::is_address;
 use crate::installing::{check_administrator, check_details, check_name};
 use crate::issue::{begin, refuse_privileges};
-use crate::problem::FieldProblem;
+use crate::problem::{FieldProblem, ProblemCode};
 use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
@@ -1172,6 +1173,29 @@ impl Access {
             .bind(details.city)
             .bind(details.postal_code)
             .bind(details.time_zone)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(revision)
+    }
+
+    /// Changes where the customers answer, or takes it away. The revision is the one of the company, as in
+    /// [`Self::change_company`].
+    pub async fn change_company_email(
+        &self,
+        company: Uuid,
+        session: &Session,
+        revision: i64,
+        email: Option<&str>,
+    ) -> Result<i64, AccessError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        if email.is_some_and(|it| !is_address(it)) {
+            let problem = FieldProblem::new(ProblemCode::InvalidEmail, "email");
+            return Err(AccessError::Fields(vec![problem]));
+        }
+        let revision = sqlx::query_scalar("select change_company_email($1, $2)")
+            .bind(revision)
+            .bind(email)
             .fetch_one(&mut *tx)
             .await?;
         tx.commit().await?;
