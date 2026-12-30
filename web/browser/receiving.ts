@@ -177,6 +177,22 @@ test('a person keeps a waiver for a part, and the customer keeps tax of the othe
   await someone.leaves()
 })
 
+test('a receipt says how it was paid with the words of the paper, and that this is how it says MB WAY', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  const it = await invoice(someone, '100.00', await customer(someone, 'Paga Pelo Telemóvel, Lda.'))
+  await registers(someone, it)
+  await page.getByLabel('Outra, como MB WAY').check()
+  // Whoever presses before the sum is there only sees it.
+  await summary(someone).getByText('Fica pago').waitFor()
+  await issue(someone)
+  await someone.title(/^Recibo de teste RG .* emitido$/)
+  const paper = page.locator('.paper')
+  await paper.getByText(/^Recebido por outro meio, \d+ de \p{L}+\. É assim que o papel diz MB WAY\.$/u).waitFor()
+  await someone.looksRight('72-mb-way-no-recibo')
+  await someone.leaves()
+})
+
 test('the same money pays two invoices, in two ways', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone

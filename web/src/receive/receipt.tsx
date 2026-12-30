@@ -102,9 +102,11 @@ function Shown({ receipt, arrival, onReload }: Props) {
         <div>
           <dl className="sums">
             {payments.map((it, i) => (
-              <div key={i}>
+              <div key={i} className="long">
                 <dt>
-                  {t.receive.mechanisms[it.mechanism]}, {t.dayAndMonth(it.date)}
+                  {/* In the words of the paper, that the customer has. */}
+                  {t.received.paper.by(it.mechanism)}, {t.dayAndMonth(it.date)}
+                  {it.mechanism === 'OU' && <span className="soft">. {t.received.paper.isMbWay}</span>}
                 </dt>
                 <dd>{t.euros(it.amount)}</dd>
               </div>
