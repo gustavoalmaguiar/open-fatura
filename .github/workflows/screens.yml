@@ -20,6 +20,9 @@ permissions:
 # These take more machines than the other workflows. Whoever pushes again to a pull request no longer needs the answer
 # from before. In `main` each commit keeps its own, so each run is in a group by itself, with nothing to cancel. In the
 # same one, even without cancelling, GitHub only lets one wait, and another would take its place.
+#
+# What this doesn't know is which commit is newer. Running again, by hand, an old run of a pull request stops the one of
+# the last commit, which then has to run again too.
 concurrency:
   group: screens-${{ github.event_name == 'pull_request' && github.event.number || github.run_id }}
   cancel-in-progress: true
