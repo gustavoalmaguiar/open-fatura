@@ -251,6 +251,7 @@ pub(crate) fn to_confirm(warnings: &[DocumentWarning]) -> Vec<contract::Warning>
         DocumentWarning::PaidEarlier => contract::Warning::PaidEarlier,
         DocumentWarning::MayPayInvoice => contract::Warning::MayPayInvoice,
         DocumentWarning::RepeatedPayment => contract::Warning::RepeatedPayment,
+        DocumentWarning::LargeSaleInCash => contract::Warning::LargeSaleInCash,
     };
     warnings.iter().map(warning).collect()
 }
@@ -265,6 +266,7 @@ pub(crate) fn confirmed(warnings: &[contract::Warning]) -> Vec<DocumentWarning> 
         contract::Warning::PaidEarlier => Some(DocumentWarning::PaidEarlier),
         contract::Warning::MayPayInvoice => Some(DocumentWarning::MayPayInvoice),
         contract::Warning::RepeatedPayment => Some(DocumentWarning::RepeatedPayment),
+        contract::Warning::LargeSaleInCash => Some(DocumentWarning::LargeSaleInCash),
         contract::Warning::RepeatedReceipt
         | contract::Warning::SaleStands
         | contract::Warning::CentsDiffer
@@ -369,6 +371,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::FromACopy => FieldCode::FromACopy,
         ProblemCode::MayPayInvoice => FieldCode::MayPayInvoice,
         ProblemCode::RepeatedPayment => FieldCode::RepeatedPayment,
+        ProblemCode::LargeSaleInCash => FieldCode::LargeSaleInCash,
         ProblemCode::FreeLine => FieldCode::FreeLine,
         ProblemCode::OnlyInInvoiceReceipts => FieldCode::OnlyInInvoiceReceipts,
         ProblemCode::Zero => FieldCode::Zero,
@@ -536,6 +539,7 @@ mod tests {
             Is::FromACopy,
             Is::MayPayInvoice,
             Is::RepeatedPayment,
+            Is::LargeSaleInCash,
             Is::FreeLine,
             Is::OnlyInInvoiceReceipts,
             Is::Zero,

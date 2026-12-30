@@ -310,6 +310,9 @@ field_codes! {
     /// Someone has to confirm it. `value` is the number of the other document and the time when it was saved, as in
     /// `FR A/12 10:15`.
     RepeatedPayment "Já registou este valor, deste cliente e deste dia: {}. Se é outra venda, continue.",
+    /// Someone has to confirm it, also in a receipt. Nobody has to have done anything wrong (Lei Geral Tributária, article
+    /// 63-E(1), (3) and (6)).
+    LargeSaleInCash "A lei proíbe pagar ou receber em numerário em transações de 3000 € ou mais. Para particulares não residentes, o limite é de 10 000 €. Confirme com o contabilista.",
     /// It would have to separate what the law asks for (Decreto-Lei n.º 71/2013, annex, article 6(3)).
     CashVatReceipt "O programa ainda não passa faturas-recibo no regime de IVA de caixa. Passe uma fatura e fale com o contabilista: o recibo ainda não se faz aqui.",
     // Only when cancelling.

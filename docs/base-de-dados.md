@@ -151,15 +151,16 @@ Uma fatura-recibo (`FR`) é uma fatura que diz que já foi paga. Emite-se como a
 
 **O resumo guarda como se pagou, e a assinatura não.** A assinatura só cobre o total. Por isso a verificação volta a somar: se alguém trocar um pagamento e refizer o resumo, o total deixa de bater certo e a empresa pára. Fora da soma, nada o mostra a quem refizer também o resumo: o meio de pagamento, o dia, a lei, ou uma parte que passe do que se recebeu para o que se reteve. É o mesmo que num recibo, e só a assinatura do programa o podia impedir. Os documentos de antes não têm nada disto no resumo, que fica igual.
 
-**Pede três confirmações**, que ficam em `audit_log`:
+**Pede quatro confirmações**, que ficam em `audit_log`:
 
 | Aviso | Quando |
 |---|---|
 | `paid_earlier` | A venda e o pagamento foram antes do documento |
 | `may_pay_invoice` | O cliente tem por receber uma fatura ou nota de débito do mesmo valor. Se é esse dinheiro, a venda ficava faturada duas vezes. |
 | `repeated_payment` | Já há um recibo ou outra fatura-recibo deste cliente, com o mesmo valor recebido e um pagamento no mesmo dia. O que foi anulado não conta |
+| `large_sale_in_cash` | Uma parte foi em numerário, e o total é de 3000 € ou mais. Um recibo pede a mesma, e lá conta a fatura com as notas dela (`sale_total`). É leitura nossa da lei ([dúvida 5.29](duvidas-at.md)) |
 
-As duas últimas são escolha nossa, e veem só os últimos 200 documentos e os últimos 200 recibos do cliente: a série fica bloqueada enquanto se procura. Uma dívida mais antiga do que esses não avisa. Também não avisa se duas pessoas emitirem o mesmo dinheiro ao mesmo tempo, em séries diferentes: nenhuma vê a da outra. São só avisos, e prender mais do que a série atrasava todos. A um consumidor final não se perguntam: duas vendas iguais no mesmo dia são normais numa loja.
+A segunda e a terceira são escolha nossa, e veem só os últimos 200 documentos e os últimos 200 recibos do cliente: a série fica bloqueada enquanto se procura. Uma dívida mais antiga do que esses não avisa. Também não avisa se duas pessoas emitirem o mesmo dinheiro ao mesmo tempo, em séries diferentes: nenhuma vê a da outra. São só avisos, e prender mais do que a série atrasava todos. A um consumidor final não se perguntam: duas vendas iguais no mesmo dia são normais numa loja.
 
 **Depois de emitida, nada fica por receber.** Uma nota de crédito passa toda para "a devolver". Uma nota de débito é uma dívida à parte, com o seu recibo. Um recibo sobre a própria fatura-recibo é recusado (`paid_when_issued`): era do mesmo dinheiro.
 

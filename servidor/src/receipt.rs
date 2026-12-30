@@ -10,11 +10,12 @@ use crate::cancel::{check_in_saft, check_original};
 use crate::document::{Document, kind_of, sha256};
 use crate::integrity::{self, Keys, Problem, name_of, snapshot, unless_changed};
 use crate::issue::{
-    FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, just_saved, log_confirmed, refuse,
-    refuse_to_save,
+    FINAL_CONSUMER_NIF, IssueError, Issuer, LARGE_SALE_IN_CASH, Series, confirm, just_saved,
+    log_confirmed, refuse, refuse_to_save,
 };
 use crate::letters::{is_blank, missing_from_font};
 use crate::mode::Mode;
+use crate::paid::{has_cash, is_too_large_for_cash};
 use crate::problem::FieldProblem;
 use crate::received::{ReceiptTotals, ShownReceipt};
 use crate::rows::Rows;
@@ -218,6 +219,8 @@ pub enum ReceiptWarning {
     ClockBehind,
     /// Another receipt that still counts received the same for the same document, on the same day. Our choice.
     RepeatedReceipt,
+    /// Cash in a sale of 3000 euros or more (Lei Geral Tributária, article 63-E).
+    LargeSaleInCash,
 }
 
 /// Something that keeps a receipt from being issued.
@@ -1246,6 +1249,8 @@ pub(crate) struct Review {
     clock: Vec<Warning>,
     /// The lines, from 1, that another receipt already has.
     repeated: Vec<u16>,
+    /// Whether a part is in cash, and one of the sales is too large for that.
+    is_large_in_cash: bool,
     /// Of the last receipt in the series.
     previous_signature: Option<String>,
     /// Without its signature and its hash. `None` if there are problems.
@@ -1260,7 +1265,10 @@ impl Review {
             Warning::ClockBehind => ReceiptWarning::ClockBehind,
         });
         let repeated = (!self.repeated.is_empty()).then_some(ReceiptWarning::RepeatedReceipt);
-        clock.chain(repeated).collect()
+        let large = self
+            .is_large_in_cash
+            .then_some(ReceiptWarning::LargeSaleInCash);
+        clock.chain(repeated).chain(large).collect()
     }
 }
 
@@ -1518,7 +1526,17 @@ impl Issuer {
             }),
             _ => None,
         };
+        // Each sale by itself. Nobody knows which one the cash was for, so any of them is enough.
+        let mut is_large_in_cash = false;
+        if has_cash(content.payments.iter().map(|it| &*it.mechanism)) {
+            let largest = "select max(sale_total(id))::text from unnest($1) as id";
+            let largest = sqlx::query_scalar(largest).bind(&documents);
+            let largest: Option<String> = largest.fetch_one(&mut *tx).await?;
+            let largest = largest.and_then(|it| parse_decimal(&it));
+            is_large_in_cash = largest.is_some_and(is_too_large_for_cash);
+        }
         let mut review = Review {
+            is_large_in_cash,
             fingerprint: fingerprint(content, &settled),
             previous_signature: last.map(|last| last.signature),
             date: date.map(str::to_string),
@@ -1798,14 +1816,21 @@ impl Issuer {
         let user_code = &receipt.user_code;
         let clock: Vec<_> = review.clock.into_iter().map(FieldProblem::from).collect();
         log_confirmed(tx, company, user_code, id, &clock).await?;
-        if warnings.contains(&ReceiptWarning::RepeatedReceipt) {
+        let asked = [
+            (
+                ReceiptWarning::RepeatedReceipt,
+                "confirmed a repeated receipt",
+            ),
+            (ReceiptWarning::LargeSaleInCash, LARGE_SALE_IN_CASH),
+        ];
+        for (_, action) in asked.iter().filter(|(it, _)| warnings.contains(it)) {
             sqlx::query(
                 "insert into audit_log (company_id, user_code, action, details)
-                 values ($1, $2, 'confirmed a repeated receipt',
-                     jsonb_build_object('document_id', $3))",
+                 values ($1, $2, $3, jsonb_build_object('document_id', $4))",
             )
             .bind(company)
             .bind(user_code)
+            .bind(action)
             .bind(id)
             .execute(&mut *tx)
             .await?;

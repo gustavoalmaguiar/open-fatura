@@ -988,6 +988,9 @@ pub(crate) async fn from_a_copy(
     Ok(is_from_a_copy.unwrap_or(false).then(problem))
 }
 
+/// The action in `audit_log`, also of a receipt.
+pub(crate) const LARGE_SALE_IN_CASH: &str = "confirmed cash in a large sale";
+
 /// Keeps who confirmed each warning. It's saved with the rest of the transaction.
 pub(crate) async fn log_confirmed(
     tx: &mut PgConnection,
@@ -1016,6 +1019,7 @@ pub(crate) async fn log_confirmed(
                 "confirmed that an invoice wasn't the one that was paid"
             }
             DocumentWarning::RepeatedPayment => "confirmed a repeated payment",
+            DocumentWarning::LargeSaleInCash => LARGE_SALE_IN_CASH,
         })
         .bind(document)
         .execute(&mut *tx)

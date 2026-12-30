@@ -62,6 +62,7 @@ fn content(asked: &Asked) -> Result<Written, Failure> {
         Warning::FutureDate => Some(ReceiptWarning::FutureDate),
         Warning::ClockBehind => Some(ReceiptWarning::ClockBehind),
         Warning::RepeatedReceipt => Some(ReceiptWarning::RepeatedReceipt),
+        Warning::LargeSaleInCash => Some(ReceiptWarning::LargeSaleInCash),
         // Only invoices have them.
         Warning::UnusualVatRate
         | Warning::FromACopy
@@ -332,6 +333,7 @@ fn to_confirm(warnings: &[ReceiptWarning]) -> Vec<Warning> {
         ReceiptWarning::FutureDate => Warning::FutureDate,
         ReceiptWarning::ClockBehind => Warning::ClockBehind,
         ReceiptWarning::RepeatedReceipt => Warning::RepeatedReceipt,
+        ReceiptWarning::LargeSaleInCash => Warning::LargeSaleInCash,
     };
     warnings.iter().map(warning).collect()
 }
@@ -346,6 +348,12 @@ fn warnings(warnings: &[ReceiptWarning], repeated: &[u16]) -> Vec<FieldProblem> 
             }
             ReceiptWarning::ClockBehind => {
                 found.push(FieldProblem::in_field("", FieldCode::ClockBehind));
+            }
+            ReceiptWarning::LargeSaleInCash => {
+                found.push(FieldProblem::in_field(
+                    "payments",
+                    FieldCode::LargeSaleInCash,
+                ));
             }
             ReceiptWarning::RepeatedReceipt => {
                 found.extend(repeated.iter().map(|line| {
