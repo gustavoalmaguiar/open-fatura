@@ -1078,8 +1078,9 @@ async fn requests_without_a_session_have_places_of_their_own() {
         one.write_all(&ask.bytes()).await.unwrap();
         waiting.push(one);
     }
-    // Each one has a place or was refused. With only some of them there, one place too many wouldn't be noticed.
-    until_they_wait(&mut admin, limits.strangers as i64).await;
+    // Until each one has a place or was refused. With only some of them there, one place too many wouldn't be noticed. Whoever
+    // signed in looks every time, also right after the others are refused.
+    let get = server.example(Request::GetCompany);
     let limit = Instant::now() + 3 * LONG;
     loop {
         let mut answered = 0;
@@ -1088,7 +1089,9 @@ async fn requests_without_a_session_have_places_of_their_own() {
             answered += i64::from(said.is_ok());
         }
         let there = at_the_lock(&mut admin).await;
+        assert_eq!(server.send(&get).await.status, 200);
         if there + answered == waiting.len() as i64 {
+            assert_eq!(there, limits.strangers as i64);
             break;
         }
         assert!(
@@ -1098,8 +1101,6 @@ async fn requests_without_a_session_have_places_of_their_own() {
         );
         sleep(SHORT / 10).await;
     }
-    let get = server.example(Request::GetCompany);
-    assert_eq!(server.send(&get).await.status, 200);
     let about = server.example(Request::AboutCode);
     let got = server.send(&about).await;
     got.refuses(Request::AboutCode, Code::TryAgain);

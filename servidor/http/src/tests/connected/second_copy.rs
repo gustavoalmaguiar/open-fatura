@@ -5,6 +5,8 @@ use super::companies::{add_company, cookie};
 use super::drafting::sale;
 use super::drafting::since;
 use super::*;
+use crate::companies::MOST_OPEN;
+use crate::services::CONNECTIONS;
 use common::made_up_nif;
 
 /// With nothing there, or without waiting for anyone. When it ends, Postgres already does what this says.
@@ -258,19 +260,22 @@ async fn many_companies_leave_connections_for_the_others() {
             saving.spawn(send(&since(ask.cookie(cookie), None)));
         }
     }
-    // Eight of these companies are open, and three of each can save: the fourth connection is for whoever looks.
+    // `server` holds the services of its own company, and all the others that are open can be these. In each one, all but
+    // one of the connections can save.
+    let companies = MOST_OPEN as i64 - 1;
+    let saving_there = companies * (i64::from(CONNECTIONS) - 1);
     let limit = Instant::now() + 3 * LONG;
     loop {
         let mut there = 0;
         for inside in &mut holding {
             there += at_the_lock(inside).await;
         }
-        if there >= 8 * 3 {
+        if there == saving_there {
             break;
         }
         assert!(
             Instant::now() < limit,
-            "only {there} of the 24 got to the lock"
+            "{there} of the {saving_there} are at the lock, and each one gives up after 10 seconds"
         );
         sleep(SHORT / 10).await;
     }
@@ -282,12 +287,12 @@ async fn many_companies_leave_connections_for_the_others() {
     let limit = Instant::now() + 3 * LONG;
     loop {
         let (_, stuck) = connections(&mut admin).await;
-        if stuck >= 8 {
+        if stuck >= companies {
             break;
         }
         assert!(
             Instant::now() < limit,
-            "only {stuck} of the 8 wait for the other machine"
+            "only {stuck} of the {companies} wait for the other machine"
         );
         sleep(SHORT / 10).await;
     }
@@ -301,7 +306,7 @@ async fn many_companies_leave_connections_for_the_others() {
         }
         let said = looking.join_all().await;
         let (ours, stuck) = connections(&mut admin).await;
-        assert!(stuck >= 8, "{stuck}");
+        assert!(stuck >= companies, "{stuck}");
         most = most.max(ours);
         if said.iter().all(|it| *it == 200) {
             break;

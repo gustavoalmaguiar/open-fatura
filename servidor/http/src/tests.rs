@@ -115,7 +115,7 @@ async fn until_they_wait(holding: &mut PgConnection, how_many: i64) {
         }
         assert!(
             Instant::now() < limit,
-            "only {there} of the {how_many} got to the lock"
+            "only {there} of the {how_many} are at the lock, and each one gives up after 10 seconds"
         );
         sleep(SHORT / 10).await;
     }
