@@ -13,7 +13,9 @@
         "name": "Ana Exemplo",
         "role": "admin",
         "has_left": false,
-        "can_sign_in": true
+        "can_sign_in": true,
+        "joined_at": 1796119200,
+        "invited_by": null
       },
       {
         "id": "01980000-0000-7000-d000-000000000002",
@@ -22,7 +24,9 @@
         "name": "Bia Exemplo",
         "role": "member",
         "has_left": false,
-        "can_sign_in": true
+        "can_sign_in": true,
+        "joined_at": 1796205600,
+        "invited_by": "ana"
       },
       {
         "id": "01980000-0000-7000-d000-000000000003",
@@ -31,7 +35,9 @@
         "name": "Rui Exemplo",
         "role": "member",
         "has_left": true,
-        "can_sign_in": false
+        "can_sign_in": false,
+        "joined_at": 1793700000,
+        "invited_by": "ana"
       }
     ],
     "invitations": [

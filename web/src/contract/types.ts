@@ -1376,6 +1376,17 @@ export type Person = {
    * in with. The last administrator who can has to stay.
    */
   can_sign_in: boolean,
+  /**
+   * When they came into the company, in seconds since 1970 (UTC), so that someone new stands out. It isn't when
+   * they last signed in. For whoever left and came back, it's the last time. `null` for whoever comes from before
+   * there were names to sign in with.
+   */
+  joined_at: number | null,
+  /**
+   * The `user_code` of whoever invited them. `null` if it was whoever runs the installation, or if nobody knows: who
+   * comes back is invited with another user code and keeps the first one.
+   */
+  invited_by: string | null,
 };
 
 /**

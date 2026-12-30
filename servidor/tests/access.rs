@@ -7,12 +7,13 @@ mod common;
 use common::made_up::made_up;
 use common::{ADMIN, APP, CHECKS, Company, DETAILS, OWNER, Server, hash_of, message, new_code};
 use open_fatura_servidor::{
-    Access, AccessError, Code, CodeUse, CompanyDetails, FieldProblem, Invitation, Membership,
-    Passwords, Role, Session, SessionLimits, create_company, expire_password, invite_administrator,
-    list_companies, reset_access,
+    Access, AccessError, Code, CodeUse, Colleague, CompanyDetails, FieldProblem, Invitation,
+    Membership, Passwords, Role, Session, SessionLimits, create_company, expire_password,
+    invite_administrator, list_companies, reset_access,
 };
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
+use std::collections::BTreeMap;
 use std::fs;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -942,6 +943,78 @@ async fn a_new_code_is_still_the_same_invitation() {
         .await
         .unwrap();
     assert_ne!(pending().await, seen);
+}
+
+/// If someone knew the password of an administrator, this is where another one sees who came in with it.
+#[tokio::test]
+async fn an_administrator_sees_who_came_in_and_who_invited_them() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let now = async |it: &mut World| -> i64 {
+        let now = "select floor(extract(epoch from clock_timestamp()))::bigint";
+        it.row(now).await.get(0)
+    };
+    let seen = async |it: &World, company, session: &Session| {
+        let staff = it.access.people(company, session).await.unwrap();
+        let of = |it: Colleague| (it.user_code, (it.joined_at, it.invited_by));
+        staff.people.into_iter().map(of).collect::<BTreeMap<_, _>>()
+    };
+    // Whoever runs the installation invited the first one.
+    let (first, nobody) = seen(&it, company, &chefe).await["chefe"].clone();
+    assert!((now(&mut it).await - 60..=now(&mut it).await).contains(&first.unwrap()));
+    assert_eq!(nobody, None);
+
+    // Someone else invited the same person before, and it wasn't that code that they used.
+    let zita = Invitation {
+        user_code: "Zita",
+        name: "Zita",
+        role: Role::Admin,
+    };
+    let (_, zita) = it.person(company, &chefe, "zita", zita).await;
+    it.access.invite(company, &chefe, BIA).await.unwrap();
+    let (bia, session) = it.person(company, &zita, "bia", BIA).await;
+    let everyone = seen(&it, company, &chefe).await;
+    assert_eq!(everyone["Zita"].1.as_deref(), Some("chefe"));
+    assert_eq!(everyone["bia"].1.as_deref(), Some("Zita"));
+
+    // An invitation says nothing before someone uses it, also of somebody who already left.
+    let unprotected = "set session_replication_role = replica";
+    it.admin.execute(unprotected).await.unwrap();
+    it.change("update audit_log set at = at - interval '1 day'")
+        .await;
+    let before = seen(&it, company, &chefe).await["bia"].clone();
+    it.access
+        .remove_member(company, &chefe, bia, 1)
+        .await
+        .unwrap();
+    let back = Invitation {
+        user_code: "bia2",
+        ..BIA
+    };
+    let code = it.access.invite(company, &chefe, back).await.unwrap().code;
+    assert_eq!(seen(&it, company, &chefe).await["bia"], before);
+    // Whoever comes back has the first code, so nobody can tell who invited them. It never says someone else.
+    it.access.accept(&session, &code).await.unwrap();
+    let (again, by) = seen(&it, company, &chefe).await["bia"].clone();
+    assert!(again.unwrap() > before.0.unwrap() + 80_000, "{again:?}");
+    assert_eq!(by, None);
+
+    // The same code in another company is of somebody else.
+    let (second, other) = it.another_company("nuno").await;
+    it.person(second, &other, "outra", BIA).await;
+    assert_eq!(seen(&it, company, &chefe).await["bia"], (again, None));
+    let theirs = seen(&it, second, &other).await;
+    assert_eq!(theirs["bia"].1.as_deref(), Some("chefe"));
+
+    // From before anyone could sign in.
+    it.change("delete from audit_log").await;
+    assert_eq!(seen(&it, company, &chefe).await["bia"], (None, None));
+    // Only for administrators, as everything in the list.
+    let refused = it.access.people(company, &session).await;
+    assert!(
+        matches!(refused, Err(AccessError::NotAllowed)),
+        "{refused:?}"
+    );
 }
 
 /// The person comes in with the first code while someone asks for another one. Nobody could use that one.
