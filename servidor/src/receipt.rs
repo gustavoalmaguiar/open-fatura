@@ -13,6 +13,7 @@ use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse, refuse_to_save,
 };
 use crate::letters::{is_blank, missing_from_font};
+use crate::mode::Mode;
 use crate::problem::FieldProblem;
 use crate::received::ReceiptTotals;
 use crate::rows::Rows;
@@ -803,13 +804,13 @@ impl Receipt {
     }
 
     /// Whether SAF-T and the QR code can have it. Afterwards it can't be corrected.
-    fn check(&self) -> Result<(), IssueError> {
+    fn check(&self, mode: Mode) -> Result<(), IssueError> {
         self.with_saft(None, |receipt| receipt.check())?;
-        self.qr_message().map(drop)
+        self.qr_message(mode).map(drop)
     }
 
     /// The text inside its QR code. Before it's signed, it only says whether it can have one.
-    pub(crate) fn qr_message(&self) -> Result<String, IssueError> {
+    pub(crate) fn qr_message(&self, mode: Mode) -> Result<String, IssueError> {
         let withheld = self.withholdings.iter().map(|it| &it.amount);
         QrFields {
             issuer_nif: &self.issuer_nif,
@@ -825,7 +826,7 @@ impl Receipt {
             stamp_duty: Decimal::ZERO,
             withheld: sum(withheld).ok_or(SaftError::InvalidField("WithholdingTaxAmount"))?,
             signature: (!self.signature.is_empty()).then_some(&*self.signature),
-            certificate: 0,
+            certificate: mode.certificate(),
             other: None,
         }
         .message()
@@ -1541,7 +1542,7 @@ impl Issuer {
             )
         });
         let (customer_line, customer) = customer.ok_or(IssueError::NotFound)?;
-        let producer = &self.producer;
+        let producer = series.mode.issuer(&self.producer);
         let receipt = Receipt {
             company_id: company,
             id,
@@ -1553,7 +1554,6 @@ impl Issuer {
             system_entry_date: series.local_time.clone(),
             saved_at: series.now,
             user_code: series.user_code.clone().ok_or(IssueError::UnknownUser)?,
-            // Every series is for training. The database refuses any other.
             issuer_nif: producer.nif.clone(),
             issuer_name: producer.name.clone(),
             issuer_address: producer.address.clone(),
@@ -1603,7 +1603,7 @@ impl Issuer {
             key_version: 0,
             content_hash: String::new(),
         };
-        match receipt.check() {
+        match receipt.check(series.mode) {
             Ok(()) => review.receipt = Some(receipt),
             // The NIF and the country of the customer. Nobody can write the rest, so there it's a failure of the
             // program, and it goes to the log.

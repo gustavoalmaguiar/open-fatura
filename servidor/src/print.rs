@@ -3,6 +3,7 @@ use crate::access::{Session, begin_for};
 use crate::document::{Document, DocumentLine, Issued, Settled, kind_of, totals_add_up};
 use crate::integrity::Stored;
 use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
+use crate::mode::Mode;
 use crate::receipt::{IssuedReceipt, Receipt, StoredReceipt, is_item};
 use crate::recover::OriginalError;
 use crate::saft::decimal;
@@ -313,6 +314,7 @@ impl Issuer {
             Ok(paper) => paper,
             Err(problem) => return Err(refuse(tx, company, problem).await?),
         };
+        let mode = Mode::of_series(&mut tx, paper.series()).await?;
         // A recovered one has to say `Cópia do documento original - FTD FT A/6` (Despacho n.º 8632/2014, 2.2.10), and
         // whatever is about it has the number of the original (2.5.7). Nothing here writes that yet, and what the
         // original says never changes. So nothing comes out until then.
@@ -374,6 +376,7 @@ impl Issuer {
             paper,
             is_original,
             had_lists,
+            mode,
         };
         Ok((tx, seen))
     }
@@ -385,6 +388,13 @@ enum Paper {
 }
 
 impl Paper {
+    fn series(&self) -> Uuid {
+        match self {
+            Self::Document(issued) => issued.document.series_id,
+            Self::Receipt(issued) => issued.receipt.series_id,
+        }
+    }
+
     fn is_cancelled(&self) -> bool {
         match self {
             Self::Document(issued) => issued.cancellation.is_some(),
@@ -401,6 +411,7 @@ struct Seen {
     is_original: bool,
     /// The original has everything that was withheld of each document, and not only the sums.
     had_lists: bool,
+    mode: Mode,
 }
 
 impl Seen {
@@ -422,8 +433,8 @@ impl Seen {
     fn sheet(&self) -> Result<Sheet, IssueError> {
         let notices = self.notices(self.paper.is_cancelled(), !self.is_original);
         match &self.paper {
-            Paper::Document(issued) => sheet(&issued.document, notices),
-            Paper::Receipt(issued) => receipt_sheet(&issued.receipt, notices),
+            Paper::Document(issued) => sheet(&issued.document, self.mode, notices),
+            Paper::Receipt(issued) => receipt_sheet(&issued.receipt, self.mode, notices),
         }
     }
 
@@ -431,13 +442,12 @@ impl Seen {
     fn with_lists(&self, notices: Vec<String>) -> Result<Option<Sheet>, IssueError> {
         match &self.paper {
             Paper::Document(_) => Ok(None),
-            Paper::Receipt(issued) => receipt_sheet_with_lists(&issued.receipt, notices),
+            Paper::Receipt(issued) => receipt_sheet_with_lists(&issued.receipt, self.mode, notices),
         }
     }
 
     fn notices(&self, is_cancelled: bool, is_copy: bool) -> Vec<String> {
-        // Every series is for training (1.5). The certificate is never mentioned, because there is none.
-        let mut notices = vec!["Documento emitido para fins de Formação"];
+        let mut notices = vec![self.mode.notice()];
         if matches!(self.paper, Paper::Receipt(_)) {
             // For everything in table 4.4 of SAF-T (1.2).
             notices.push("Este documento não serve de fatura");
@@ -452,8 +462,6 @@ impl Seen {
     }
 }
 
-const WATERMARK: &str = "FORMAÇÃO";
-
 /// The four characters say nothing by themselves. Whether they go in a document of a program with no
 /// certificate is an open question (docs/duvidas-at.md, 6.9).
 fn printed(signature: &str) -> Result<String, IssueError> {
@@ -464,26 +472,28 @@ fn printed(signature: &str) -> Result<String, IssueError> {
 /// Every word of a receipt. No law has a list of them, as the Código do IVA has for invoices. There are the ones
 /// for every document of the program (Despacho n.º 8632/2014, 1.2 and 2.2, and Portaria n.º 195/2020), the ones that
 /// waive the tax (Código do IRS, article 101-B(2)), and what makes it a receipt: who received what, and for what.
-fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, IssueError> {
+fn receipt_sheet(receipt: &Receipt, mode: Mode, notices: Vec<String>) -> Result<Sheet, IssueError> {
     let taxes = by_tax(receipt)?;
     let withheld = in_words(&taxes, receipt.lines.len());
-    sheet_with(receipt, notices, withheld)
+    sheet_with(receipt, mode, notices, withheld)
 }
 
 /// The same with lists. `None` if the other already says it all.
 fn receipt_sheet_with_lists(
     receipt: &Receipt,
+    mode: Mode,
     notices: Vec<String>,
 ) -> Result<Option<Sheet>, IssueError> {
     let taxes = by_tax(receipt)?;
     if always_fits(&taxes, receipt.lines.len()) {
         return Ok(None);
     }
-    sheet_with(receipt, notices, in_lists(&taxes)).map(Some)
+    sheet_with(receipt, mode, notices, in_lists(&taxes)).map(Some)
 }
 
 fn sheet_with(
     receipt: &Receipt,
+    mode: Mode,
     notices: Vec<String>,
     mut withheld: Withheld,
 ) -> Result<Sheet, IssueError> {
@@ -532,7 +542,7 @@ fn sheet_with(
             format!("NIF {}", receipt.issuer_nif),
         ],
         notices,
-        watermark: WATERMARK.into(),
+        watermark: mode.watermark().into(),
         customer: customer(&receipt.customer()),
         details: Vec::new(),
         // What was withheld is also settled, and nobody was paid that.
@@ -548,7 +558,7 @@ fn sheet_with(
         lists: withheld.lists,
         signature: printed(&receipt.signature)?,
         atcud: format!("ATCUD:{}", receipt.atcud),
-        qr: receipt.qr_message()?,
+        qr: receipt.qr_message(mode)?,
     })
 }
 
@@ -764,7 +774,7 @@ fn title(kind: InvoiceType) -> Option<&'static str> {
 
 /// Every word of a document. The law asks for them in the Código do IVA, article 36, and in the
 /// Despacho n.º 8632/2014, 2.2. How the page looks isn't here (docs/duvidas-at.md, 2.7).
-fn sheet(document: &Document, notices: Vec<String>) -> Result<Sheet, IssueError> {
+fn sheet(document: &Document, mode: Mode, notices: Vec<String>) -> Result<Sheet, IssueError> {
     let title = document.kind().and_then(title);
     let title = title.ok_or(SaftError::InvalidField("InvoiceType"))?;
     let mut reasons = Vec::new();
@@ -796,7 +806,7 @@ fn sheet(document: &Document, notices: Vec<String>) -> Result<Sheet, IssueError>
             format!("NIF {}", document.issuer_nif),
         ],
         notices,
-        watermark: WATERMARK.into(),
+        watermark: mode.watermark().into(),
         customer: customer(&document.customer()),
         details: details(document),
         columns: texts(columns),
@@ -814,7 +824,7 @@ fn sheet(document: &Document, notices: Vec<String>) -> Result<Sheet, IssueError>
         lists: Vec::new(),
         signature: printed(&document.signature)?,
         atcud: format!("ATCUD:{}", document.atcud),
-        qr: qr_message(document, &document.motor_totals()?)?,
+        qr: qr_message(document, &document.motor_totals()?, mode)?,
     })
 }
 
@@ -1330,11 +1340,23 @@ mod tests {
     }
 
     fn sheet(receipt: &Receipt) -> Sheet {
-        receipt_sheet(receipt, vec!["Este documento não serve de fatura".into()]).unwrap()
+        let notices = vec!["Este documento não serve de fatura".into()];
+        receipt_sheet(receipt, Mode::Training, notices).unwrap()
     }
 
     fn with_lists(receipt: &Receipt) -> Option<Sheet> {
-        receipt_sheet_with_lists(receipt, sheet(receipt).notices).unwrap()
+        receipt_sheet_with_lists(receipt, Mode::Training, sheet(receipt).notices).unwrap()
+    }
+
+    /// Written down before the series said what its documents are. Not even the QR code changed (Despacho n.º 8632/2014,
+    /// 2.2.15, and AT, frequently asked question 4443).
+    #[test]
+    fn an_invoice_is_as_it_always_was() {
+        const INVOICE: &str = r#"{"company_id":"00000000-0000-0000-0000-000000000004","id":"00000000-0000-0000-0000-000000000001","series_id":"00000000-0000-0000-0000-000000000002","number":1,"document_number":"FT A/1","atcud":"AAAA1111-1","date":"2026-03-10","system_entry_date":"2026-03-10T15:00:00","saved_at":1773154800,"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Produtor, 1","issuer_city":"Braga","issuer_postal_code":"4700-001","customer_id":null,"customer_code":"Consumidor final","customer_nif":"999999990","customer_name":"Consumidor final","customer_address":"Desconhecido","customer_city":"Desconhecido","customer_postal_code":"Desconhecido","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"15.00","vat":"0.00"},{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.00","vat":"3.45"}],"net":"30.00","vat":"3.45","gross":"33.45","exact_amounts":true,"signature":"Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d","key_version":1,"lines":[{"line_number":1,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"ISE","vat_percent":"0","exemption_code":"M07","exemption_mention":"Isento artigo 9.º do CIVA","tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null},{"line_number":2,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null}],"content_hash":"x"}"#;
+        const SHEET: &str = r#"{"title":"Fatura","number":"FT A/1","date":"2026-03-10","issuer":["Produtor de Exemplo","Rua do Produtor, 1","4700-001 Braga","NIF 599999993"],"notices":["A"],"watermark":"FORMAÇÃO","customer":["Consumidor final"],"details":[],"columns":["Descrição","Qtd.","Preço","IVA","Valor"],"rows":[{"cells":["Reuniões","1,5 h","10,00 €","0% (1)","15,00 €"],"carried":"15,00 €"},{"cells":["Reuniões","1,5 h","10,00 €","23%","15,00 €"],"carried":"30,00 €"}],"nothing_carried":"0,00 €","taxes":[["Taxa","Base","IVA"],["0%","15,00 €","0,00 €"],["23%","15,00 €","3,45 €"]],"reasons":["(1) Isento artigo 9.º do CIVA"],"totals":[["Total sem IVA","30,00 €"],["IVA","3,45 €"],["Total","33,45 €"]],"after_total":[],"payments":[],"signature":"A3A3","atcud":"ATCUD:AAAA1111-1","qr":"A:599999993*B:999999990*C:PT*D:FT*E:N*F:20260310*G:FT A/1*H:AAAA1111-1*I1:PT*I2:15.00*I7:15.00*I8:3.45*N:3.45*O:33.45*Q:A3A3*R:0"}"#;
+        let invoice: Document = serde_json::from_str(INVOICE).unwrap();
+        let sheet = super::sheet(&invoice, Mode::Training, vec!["A".into()]).unwrap();
+        assert_eq!(serde_json::to_string(&sheet).unwrap(), SHEET);
     }
 
     /// Word by word, because the second copy has to be like the first one.

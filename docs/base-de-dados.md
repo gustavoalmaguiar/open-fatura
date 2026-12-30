@@ -57,7 +57,8 @@ Os documentos antigos ficam com o código de quem os emitiu.
 
 ## Proteções
 
-- **Só séries de formação.** `series.training` só aceita verdadeiro. Para emitir faturas reais, depois da certificação, é preciso uma migração nova.
+- **Só séries de formação, sem certificado.** `series.training` só aceita verdadeiro, e `series.certificate` só aceita `0`. Para emitir faturas reais, depois da certificação, é preciso uma migração nova.
+- **O que um documento diz de si vem da série, e não do programa que o imprime** (`servidor/src/mode.rs`): o aviso e a marca de formação, de quem são os dados do cabeçalho, e o certificado do QR e do SAF-T. A série guarda o certificado que o programa tinha quando a criou, e isso nunca muda. Assim, a 2.ª via repete o original (Despacho, 2.2.15). O programa só conhece um caso, a formação sem certificado: se alguém mudar a série na base de dados, nada se emite, imprime nem exporta.
 - **Numeração sem falhas.** Um documento só entra se levar o número a seguir ao último da sua série, e é essa entrada que faz avançar a série. Vale para qualquer conta.
 - **Documentos que não mudam.** Um gatilho recusa alterar, apagar ou esvaziar as tabelas, seja qual for a conta. Outro recusa juntar linhas a um documento que já existe.
 - **IVA de caixa numa série própria.** As faturas deste regime "devem ter uma série especial" ([Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 1). O regime é da série e não da empresa, porque há vendas que ficam de fora, como as feitas a consumidores (artigo 1.º, n.º 3). Escolher a série certa para cada venda fica para os ecrãs.

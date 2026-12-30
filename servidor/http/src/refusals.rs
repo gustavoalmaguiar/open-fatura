@@ -26,6 +26,9 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::DraftDeleted => Code::DraftDeleted.into(),
         IssueError::SeriesClosed => Code::SeriesClosed.into(),
         IssueError::NoProducer => Code::NoProducer.into(),
+        IssueError::OnlyTraining => {
+            Failure::internal("this version only has series for training, without a certificate")
+        }
         // Only issuing gives these two. Asking again changes nothing: it's in the installation.
         IssueError::KeyReused => Failure::from(Code::KeyReused)
             .because("the key of the signing program has the version of another key"),
