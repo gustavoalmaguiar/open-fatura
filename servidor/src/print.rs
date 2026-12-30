@@ -824,7 +824,7 @@ fn operation_date(document: &Document) -> Option<&str> {
     dates.all(|it| it == first).then_some(first)
 }
 
-fn details(document: &Document) -> Vec<(String, String)> {
+pub(crate) fn details(document: &Document) -> Vec<(String, String)> {
     let mut details = Vec::new();
     let mut add = |name: &str, value: Option<&str>| {
         if let Some(value) = value {
@@ -832,11 +832,13 @@ fn details(document: &Document) -> Vec<(String, String)> {
         }
     };
     let first = document.lines.first();
-    // Código do IVA, article 36(6). The reason isn't mandatory.
-    add(
-        "Corrige a fatura",
-        first.and_then(|it| it.corrects_document_number.as_deref()),
-    );
+    // Código do IVA, article 36(6). The reason isn't mandatory. An invoice in the place of another also says which
+    // one it corrects (Ofício-Circulado n.º 25131/2026, point 66), and never why.
+    let replaced = document
+        .replaced()
+        .map(|(number, date)| format!("{number}, de {date}"));
+    let corrected = first.and_then(|it| it.corrects_document_number.as_deref());
+    add("Corrige a fatura", corrected.or(replaced.as_deref()));
     add(
         "Motivo",
         first.and_then(|it| it.correction_reason.as_deref()),

@@ -558,9 +558,38 @@ requests! {
         answer: [200] Correctable,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
     }
+    /// What would be issued in the place of a wrong invoice, and what keeps it from being issued. Nothing stays
+    /// saved. Only for whoever can issue: the server prepares the two documents, and then undoes it.
+    CheckReplacement: Post "/app/companies/{company}/replacements/{id}/check" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: ReplacementContent,
+        answer: [200] ReplacementCheck,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, AlreadyReplaced,
+            CompanyStopped
+        ],
+    }
+    /// Issues the credit note for what is left of the wrong invoice and the new invoice, in this order, or none of
+    /// them. The screen chooses the identifiers when the person starts, and they are always the same until there
+    /// are documents. Asking again gives the same two, and with other content it's `already_replaced`. If an answer
+    /// gets lost, no refusal afterwards proves that nothing was issued. Only the new invoice proves that it was.
+    IssueReplacement: Post "/app/companies/{company}/replacements/{id}/issue" {
+        effect: Issues,
+        needs_revision: false,
+        query: (),
+        body: IssueReplacement,
+        answer: [200] IssuedReplacement,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, AlreadyReplaced,
+            ReplacementChanged, NeedsConfirmation, CompanyStopped, KeyReused, KeyNotProved, NoProducer,
+            InvalidReplacement, SigningUnavailable
+        ],
+    }
     /// Only for administrators. The document stays as it was, and its number isn't used again.
     ///
-    /// `invalid_fields` says one of `has_notes`, `has_receipts` and `has_later_notes`, which are about the whole
+    /// `invalid_fields` says one of `has_notes`, `has_receipts`, `has_later_notes` and `has_replacement`, which are about the whole
     /// request, or what is wrong with the reason and with the original (`original_not_recovered` or
     /// `original_was_printed`), these two together. Asking again gives the cancellation that exists, even with
     /// another reason. If an answer gets lost, no refusal afterwards proves that it wasn't cancelled: read the

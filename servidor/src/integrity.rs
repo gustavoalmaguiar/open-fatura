@@ -755,7 +755,7 @@ async fn check_everything(
 
 /// What the log says that there is, and isn't there. It's the only place that knows about the last document of a
 /// series, if the series also forgot it. And what was issued in a series that was closed.
-const LOGGED: [(&str, &str); 3] = [
+const LOGGED: [(&str, &str); 4] = [
     (
         "the log of the documents",
         "select 'the document ' || coalesce(min(a.document_id::text), '?')
@@ -779,6 +779,23 @@ const LOGGED: [(&str, &str); 3] = [
                  where s.company_id = current_company() and s.id::text = a.details ->> 'series_id'
                      and to_jsonb(s) @> (a.details - 'series_id')
              )
+         order by 1 limit 1",
+    ),
+    (
+        "the log of the replacements",
+        "select coalesce(d.document_number, (
+             select n.document_number from documents n
+             where n.company_id = current_company() and n.id::text = l.replacement
+         ), l.replacement, '?') || ': the log says something else of the invoice that it replaces'
+         from (
+             select id, document_number, replaces_document_id from documents
+             where company_id = current_company() and replaces_document_id is not null
+         ) d
+             full join (
+                 select document_id, details ->> 'replacement' as replacement from audit_log
+                 where company_id = current_company() and action = 'replaced an invoice'
+             ) l on l.document_id = d.replaces_document_id and l.replacement = d.id::text
+         where d.id is null or l.document_id is null
          order by 1 limit 1",
     ),
     (

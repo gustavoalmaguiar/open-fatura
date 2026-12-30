@@ -6,6 +6,7 @@ use crate::access::{Access, AccessError, Role, Session, begin_for};
 use crate::document::Issued;
 use crate::integrity::Stored;
 use crate::issue::{IssueError, Issuer, refuse};
+use crate::list::DocumentReference;
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Row};
 use uuid::Uuid;
@@ -57,6 +58,8 @@ pub struct ShownDocument {
     pub outstanding: Option<String>,
     /// What the credit notes and the receipts have above the total.
     pub to_return: Option<String>,
+    /// The invoice that is in the place of this one, if it still counts.
+    pub replaced_by: Option<DocumentReference>,
 }
 
 /// What is owed of the document `d`, and what there is to give back. The credit notes and the receipts that
@@ -159,8 +162,9 @@ impl Issuer {
                      select from audit_log where company_id = current_company()
                          and document_id = d.id and action = 'printed the original'
                  ) as original_printed,
-                 owed.outstanding, owed.to_return
+                 owed.outstanding, owed.to_return, r.id as new_id, r.document_number as new_number
              from documents d left join lateral ({OWED}) as owed on true
+                 left join lateral active_replacement(d.id) r on true
              where d.company_id = current_company() and d.id = $1"
         )))
         .bind(document)
@@ -176,12 +180,19 @@ impl Issuer {
                 let number = &issued.document.document_number;
                 let kind = number.split(' ').next().unwrap_or_default();
                 let is_paid = is_paid(kind, is_cancelled);
+                let new_id: Option<Uuid> = row.try_get("new_id")?;
+                let new_number: Option<String> = row.try_get("new_number")?;
+                let replaced_by = new_id.zip(new_number);
                 let amount = |name| is_paid.then(|| row.try_get(name)).transpose();
                 Ok(ShownDocument {
                     training: training.unwrap_or(true),
                     original_printed: row.try_get("original_printed")?,
                     outstanding: amount("outstanding")?,
                     to_return: amount("to_return")?,
+                    replaced_by: replaced_by.map(|(id, document_number)| DocumentReference {
+                        id,
+                        document_number,
+                    }),
                     issued,
                 })
             }

@@ -22,6 +22,7 @@ mod proposals;
 mod receipts;
 mod records;
 mod refusals;
+mod replacements;
 mod screens;
 mod serve;
 mod services;

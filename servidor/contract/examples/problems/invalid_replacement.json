@@ -1,0 +1,34 @@
+{
+  "status": 422,
+  "code": "invalid_replacement",
+  "detail": "A fatura nova ainda não pode ser emitida, e nada saiu. Corrija os campos assinalados.",
+  "errors": [
+    {
+      "code": "receipts_stay",
+      "pointer": "/invoice_id",
+      "line": null,
+      "field": "invoice_id",
+      "value": null,
+      "detail": "Esta fatura já tem recibos, e o programa ainda não sabe passar o que foi pago para a fatura nova. Não anule um recibo do que recebeu, nem credite a fatura sem passar a nova. Fale com o contabilista."
+    },
+    {
+      "code": "series_closed",
+      "pointer": "/note/new/series_id",
+      "line": null,
+      "field": "note.new.series_id",
+      "value": null,
+      "detail": "A série está fechada. Escolha outra."
+    },
+    {
+      "code": "required",
+      "pointer": "/customer",
+      "line": null,
+      "field": "customer",
+      "value": null,
+      "detail": "Falta preencher."
+    }
+  ],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

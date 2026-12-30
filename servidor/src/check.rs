@@ -27,7 +27,7 @@ use open_fatura_motor::{
 };
 use serde::Serialize;
 use sqlx::postgres::PgConnection;
-use sqlx::{Connection, Row};
+use sqlx::{Executor, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 
@@ -64,6 +64,10 @@ pub struct DraftTotals {
     /// What a credit note settles.
     pub settled: Option<Settled>,
 }
+
+/// After trying to issue something. Without releasing it, whatever comes next would still be in a part of the
+/// transaction, and a document can't be saved there (`refuse_later_lines`, in 0001_tables.sql).
+const FORGET: &str = "rollback to savepoint rehearsal; release savepoint rehearsal";
 
 /// What was found so far, each thing once.
 #[derive(Default)]
@@ -103,7 +107,7 @@ impl Issuer {
         draft: Uuid,
     ) -> Result<DraftCheck, DraftError> {
         let mut again = true;
-        let (mut tx, open, series) = loop {
+        let (tx, open, series) = loop {
             let (mut tx, open) = self.review(company, session, draft).await?;
             let series = Series::read(&mut tx, open.shown.series_id).await?;
             let today = open.shown.today.as_deref();
@@ -113,6 +117,18 @@ impl Issuer {
             }
             again = false;
         };
+        let (_, check) = self.check_open(tx, company, open, series).await?;
+        Ok(check)
+    }
+
+    /// The same, for whoever already has the draft and its series, and goes on in the same transaction.
+    pub(crate) async fn check_open(
+        &self,
+        mut tx: Transaction<'static, Postgres>,
+        company: Uuid,
+        open: OpenDraft,
+        series: Series,
+    ) -> Result<(Transaction<'static, Postgres>, DraftCheck), DraftError> {
         let (written, shown) = (&open.saved.content, &open.shown);
         let mut found = Found::default();
         if series.stopped {
@@ -143,8 +159,8 @@ impl Issuer {
                 found.add(ProblemCode::SeriesFull, None, "series_id");
             }
         }
-        let copied = match &shown.corrects {
-            Some(invoice) => descriptions(&mut tx, invoice.id).await?,
+        let copied = match shown.copied_from() {
+            Some(invoice) => descriptions(&mut tx, invoice).await?,
             None => Vec::new(),
         };
         for (number, (line, written)) in (1..).zip(shown.lines.iter().zip(&written.lines)) {
@@ -159,11 +175,11 @@ impl Issuer {
         // is still right, in a note that has nothing else wrong.
         let id = open.saved.id;
         if found.problems.is_empty() {
-            let mut attempt = tx.begin().await?;
+            tx.execute("savepoint rehearsal").await?;
             let result = self
-                .rehearse(&mut attempt, &series, last.as_ref(), company, id, shown)
+                .rehearse(&mut tx, &series, last.as_ref(), company, id, shown)
                 .await;
-            attempt.rollback().await?;
+            tx.execute(FORGET).await?;
             if let Err(error) = result {
                 found.push(explain(error)?);
             }
@@ -209,7 +225,7 @@ impl Issuer {
         let amounts = |line| Draft::motor_line(line).map(|it| LineAmounts::of(&it));
         let lines = shown.lines.iter().map(amounts);
         let lines: Vec<_> = lines.map(Result::unwrap_or_default).collect();
-        Ok(DraftCheck {
+        let check = DraftCheck {
             problems: found.problems,
             warnings,
             to_confirm,
@@ -227,7 +243,8 @@ impl Issuer {
             }),
             lines,
             draft: open,
-        })
+        };
+        Ok((tx, check))
     }
 
     /// Everything that issuing does before signing, except for locking.
@@ -368,6 +385,19 @@ impl Found {
             return Ok(());
         };
 
+        // What is wrong now is corrected in the one that counts.
+        let replacement: Option<String> =
+            sqlx::query_scalar("select document_number from active_replacement($1)")
+                .bind(invoice.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(number) = replacement {
+            let code = ProblemCode::Correction(Why::Replaced);
+            self.push(FieldProblem {
+                value: Some(number),
+                ..FieldProblem::new(code, "corrects.invoice_id")
+            });
+        }
         let reason = invoice.reason.as_deref().unwrap_or_default();
         let mut problems: Vec<_> = text_in("corrects.reason", reason, 1, 50)
             .into_iter()
@@ -727,7 +757,7 @@ fn longest_field(line: &MotorLine) -> &'static str {
 }
 
 /// Everything that is wrong with one line by itself. `copied` has the descriptions of the invoice that a
-/// note corrects.
+/// note corrects, or of the one that this invoice takes the place of.
 fn line_problems(
     line: &DraftLine,
     written: &LineContent,
@@ -764,7 +794,7 @@ fn line_problems(
         }
         _ => {}
     }
-    if let (Some(product), false) = (&line.product, is_note) {
+    if let (Some(product), false) = (&line.product, draft.copied_from().is_some()) {
         check_letters(&mut found, "product.unit", &product.unit);
     }
     match line.tax_point_date.as_deref() {
@@ -886,7 +916,10 @@ fn tax_problems(line: &DraftLine, draft: &Draft) -> Vec<FieldProblem> {
 
     // In a correction, the reason is for the sale (Código do IVA, article 18(9)).
     let invoice_date = draft.corrects.as_ref().map(|it| it.date.as_str());
+    // The same in one that takes the place of another.
+    let wrong_date = draft.replaces.as_ref().map(|it| it.first_date.as_str());
     let used_on = invoice_date
+        .or(wrong_date)
         .or(draft.date.as_deref())
         .or(draft.today.as_deref());
     let reason = line.exemption_code.as_deref();

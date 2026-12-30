@@ -5,7 +5,7 @@ use super::drafting::*;
 use super::*;
 
 /// An invoice of 4 units at 10.00, with 23% of VAT: 49.20.
-async fn four_units(ana: &mut Browser<'_>) -> Uuid {
+pub(super) async fn four_units(ana: &mut Browser<'_>) -> Uuid {
     let (id, mut body) = (Uuid::now_v7(), sale(&ana.server.company));
     body["lines"][0]["quantity"] = json!("4");
     assert_eq!(ana.save(id, None, &body).await.status, 201);
@@ -33,7 +33,7 @@ async fn save_note(ana: &Browser<'_>, id: Uuid, revision: Option<i64>, body: &Va
 }
 
 /// Saves it, sees that it reads as it was written, and issues it.
-async fn correct(ana: &mut Browser<'_>, body: &Value) -> Uuid {
+pub(super) async fn correct(ana: &mut Browser<'_>, body: &Value) -> Uuid {
     let id = Uuid::now_v7();
     let got = save_note(ana, id, None, body).await;
     assert_eq!(
@@ -58,7 +58,7 @@ fn change(units: &str, change: &Value) -> Value {
     }]})
 }
 
-fn returned(units: &str) -> Value {
+pub(super) fn returned(units: &str) -> Value {
     change(units, &json!({"returned": {"unit_value": null}}))
 }
 

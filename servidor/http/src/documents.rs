@@ -67,6 +67,9 @@ pub(crate) async fn get_document(issuer: &Issuer, asked: &Asked) -> Result<Answe
     Answer::json(&document(shown)?)
 }
 
+/// The database only takes all of it or nothing.
+const HALF: &str = "half of what an invoice replaces";
+
 /// What a document has in the place of something that wasn't known when it was issued.
 const UNKNOWN: &str = "Desconhecido";
 
@@ -217,6 +220,7 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
         original_printed,
         outstanding,
         to_return,
+        replaced_by,
     } = shown;
     // Every line of a note says the same about the invoice.
     let corrects = document.lines.iter().find_map(|line| {
@@ -226,6 +230,14 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             reason: line.correction_reason.clone()?,
         })
     });
+    let replaces = document.replaces_document_id.map(|id| {
+        Ok::<_, &str>(contract::ReplacedInvoice {
+            id,
+            document_number: document.replaces_document_number.clone().ok_or(HALF)?,
+            date: Day(document.replaces_document_date.clone().ok_or(HALF)?),
+        })
+    });
+    let replaces = replaces.transpose().map_err(Failure::internal)?;
     let line_amounts = document.line_amounts();
     let lines_add_up = document.lines_add_up();
     let totals_add_up = document.totals_add_up();
@@ -253,6 +265,8 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             country: known(document.customer_country),
         },
         corrects,
+        replaces,
+        replaced_by: replaced_by.map(reference),
         totals: contract::Totals {
             taxes: taxes.collect::<Result<_, Failure>>()?,
             net: Decimal(document.net),

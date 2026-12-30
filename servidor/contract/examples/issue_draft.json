@@ -30,6 +30,8 @@
       "country": "PT"
     },
     "corrects": null,
+    "replaces": null,
+    "replaced_by": null,
     "lines": [
       {
         "product_id": "01980000-0000-7000-c000-000000000001",

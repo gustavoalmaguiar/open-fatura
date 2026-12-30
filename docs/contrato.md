@@ -67,7 +67,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
   - **Pedir o PDF:** o segundo já não é o original, mesmo que o primeiro nunca tenha chegado.
 - **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe só a entrada nova: o ecrã pede a seguir o que lhe faltar. Mudar uma pessoa ou a empresa devolve só a revisão nova.
 - **Uma ficha só sobe de revisão quando alguém muda alguma coisa nela.** Um documento bloqueia parte da ficha sem a mudar, por isso não estraga o trabalho de quem a tem aberta. Gravar o que já lá está também não a sobe. Se a resposta se perder, o mesmo pedido volta a resultar, desde que ninguém tenha mudado a ficha entretanto. O mesmo identificador com outro conteúdo, ao criar, é 412. Um identificador que só exista noutra empresa conta como se não existisse. O código pode ir a `null`, e o servidor escolhe um. A morada que não se conhece também vai a `null`. O mesmo com `is_taxable_person`, que diz se o cliente é sujeito passivo de IVA: `null` é "não se sabe". Como o pedido leva os campos todos, o ecrã envia o que leu, para não apagar o que outra pessoa escreveu.
-- **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite, e ao pedir a proposta de uma linha. Pode pedir o PDF e validar um rascunho. Vê a ficha inteira de um artigo, com `usual`: um contabilista é quem pode dar por um IVA errado.
+- **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite, e ao pedir a proposta de uma linha. Pode pedir o PDF e validar um rascunho, mas não [uma fatura no lugar de outra](#uma-fatura-no-lugar-de-outra). Vê a ficha inteira de um artigo, com `usual`: um contabilista é quem pode dar por um IVA errado.
 - **Só um administrador vê e gere as pessoas** e muda os dados da empresa. Os outros recebem `not_allowed`, também ao ler a lista. O seu próprio papel e o seu código estão na sessão, e o código de quem emitiu está em cada documento.
 - **Quem escreveu um rascunho vem da sessão**, e nenhum pedido o pode dizer. Nos rascunhos antigos, `created_by`, `changed_by` e `changed_at` são `null`, e o ecrã diz "não se sabe quando". Nunca mostra outra data no lugar dessa.
 - **Quem tem de mudar a palavra-passe** recebe `must_change_password` em tudo, menos ao ler a sessão, ao mudá-la e ao sair.
@@ -180,7 +180,8 @@ O programa não sabe o que aconteceu. **O ecrã pergunta-o primeiro**, com as pa
 | Faturaram-se unidades a mais, que nunca foram entregues | "Faturei unidades a mais" | `saveNote`, com `returned`, por agora ([dúvida 7.18](duvidas-at.md)). A pessoa escreve no motivo que foram faturadas a mais |
 | Ficaram unidades por faturar | "Faltaram unidades": fazer outra fatura | `saveDraft` ([dúvida 7.6](duvidas-at.md)) |
 | A taxa de IVA está errada, e o preço certo | "Corrigir o IVA" | `saveNote`, com `vat` (ofício, 23 e 25) |
-| Era para anular, mas o original ficou com o cliente | Que o recupere ou, se não der, que fale com o contabilista e pergunte se pode creditar tudo e faturar de novo | Nada, por agora. A AT aceita-o (ofício, 65 e 66), mas a fatura nova tem de dizer qual corrige, e o programa ainda não o sabe pôr ([dúvida 7.16](duvidas-at.md)). Quando o servidor tiver a fatura que substitui outra, o ecrã passa a fazê-lo: `saveNote`, com `everything`, e essa fatura |
+| Era para anular por causa dos dados do cliente, mas ele ficou com o original | Que o recupere ou, se não der, "Creditar tudo e faturar de novo" | `issueReplacement`, que emite as duas de uma vez. A AT aceita-o por agora (ofício, 65 e 66). Vê [Uma fatura no lugar de outra](#uma-fatura-no-lugar-de-outra). O ecrã ainda não o tem: por agora, diz à pessoa que fale com o contabilista e pergunte se pode creditar tudo e faturar de novo |
+| Era para anular por outra razão, e o original ficou com o cliente | Que o recupere ou, se não der, que fale com o contabilista | Nada. `issueReplacement` só muda o cliente |
 
 **Uma nota verdadeira também não se anula.** Só se anula o que foi "invalidamente emitido" ([pergunta frequente 2764](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx) da AT), e a nota de uma devolução que aconteceu não o foi. O ecrã nunca propõe anular notas para arrumar contas.
 
@@ -197,6 +198,54 @@ O programa não sabe o que aconteceu. **O ecrã pergunta-o primeiro**, com as pa
 | Se a taxa estava errada e se cobrou a menos | O imposto que falta entrega-se com uma declaração de substituição do período da fatura | Ofício, exemplo 11 |
 | Depois de anular uma venda que não existiu | Se a declaração do IVA desse período já seguiu, é preciso substituí-la. Num erro só de dados do cliente, não é | Ofício, 4 e 5 |
 | Depois de anular um documento de um mês já comunicado à AT, como uma fatura de novembro anulada em dezembro | Exporte outra vez o ficheiro **do mês do documento**, e não o do mês em que o anulou, e entregue-o pela mesma via. Não é preciso eliminar o primeiro: a AT só recolhe o que mudou de estado. Enquanto `training` for `true`, este aviso não aparece, porque nada foi comunicado | Ofício, 7; [perguntas frequentes](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx) 4954 e 4955 |
+
+### Uma fatura no lugar de outra
+
+Serve quando a fatura tem o cliente errado e ele ficou com o original, por isso não se pode anular. `checkReplacement` mostra o que ia sair, e `issueReplacement` emite a nota de crédito e a fatura nova, por esta ordem. **Saem as duas ou nenhuma.**
+
+**O regime é transitório.** A AT aceita-o até a Diretiva (UE) 2025/516 estar toda aplicada, sem dizer uma data ([ofício](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), 65). Se deixar de valer, este caminho fecha.
+
+| O quê | De onde vem |
+|---|---|
+| Primeiro uma nota de crédito que anule a totalidade da fatura, e a seguir a fatura nova | Ofício, 65 |
+| Também servem várias notas que, somadas, a anulam. A última leva tudo o que resta | Leitura nossa: o ofício só fala de uma |
+| A fatura nova diz que fatura corrige e quando se entregou o que se vendeu. Não precisa de dizer as notas | Ofício, 66. A data da entrega é um elemento da fatura se não for a da emissão ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), artigo 36.º, n.º 5, alínea f)) |
+| No SAF-T, a referência vai em `OrderReferences`. Na nota, vai em `References`, como em todas | Leitura nossa ([dúvida 7.16](duvidas-at.md)) |
+| As duas levam a data de hoje, e saem ao mesmo tempo | Escolha nossa |
+| Só muda o cliente. As linhas são as da fatura errada, sem o que foi devolvido, e nenhum pedido as pode enviar | Escolha nossa. A data e a descrição erradas ficam para depois, e o ecrã di-lo |
+| Cada fatura só tem uma no lugar dela, que ainda conte | Escolha nossa |
+| Com recibos que ainda contam, dela ou das suas notas (`receipts_stay`), ou notas de débito (`debit_notes_of_other`), é recusado | Escolha nossa: o programa ainda não sabe passar uns nem outras para a fatura nova |
+
+- **O ecrã escolhe os dois identificadores ao começar**, o da fatura nova (no endereço) e o da nota, e nunca os muda. Repetir o pedido dá os mesmos dois documentos. Se o cliente, uma das séries, o motivo ou `undone_notes` forem outros, já não é o mesmo pedido, e recebe `already_replaced`. Vão no endereço da página, pela mesma razão que o de [um recibo](#emitir-sem-dar-dois-documentos-ao-cliente).
+- **Sem resposta**, vale o mesmo que ao emitir: o ecrã envia outra vez, com os mesmos identificadores. Uma recusa não prova nada. Quem o diz é `replaced_by`, na fatura errada.
+- **Enquanto a fatura nova contar, nenhuma nota da errada se anula** (`has_replacement`), porque ela conta com o que todas levaram.
+- **Quem já creditou tudo** envia essa nota, em `note.issued`, e só sai a fatura. Se a nota tiver uma data que ainda não chegou, espera-se por esse dia (`note_in_future`). O programa não sabe porque é que a creditaram, por isso pede para confirmar que a venda se mantém (`sale_stands`).
+- **Depois de outras notas, o ecrã pergunta por cada uma.** O programa não sabe se uma nota de crédito anterior foi verdadeira ou se só serviu para desfazer a fatura: duas notas de 100 euros podem ser um desconto de 100 e o resto, ou a mesma venda de 200 desfeita em duas vezes. `earlier_notes` diz quais são, com o total com IVA, a data, o motivo e as unidades que diz terem voltado. Por cada uma, o ecrã pergunta, sem resposta já marcada:
+
+  > **Nota NC A/3, de 100,00 €:** o cliente devolveu alguma coisa ou teve um desconto?
+  > 28 de dezembro de 2026, "Cliente errado"
+  > - Sim
+  > - Não, só servia para corrigir a fatura
+
+  - **"Sim":** a nota conta. A fatura nova leva as unidades que o cliente ainda tem, pelo preço que ficaram a custar. Se for menos do que a errada, `less_than_invoice` diz quanto, sem IVA, e alguém confirma. Uma linha que valia alguma coisa nunca sai a zero sem isso.
+  - **"Não":** vai em `undone_notes`, e a venda volta ao que era antes dela. Se a nota diz que voltaram unidades, o ecrã pergunta à parte: "Esta nota diz que o cliente devolveu 3 unidades. Elas não voltaram mesmo?" (`units_not_returned`). A fatura nova volta a cobrá-las, por isso a primeira resposta não chega.
+  - O que foi oferecido continua lá nos dois casos.
+  - **O motivo pode ter dados de pessoas.** Só vem aqui, a quem pode emitir, e quem pode emitir já vê todas as notas da empresa. Não vai em recusas nem no registo do servidor.
+- **Os cêntimos têm duas comparações**, porque respondem a perguntas diferentes:
+  - **A fatura nova está certa?** Compara-se com o que resta nas linhas da errada: o valor de cada uma, menos o que as notas anteriores lhe tiraram, com o IVA que tem hoje. Mais de dois cêntimos em alguma taxa não é um arredondamento, e é recusado (`not_the_same_amount`). Ninguém o pode confirmar.
+  - **A venda fica com os mesmos valores?** Compara-se com a nota de crédito, que também leva o que as anteriores arredondaram. É quase sempre um cêntimo na base. Se o IVA foi corrigido depois de uma nota que só desfez a fatura, a diferença não é de arredondamentos: `vat_corrected_since` diz de que taxa para que taxa e quanto é, uma vez por cada mudança, e é outra confirmação. `cents_differ` diz de quanto é a maior diferença, e alguém confirma. Não há limite, porque o desvio é das notas e não da fatura nova.
+- **Não há avisos sobre as linhas** (`unusual_vat_rate`, `free_line`), como nas notas. Vêm da fatura errada, ninguém as pode mudar aqui, e já foram vistas quando essa saiu. Se a taxa estiver mesmo errada, corrige-se antes, com uma nota só do imposto.
+- **Só quem pode emitir verifica.** Quem só lê recebe `not_allowed` também em `checkReplacement`.
+- **Se o cliente certo tiver outro IVA**, como na autoliquidação, o erro não é só nos dados dele. O programa não o sabe, e o ecrã avisa antes de começar.
+
+**O que o ecrã diz depois de as emitir:**
+
+| O que diz | Fonte |
+|---|---|
+| Envie a nota de crédito ao cliente da fatura errada, com uma explicação, e a fatura nova ao certo | Escolha nossa |
+| Guarde a prova de que o cliente da fatura errada soube da nota. Sem ela, o IVA não se recupera | [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx), artigo 78.º, n.º 5 |
+| Se ele já deduziu o IVA, tem de o corrigir | Artigo 78.º, n.º 4 |
+| O IVA continua a ser do período da venda, e não do da fatura nova. Confirme com o contabilista como declarar as duas | Leitura nossa do ofício, 66 ("salvaguardando o momento da exigibilidade do imposto") e 4 ([dúvida 7.21](duvidas-at.md)). O ofício não diz se o atraso da fatura nova conta, quando a primeira saiu a tempo ([dúvida 7.20](duvidas-at.md)) |
 
 ### Notas de crédito e de débito
 
@@ -241,7 +290,8 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 | `has_notes` | Se as notas também foram um engano, anula-as primeiro (Despacho n.º 8632/2014, 3.3.8). Se a venda existiu, corrige o resto com outra nota |
 | `has_receipts` | Anula primeiro os recibos, se a fatura foi mesmo um engano ([dúvida 5.12](duvidas-at.md)). Numa devolução ou num desconto, faz antes uma nota de crédito |
 | `has_later_notes` | Anula primeiro as notas mais recentes da mesma fatura que contam com esta, da última para a primeira ([dúvida 7.15](duvidas-at.md)) |
-| `original_not_recovered`, em `original_recovered` | Recupera o original. Se não conseguir, fala com o contabilista antes de fazer outra coisa |
+| `original_not_recovered`, em `original_recovered` | Recupera o original. Se não conseguir, não anula. Se o erro está nos dados do cliente de uma fatura, o ecrã propõe ["Creditar tudo e faturar de novo"](#uma-fatura-no-lugar-de-outra). Nunca diz só para emitir outra: a venda ficava com duas faturas. Nos outros casos, fala com o contabilista antes de fazer outra coisa |
+| `has_replacement` | A nota de crédito abriu lugar a uma fatura nova, que ainda conta. Só se anula depois dela ([ver porquê](#uma-fatura-no-lugar-de-outra)) |
 | `original_was_printed`, em `original_printed` | Alguém descarregou o original depois de a página abrir. O ecrã lê outra vez o documento e pergunta onde ele está |
 | `required`, `too_long` ou `invalid_characters`, em `reason` | Corrige o motivo, que tem até 50 caracteres |
 | `needs_confirmation`, com `clock_behind` | Confirma que a hora do servidor está certa |

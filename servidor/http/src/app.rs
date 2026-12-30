@@ -14,6 +14,7 @@ use crate::people::{self, Places};
 use crate::proposals;
 use crate::receipts;
 use crate::records;
+use crate::replacements;
 use crate::screens::Screens;
 use crate::serve::Limits;
 use crate::services::Services;
@@ -406,6 +407,8 @@ async fn answer(
             Request::GetReceipt => receipts::get_receipt(issuer, &asked).await,
             Request::CancelReceipt => receipts::cancel_receipt(issuer, &asked).await,
             Request::ListOutstanding => receipts::list_outstanding(issuer, &asked).await,
+            Request::CheckReplacement => replacements::check_replacement(issuer, &asked).await,
+            Request::IssueReplacement => replacements::issue_replacement(issuer, &asked).await,
             Request::PrintReceipt => documents::print_receipt(issuer, printing, &asked).await,
         }
     };

@@ -408,6 +408,14 @@ async fn write_customers<W: Write>(
                  )::text end as identification, exists (
                      select from cancellations
                      where company_id = current_company() and document_id = i.id
+                 ) or exists (
+                     -- What was wrong in an invoice with another in its place was the customer.
+                     select from documents r
+                     where r.company_id = current_company() and r.replaces_document_id = i.id
+                         and not exists (
+                             select from cancellations c
+                             where c.company_id = current_company() and c.document_id = r.id
+                         )
                  ) as is_cancelled
              ) as about
          order by customer_code, customer_nif, identification, is_cancelled,
@@ -739,7 +747,10 @@ pub(crate) fn with_invoice<T>(
         .map(|line| {
             let number = line.corrects_document_number.as_deref();
             let reason = line.correction_reason.as_deref();
-            number.map(|number| Reference::Invoice { number, reason })
+            let corrected = number.map(|number| Reference::Invoice { number, reason });
+            corrected.or(document
+                .replaced()
+                .map(|(number, date)| Reference::Origin { number, date }))
         })
         .collect();
     let mut invoice_lines = Vec::with_capacity(lines.len());

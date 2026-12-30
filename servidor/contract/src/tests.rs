@@ -502,6 +502,7 @@ fn only_the_application_issues() {
     let all: Vec<_> = Request::ALL.iter().filter(issues).collect();
     let expected = [
         Request::IssueDraft,
+        Request::IssueReplacement,
         Request::CancelDocument,
         Request::IssueReceipt,
         Request::CancelReceipt,
@@ -720,6 +721,7 @@ fn every_code_has_a_valid_example() {
                 | Code::InvalidFields
                 | Code::InvalidDraft
                 | Code::InvalidReceipt
+                | Code::InvalidReplacement
                 | Code::NeedsConfirmation
         );
         assert_eq!(!it.errors.is_empty(), has_errors, "{code:?}");
@@ -811,6 +813,9 @@ fn bodies() -> Vec<(Request, Value)> {
         body["correction"] = correction;
         (Request::SaveNote, body)
     }));
+    let mut body = example(Request::CheckReplacement)["body"].clone();
+    body["note"] = json!({ "issued": "01980000-0000-7000-a000-00000000000c" });
+    all.push((Request::CheckReplacement, body));
     // The person only writes what was received of each document.
     let mut body = example(Request::CheckReceipt)["body"].clone();
     body["payments"] = json!([{ "mechanism": "TB", "amount": null, "date": "2026-12-28" }]);
@@ -856,7 +861,7 @@ fn unknown_fields_are_refused_in_every_body() {
         },
         |place, problem| {
             // After the only name that a choice can have, it isn't what it expected in JSON.
-            let is_choice = ["/correction", "/change"]
+            let is_choice = ["/correction", "/change", "/note"]
                 .iter()
                 .any(|it| place.ends_with(it));
             let pointer = &problem.errors[0].pointer;
@@ -1104,6 +1109,8 @@ fn a_warning_has_the_same_name_in_both_lists() {
         (Warning::ClockBehind, FieldCode::ClockBehind),
         (Warning::UnusualVatRate, FieldCode::UnusualVatRate),
         (Warning::RepeatedReceipt, FieldCode::RepeatedReceipt),
+        (Warning::SaleStands, FieldCode::SaleStands),
+        (Warning::CentsDiffer, FieldCode::CentsDiffer),
     ] {
         assert_eq!(json!(warning), json!(code));
     }
@@ -1211,8 +1218,12 @@ fn only_issuing_waits_for_a_signature() {
             Code::KeyNotProved,
         ] {
             let signs = request.spec().errors.contains(&code);
-            let issues = matches!(request, Request::IssueDraft | Request::IssueReceipt);
-            assert_eq!(signs, issues, "{request:?}");
+            let issuing = [
+                Request::IssueDraft,
+                Request::IssueReceipt,
+                Request::IssueReplacement,
+            ];
+            assert_eq!(signs, issuing.contains(request), "{request:?}");
         }
     }
 }
@@ -1462,6 +1473,46 @@ fn what_was_received_and_withheld_is_what_was_settled() {
         assert_eq!(decimal(&totals["withheld"]), sum(&receipt["withholdings"]));
     }
     assert_eq!(checked["answer"]["totals"], issued["answer"]["totals"]);
+}
+
+/// The new invoice has what the note took and when it was delivered, and says which one it replaces (Ofício-Circulado
+/// n.º 25131/2026, points 65 and 66). Only the customer is another one.
+#[test]
+fn an_invoice_in_the_place_of_another_only_changes_the_customer() {
+    let [checked, issued] = [Request::CheckReplacement, Request::IssueReplacement].map(example);
+    assert_eq!(issued["body"]["content"], checked["body"]);
+    let fingerprint = &checked["answer"]["fingerprint"];
+    assert_eq!(&issued["body"]["fingerprint"], fingerprint);
+    let [note, invoice] = ["note", "invoice"].map(|it| &issued["answer"][it]);
+    assert_eq!(issued["answer"]["id"], invoice["id"]);
+    assert_eq!([&note["kind"], &invoice["kind"]], ["NC", "FT"]);
+    assert_eq!(note["corrects"]["id"], checked["body"]["invoice_id"]);
+    assert_eq!(invoice["replaces"]["id"], checked["body"]["invoice_id"]);
+    assert_eq!(note["totals"], invoice["totals"]);
+    assert_eq!(checked["answer"]["invoice"], invoice["totals"]);
+    assert_eq!(checked["answer"]["note"], note["totals"]);
+    assert_ne!(note["customer"], invoice["customer"]);
+    let lines = ["note", "invoice"].map(|it| {
+        let mut lines = issued["answer"][it]["lines"].clone();
+        for line in lines.as_array_mut().unwrap() {
+            line["corrects_line"] = Value::Null;
+            line["units_returned"] = Value::Null;
+        }
+        lines
+    });
+    assert_eq!(lines[0], lines[1]);
+    // Before today, which is the date of the two documents.
+    let delivered = invoice["lines"][0]["tax_point_date"].as_str().unwrap();
+    assert!(delivered < invoice["date"].as_str().unwrap());
+}
+
+/// The receipt is true, so nobody is told to cancel it, nor to leave the sale without an invoice.
+#[test]
+fn whoever_was_paid_is_not_told_to_cancel_the_receipt() {
+    let detail = FieldCode::ReceiptsStay.detail(None);
+    assert!(detail.contains("Não anule um recibo"));
+    assert!(detail.contains("nem credite a fatura sem passar a nova"));
+    assert!(detail.ends_with("Fale com o contabilista."));
 }
 
 /// Every object in the examples that has this field, wherever it is.

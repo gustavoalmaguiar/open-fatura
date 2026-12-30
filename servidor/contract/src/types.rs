@@ -1052,6 +1052,19 @@ pub enum Warning {
     /// the same document, the same amount in its line and the same date in some payment. Without payments,
     /// it's the date of the receipt. Asking again with the same identifier never gives this.
     RepeatedReceipt,
+    /// Only when an invoice takes the place of one that was already credited: the customer still has what was sold.
+    SaleStands,
+    /// Only when an invoice takes the place of another that had notes before: it isn't the same to the cent as the
+    /// credit note, which also has what those rounded. The new one has what was left in the lines.
+    CentsDiffer,
+    /// Only when an invoice takes the place of another that had credit notes before the last one. They still count, so it
+    /// is less than the wrong one. If one of them only undid the invoice, it goes in `undone_notes` instead.
+    LessThanInvoice,
+    /// Only when an invoice takes the place of another, and a note in `undone_notes` says that units came back. The new one
+    /// charges them again.
+    UnitsNotReturned,
+    /// Only when an invoice takes the place of another whose VAT was corrected after a note in `undone_notes`.
+    VatCorrectedSince,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1222,6 +1235,10 @@ pub struct Document {
     pub customer: DocumentCustomer,
     /// What a note corrects. `null` in an invoice.
     pub corrects: Option<DocumentCorrection>,
+    /// The invoice that was wrong, in the one that was issued in its place. The PDF says it too.
+    pub replaces: Option<ReplacedInvoice>,
+    /// The invoice that is in the place of this one, if it still counts.
+    pub replaced_by: Option<DocumentReference>,
     pub lines: Vec<DocumentLine>,
     pub totals: Totals,
     /// What is still to be received, as in `OutstandingDocument`: zero in an invoice that was paid or fully
@@ -1354,6 +1371,156 @@ pub struct CancelDocument {
     pub original_recovered: bool,
     /// The warnings that the person saw and accepted.
     pub confirmed: Vec<Warning>,
+}
+
+// An invoice in the place of another
+
+/// The new invoice has the same lines, with the same date of delivery, for the right customer. Only the customer
+/// changes: a wrong date or description still can't be corrected here, and the screen says so.
+///
+/// This way is only for when the customer kept the original, so it can't be cancelled. The AT accepts it for
+/// now, until Directive (EU) 2025/516 is in place, and says no date (Ofício-Circulado n.º 25131/2026, points 65
+/// and 66).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ReplacementContent {
+    /// The one that is wrong.
+    pub invoice_id: Uuid,
+    /// Of the new invoice. The screen suggests the one of the wrong invoice, if it's still open.
+    pub series_id: Uuid,
+    /// The right one.
+    pub customer: CustomerChoice,
+    pub note: ReplacementNote,
+    /// The ones of `earlier_notes` that only undid the wrong invoice. The sale is what it was before them. The program can't
+    /// know, so the screen asks about each one. The others were a return or a lower price.
+    pub undone_notes: Vec<Uuid>,
+}
+
+/// The credit note for everything that is left of the wrong invoice. It always comes first (point 65). The AT only speaks
+/// of one note for the whole invoice, and that several can do it between them is our reading.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ReplacementNote {
+    /// The two are issued together, or none is.
+    New(ReplacementNewNote),
+    /// Someone already issued it, and the sale has no invoice. Its identifier.
+    Issued(Uuid),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ReplacementNewNote {
+    /// The screen chooses it, as it chooses the one of the new invoice, and never changes it.
+    pub id: Uuid,
+    pub series_id: Uuid,
+    /// Up to 50 characters, such as "Faltava o NIF do cliente". The customer reads it.
+    pub reason: String,
+}
+
+/// What would be issued now. Nothing is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReplacementCheck {
+    /// Of the two documents that would be issued. It changes with the invoice, its notes, the record of the
+    /// customer and the day.
+    pub fingerprint: String,
+    /// Of both documents. It's always today, and each line keeps its own date of delivery.
+    pub date: Day,
+    /// Everything that keeps them from being issued.
+    pub problems: Vec<FieldProblem>,
+    /// What is allowed, but may be a mistake. The ones to confirm are here too, with their place.
+    pub warnings: Vec<FieldProblem>,
+    /// The ones that whoever issues has to confirm.
+    pub to_confirm: Vec<Warning>,
+    /// The credit notes over the wrong invoice before the one that took the rest, from the first to the last. They may
+    /// have been real, or may have only undone the invoice.
+    pub earlier_notes: Vec<EarlierNote>,
+    /// Of the new invoice, copied from the wrong one, with the units that didn't come back. Empty while they can't be
+    /// worked out.
+    pub lines: Vec<ReplacementLine>,
+    /// Of the credit note, also when it was already issued. `null` while they can't be calculated.
+    pub note: Option<Totals>,
+    /// Of the new invoice. They are the ones of the note, except for `cents_differ`.
+    pub invoice: Option<Totals>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReplacementLine {
+    pub description: String,
+    pub unit: String,
+    pub quantity: Decimal,
+    /// Without VAT.
+    pub unit_price: Decimal,
+    pub discount_percent: Decimal,
+    pub tax_region: String,
+    pub vat_category: VatCategory,
+    pub vat_percent: Decimal,
+    pub exemption_code: Option<String>,
+    /// When the goods were delivered or the service was done, as in the wrong invoice. The new one has to say it
+    /// (point 66).
+    pub tax_point_date: Day,
+    /// As in `LineAmounts`.
+    pub net: Decimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct IssueReplacement {
+    pub content: ReplacementContent,
+    /// Of what the person saw.
+    pub fingerprint: String,
+    /// The warnings that the person saw and accepted.
+    pub confirmed: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct IssuedReplacement {
+    /// Of the new invoice, the one that the screen chose.
+    pub id: Uuid,
+    /// To send to the customer of the wrong invoice.
+    pub note: Document,
+    /// To send to the right customer.
+    pub invoice: Document,
+}
+
+/// What the screen shows of a note when it asks if it was real.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EarlierNote {
+    pub id: Uuid,
+    /// Such as `NC A/3`.
+    pub document_number: String,
+    pub date: Day,
+    /// The total, with VAT.
+    pub gross: Decimal,
+    /// What someone wrote in it. It can have personal data, so it's only for whoever can see the note.
+    pub reason: String,
+    /// What it says that came back. If it's in `undone_notes`, the screen asks if it really didn't.
+    pub returned: Vec<ReturnedUnits>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReturnedUnits {
+    pub description: String,
+    pub unit: String,
+    pub quantity: Decimal,
+}
+
+/// The invoice that was wrong.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReplacedInvoice {
+    pub id: Uuid,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+    pub date: Day,
 }
 
 // Receipts

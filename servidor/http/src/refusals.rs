@@ -93,6 +93,10 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::HasCorrections => invalid_field("", FieldCode::HasNotes),
         IssueError::HasReceipts => invalid_field("", FieldCode::HasReceipts),
         IssueError::HasLaterNotes => invalid_field("", FieldCode::HasLaterNotes),
+        IssueError::HasReplacement(number) => {
+            let problem = contract::FieldProblem::in_field("", FieldCode::HasReplacement);
+            invalid_fields(vec![problem.with_value(&number)])
+        }
         // Only exporting gives these.
         IssueError::InvalidPeriod => Code::InvalidPeriod.into(),
         IssueError::NothingToExport => Code::NothingToExport.into(),
@@ -249,7 +253,12 @@ pub(crate) fn confirmed(warnings: &[contract::Warning]) -> Vec<DocumentWarning> 
         contract::Warning::ClockBehind => Some(DocumentWarning::ClockBehind),
         contract::Warning::UnusualVatRate => Some(DocumentWarning::UnusualVatRate),
         contract::Warning::FromACopy => Some(DocumentWarning::FromACopy),
-        contract::Warning::RepeatedReceipt => None,
+        contract::Warning::RepeatedReceipt
+        | contract::Warning::SaleStands
+        | contract::Warning::CentsDiffer
+        | contract::Warning::LessThanInvoice
+        | contract::Warning::UnitsNotReturned
+        | contract::Warning::VatCorrectedSince => None,
     };
     warnings.iter().filter_map(warning).collect()
 }
@@ -309,6 +318,18 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::OtherDraft => FieldCode::OtherDraft,
         ProblemCode::TooLittle => FieldCode::TooLittle,
         ProblemCode::DebitNotesStay => FieldCode::DebitNotesStay,
+        ProblemCode::ReceiptsStay => FieldCode::ReceiptsStay,
+        ProblemCode::SameCustomer => FieldCode::SameCustomer,
+        ProblemCode::ValueWithoutUnits => FieldCode::ValueWithoutUnits,
+        ProblemCode::DebitNotesOfOther => FieldCode::DebitNotesOfOther,
+        ProblemCode::NotTheLastNote => FieldCode::NotTheLastNote,
+        ProblemCode::NoteInFuture => FieldCode::NoteInFuture,
+        ProblemCode::SaleStands => FieldCode::SaleStands,
+        ProblemCode::CentsDiffer => FieldCode::CentsDiffer,
+        ProblemCode::LessThanInvoice => FieldCode::LessThanInvoice,
+        ProblemCode::UnitsNotReturned => FieldCode::UnitsNotReturned,
+        ProblemCode::VatCorrectedSince => FieldCode::VatCorrectedSince,
+        ProblemCode::NotTheSameAmount => FieldCode::NotTheSameAmount,
         ProblemCode::BaseMoves => FieldCode::BaseMoves,
         ProblemCode::VatDoesNotFit => FieldCode::VatDoesNotFit,
         ProblemCode::DateTooOld => FieldCode::DateTooOld,
@@ -348,6 +369,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
             Why::DebitedBefore => FieldCode::DebitedBefore,
             Why::BeforeOtherNotes => FieldCode::BeforeOtherNotes,
             Why::VatInPrice => FieldCode::VatInPrice,
+            Why::Replaced => FieldCode::Replaced,
         },
     }
 }

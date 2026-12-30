@@ -96,6 +96,12 @@ codes! {
     /// There is no empty file, or someone could send it to the AT. A company that issued nothing says so in another
     /// way (Decreto-Lei n.º 198/2012, article 3(9)).
     NothingToExport 409 "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
+    /// Someone already made another invoice in the place of this one, or this identifier was used for something
+    /// else. Read the wrong invoice again: `replaced_by` says which one it is. It's only a refusal if what was sent
+    /// isn't the same.
+    AlreadyReplaced 409 "Já saiu uma fatura no lugar desta. Abra-a antes de continuar.",
+    /// What the check showed isn't what would be issued now. Check again and show it.
+    ReplacementChanged 409 "Alguma coisa mudou desde que reviu: a fatura, as notas, a ficha do cliente ou o dia. Nada foi emitido. Reveja antes de continuar.",
     /// It doesn't come back.
     DraftDeleted 410 "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
     /// It's a document now, with the same identifier.
@@ -108,6 +114,8 @@ codes! {
     InvalidDraft 422 "O rascunho ainda não pode ser emitido. Corrija os campos assinalados.",
     /// `errors` has all of them.
     InvalidReceipt 422 "O recibo ainda não pode ser emitido. Corrija os campos assinalados.",
+    /// `errors` has all of them. Neither the credit note nor the new invoice was issued.
+    InvalidReplacement 422 "A fatura nova ainda não pode ser emitida, e nada saiu. Corrija os campos assinalados.",
     /// `errors` has all of them.
     InvalidFields 422 "Há campos por corrigir.",
     /// It doesn't exist, or hasn't started yet.
@@ -280,13 +288,50 @@ field_codes! {
     HasReceipts "Este documento tem recibos. Anule primeiro os recibos. Se foi uma devolução ou um desconto, não o anule: faça uma nota de crédito.",
     /// Someone has to say that the customer doesn't have it (AT, frequently asked question 2764). What to
     /// do with a file is our choice (docs/duvidas-at.md, 5.13).
-    OriginalNotRecovered "Confirme que o cliente não ficou com o original. Se o tem em papel, peça-lho. Se o recebeu por email, peça-lhe que o apague. Se não conseguir, fale com o contabilista antes de fazer outra coisa.",
+    OriginalNotRecovered "Confirme que o cliente não ficou com o original. Se o tem em papel, peça-lho. Se o recebeu por email, peça-lhe que o apague. Se não conseguir, não anule. Se é uma fatura com os dados do cliente errados, escolha \"Creditar tudo e faturar de novo\". Nos outros casos, fale com o contabilista antes de fazer outra coisa.",
     /// The person saw that nobody had it. Read the document again, and ask where the original is.
     OriginalWasPrinted "Nada foi anulado. Entretanto, alguém descarregou o original. Confirme que o cliente não ficou com ele antes de anular.",
     /// Of an invoice, before its credit and debit notes (Despacho n.º 8632/2014, 3.3.8).
     HasNotes "Este documento tem notas de crédito ou de débito. Só se anula depois delas, e só se também foram um engano. Se a venda existiu, corrija o resto com outra nota.",
     /// Of a note, before the ones after it that count with it. Our choice (docs/duvidas-at.md, 7.15).
     HasLaterNotes "Há notas mais recentes sobre a mesma fatura que contam com esta. Anule-as primeiro, da última para a primeira.",
+    /// Of a credit note, while the invoice that came after it still counts. Without the note, the sale would have
+    /// two invoices.
+    HasReplacement "A fatura {}, que saiu no lugar da errada, conta com o que esta nota levou. Só se anula depois dessa.",
+    // Only when another invoice takes the place of a wrong one.
+    /// The program can't move what was paid to the new invoice yet. The receipt is true, so nobody is told to cancel
+    /// it, nor to credit the invoice and stay without one.
+    ReceiptsStay "Esta fatura já tem recibos, e o programa ainda não sabe passar o que foi pago para a fatura nova. Não anule um recibo do que recebeu, nem credite a fatura sem passar a nova. Fale com o contabilista.",
+    /// `value` is the number of the one that is in its place.
+    Replaced "Esta fatura já tem outra no lugar dela, a {}. Se essa também tiver um erro, corrija essa.",
+    /// Nothing of what the invoice says about the customer would change.
+    SameCustomer "A fatura nova ficava com os mesmos dados do cliente. Corrija a ficha ou escolha outra. O valor, a data e a descrição ainda não se podem mudar aqui.",
+    /// Units came back for less than they cost, and what is left isn't of any unit.
+    ValueWithoutUnits "Há unidades devolvidas por menos do que custaram, e a fatura nova não pode levar só essa diferença. Fale com o contabilista.",
+    /// `value` has the numbers of the debit notes. They would stay with the wrong customer.
+    DebitNotesOfOther "Esta fatura tem notas de débito, que ficavam em nome do cliente errado: {}. O programa ainda não sabe passá-las para a fatura nova. Fale com o contabilista.",
+    /// The credit note that was chosen isn't the one that took everything that was left.
+    NotTheLastNote "Esta não é a nota que creditou o que restava da fatura. Escolha a última.",
+    /// `value` is the date of the credit note. The new invoice can't be before it.
+    NoteInFuture "A nota de crédito é de {}, que ainda não chegou, e a fatura nova não pode ser anterior. Emita-a nesse dia.",
+    /// Someone has to confirm it. The program can't know why the invoice was credited.
+    SaleStands "Confirme que a venda aconteceu e se mantém. Se o cliente devolveu tudo ou desistiu, não há fatura nova.",
+    /// Someone has to confirm it. `value` is the largest difference: in the amount without VAT, in the VAT or in the
+    /// total, which can be the same. The notes before this one were already
+    /// rounded, and the last one takes what is left. It has no limit, because the new invoice is right.
+    CentsDiffer "A fatura nova e a nota de crédito diferem em {} euros, na base, no IVA ou no total, pelos arredondamentos das notas anteriores. As linhas são as mesmas.",
+    /// Someone has to confirm it. `value` is how much less it is, without VAT. The credit notes before the last one still
+    /// count, unless they are in `undone_notes`, and then the sale is what it was before them.
+    LessThanInvoice "A fatura nova tem menos {} euros, sem IVA, do que a errada, porque conta com as notas de crédito que já tinham saído. Confirme que foram devoluções ou descontos verdadeiros. Se alguma só serviu para desfazer a fatura, escolha-a, e a venda volta a ficar inteira.",
+    /// Someone has to confirm it, for each note in `undone_notes` that says that units came back. `value` is its number.
+    UnitsNotReturned "A nota {} diz que o cliente devolveu unidades, e a fatura nova volta a cobrá-las. Confirme que elas não voltaram mesmo.",
+    /// Someone has to confirm it. The VAT was corrected after a note that only undid the invoice, and the new one has the
+    /// right rate in all of it. There is one for each rate that changed. `value` has the rate that it had, the one that it
+    /// has now and how much the VAT differs, as in `6 23 6.80`.
+    VatCorrectedSince "O IVA foi corrigido {} depois de uma nota que só servia para corrigir a fatura. A fatura nova leva a taxa certa em tudo, e por isso o IVA não é o que essa nota tirou.",
+    /// The new invoice isn't what was left in the lines of the wrong one, by more than two cents at some rate. That isn't
+    /// rounding, so nobody can confirm it.
+    NotTheSameAmount "A fatura nova não dava o que resta nas linhas da fatura errada, e nada saiu. Fale com quem gere o programa.",
     // Only in credit and debit notes.
     /// Only a warning, in a note for everything that is left. `value` has the numbers of the debit notes, which it doesn't take
     /// (docs/duvidas-at.md, 7.3).
@@ -328,7 +373,15 @@ impl FieldCode {
                 | Self::DoesNotAddUp
                 | Self::MoreThanOutstanding
                 | Self::BeforeDocument
+                | Self::NoteInFuture
                 | Self::DebitNotesStay
+                | Self::HasReplacement
+                | Self::Replaced
+                | Self::CentsDiffer
+                | Self::LessThanInvoice
+                | Self::UnitsNotReturned
+                | Self::VatCorrectedSince
+                | Self::DebitNotesOfOther
                 | Self::BaseMoves
                 | Self::VatDoesNotFit
                 | Self::UnusualVatRate
@@ -346,11 +399,23 @@ impl FieldCode {
             // As people write amounts here. `value` stays as in the rest of the contract.
             Self::DoesNotAddUp
             | Self::MoreThanOutstanding
+            | Self::CentsDiffer
+            | Self::LessThanInvoice
             | Self::BaseMoves
             | Self::VatDoesNotFit => self.text().replace("{}", &value.replace('.', ",")),
             Self::UnusualVatRate => self.text().replace("{}", &usual(value)),
+            Self::VatCorrectedSince => self.text().replace("{}", &corrected(value)),
             _ => self.text().replace("{}", value),
         }
+    }
+}
+
+/// The rates and the amount in `6 23 6.80`, as people write them.
+fn corrected(value: &str) -> String {
+    let parts: Vec<_> = value.split(' ').map(|it| it.replace('.', ",")).collect();
+    match &parts[..] {
+        [before, now, vat] => format!("de {before}% para {now}%, uma diferença de {vat} euros,"),
+        _ => value.into(),
     }
 }
 
@@ -415,9 +480,10 @@ pub struct FieldProblem {
     pub field: Option<String>,
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
-    /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`,
-    /// the numbers of the notes in `debit_notes_stay`, how much in `base_moves` and `vat_does_not_fit`,
-    /// what would go in the field in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+    /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, how much in `base_moves`,
+    /// `vat_does_not_fit`, `cents_differ` and `less_than_invoice`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
+    /// numbers of the notes in `debit_notes_stay` and `debit_notes_of_other`, what would go in the field in
+    /// `unusual_vat_rate` and the date of the document in `before_document` and `note_in_future`. In `locked_nif` and `locked_name`, the
     /// characters that the PDF can't write, if any: the text doesn't say them.
     pub value: Option<String>,
     /// In Portuguese.

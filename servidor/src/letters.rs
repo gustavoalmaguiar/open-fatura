@@ -48,7 +48,8 @@ pub fn is_hidden(character: char) -> bool {
 ///
 /// A note copies the customer and the unit from its invoice, which may be from before this rule. It
 /// can't change them, so they aren't looked at, or that invoice could never be corrected. It also starts
-/// with the descriptions of the invoice, which are in `copied`.
+/// with the descriptions of the invoice, which are in `copied`. An invoice in the place of another copies the lines, and
+/// only the customer is new.
 pub(crate) fn unprintable(document: &Document, copied: &[String]) -> String {
     let own_texts = [
         &document.issuer_name,
@@ -75,7 +76,7 @@ pub(crate) fn unprintable(document: &Document, copied: &[String]) -> String {
             &line.corrects_document_number,
             &line.correction_reason,
         ];
-        let unit = (!copies).then_some(&line.unit);
+        let unit = (!copies && document.replaces_document_id.is_none()).then_some(&line.unit);
         let sometimes = sometimes.into_iter().flatten();
         [&line.tax_region]
             .into_iter()
@@ -112,11 +113,12 @@ pub(crate) fn blank_field(document: &Document, copied: &[String]) -> Option<&'st
         ("City", &document.customer_city),
         ("PostalCode", &document.customer_postal_code),
     ];
+    let new_unit = is_sale && document.replaces_document_id.is_none();
     let lines = document.lines.iter().flat_map(|line| {
         let description = Some(&line.description).filter(|it| !copied.contains(it));
         [
             ("Description", description),
-            ("UnitOfMeasure", is_sale.then_some(&line.unit)),
+            ("UnitOfMeasure", new_unit.then_some(&line.unit)),
             ("Reason", line.correction_reason.as_ref()),
         ]
     });
