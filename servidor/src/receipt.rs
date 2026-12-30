@@ -1715,8 +1715,12 @@ impl Issuer {
         Ok(shown)
     }
 
-    /// Signs and saves a receipt that was already examined, in a transaction that someone else ends. Whoever calls it
-    /// holds its documents and its series.
+    /// Signs and saves a receipt that was already examined, in a transaction that someone else ends.
+    ///
+    /// Whoever calls it did the rest in this same transaction: held the documents and then the series, examined it only
+    /// after that, and compared what someone saw. Afterwards it reads what was saved, with [`just_saved`]. After an error,
+    /// the whole transaction goes: a savepoint doesn't work, because the lines have to be from the same (sub)transaction as
+    /// the receipt.
     pub(crate) async fn save_receipt(
         &self,
         tx: &mut PgConnection,
@@ -1801,8 +1805,13 @@ impl Issuer {
         }
     }
 
-    /// The same, in a transaction of the same company that someone else ends. If the receipt was changed, that is what it
-    /// gives, and nothing was done.
+    /// The same, in a transaction of the same company that someone else ends, by whoever is signed in there. `session` isn't
+    /// used.
+    ///
+    /// It holds the documents of the receipt, so whoever needs a series only locks it afterwards. If it was already
+    /// cancelled, it gives that cancellation, whatever its reason. If the receipt was changed, or its key isn't here, that is
+    /// what it gives, and this call did nothing. [`refuse_to_save`] saves the transaction, so whoever already did something
+    /// else in it has to undo it all before, and refuse in a new one.
     pub(crate) async fn cancel_receipt_in(
         &self,
         tx: &mut PgConnection,

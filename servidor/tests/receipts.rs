@@ -1158,6 +1158,64 @@ async fn only_an_administrator_cancels_a_receipt() {
     assert_eq!(it.verify().await, Vec::<String>::new());
 }
 
+/// Nobody corrects what someone changed by cancelling it.
+#[tokio::test]
+async fn a_changed_receipt_is_not_cancelled() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    it.tamper("update receipts set customer_name = 'Outro'")
+        .await;
+    let result = it.cancel(&receipt).await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    assert_eq!(it.count("receipt_cancellations").await, 0);
+    assert!(it.it.is_stopped().await);
+}
+
+#[tokio::test]
+async fn a_stopped_company_does_not_cancel_a_receipt() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let before = it.receive(&invoice, "1").await;
+    let receipt = it.receive(&invoice, "2").await;
+    let cancellation = it.cancel(&before).await.unwrap();
+    let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
+    it.it.company.run(&mut it.it.app, stop).await.unwrap();
+    let result = it.cancel(&receipt).await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    // What was already done can still be seen.
+    assert_eq!(it.cancel(&before).await.unwrap(), cancellation);
+}
+
+/// Otherwise nobody could tell that it's not the program that is wrong about the time.
+#[tokio::test]
+async fn a_clock_that_is_behind_is_confirmed_before_cancelling_a_receipt() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    it.tamper("update series set last_saved_at = now() + interval '1 hour' where kind = 'RG'")
+        .await;
+    let result = it.cancel(&receipt).await;
+    let asks = matches!(
+        &result,
+        Err(IssueError::NeedsConfirmation { warnings, .. }) if *warnings == [Warning::ClockBehind]
+    );
+    assert!(asks, "{result:?}");
+    let company = it.it.company.clone();
+    let request = CancelReceiptRequest {
+        confirmed: &[Warning::ClockBehind],
+        ..it.cancel_request(receipt.id, &company.chefe)
+    };
+    it.it.issuer.cancel_receipt(request).await.unwrap();
+    let logged = format!(
+        "select count(*) from audit_log where user_code = 'chefe'
+             and action = 'confirmed a clock that is behind' and details ->> 'document_id' = '{}'",
+        receipt.id
+    );
+    let app = &mut it.it.app;
+    assert_eq!(company.get::<i64>(app, &logged).await, 1);
+}
+
 /// Otherwise it could be saved after another request read the clock, and that one would say that the clock is
 /// behind. The same for whoever has the receipt.
 #[tokio::test(flavor = "multi_thread")]
