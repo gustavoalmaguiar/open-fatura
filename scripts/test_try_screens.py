@@ -1,10 +1,12 @@
 #!/usr/bin/env -S python3 -I
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests of how try-screens.py chooses where the server listens. Nothing starts."""
+"""Tests of how try-screens.py chooses where the server listens, and of how it deletes what it made. Nothing starts."""
 
 import importlib.util
 import socket
+import subprocess
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -22,6 +24,23 @@ def listening(test, port=0):
     it.bind(("127.0.0.1", port))
     it.listen()
     return it.getsockname()[1]
+
+
+class Folder(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "only a Mac has these rules")
+    def test_what_a_browser_makes_for_a_person_is_deleted_with_the_rest(self):
+        folder = Path(tempfile.mkdtemp(dir="/tmp"))
+        # As the one of the server.
+        door = socket.socket(socket.AF_UNIX)
+        self.addCleanup(door.close)
+        door.bind(str(folder / "door"))
+        library = folder / "firefox" / "Library"
+        library.mkdir(parents=True)
+        subprocess.run(["chmod", "+a", "group:everyone deny delete", library], check=True)
+        with self.assertRaises(PermissionError):
+            library.rmdir()
+        screens.delete(folder)
+        self.assertFalse(folder.exists())
 
 
 class Port(unittest.TestCase):

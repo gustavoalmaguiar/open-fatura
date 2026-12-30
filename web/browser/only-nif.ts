@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import type { Customer } from '../src/contract/types.ts'
-import { close, companies, home, lineOf, login, password, Someone, type Company } from './place.ts'
+import { close, companies, type Company, home, lineOf, login, password, Someone, TAB } from './place.ts'
 
 after(close)
 
@@ -241,7 +241,7 @@ test('the page never says that nobody was chosen while it asks if the number is 
   await option(someone, /^Particular/).click()
   const right = page.getByRole('button', { name: 'Está certo: usar o NIF 123 456 788' })
   await right.waitFor()
-  await field(someone).press('Tab')
+  await field(someone).press(TAB)
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Corrigir o número')
   // The invoice still has who was there before, and the bar would say that name.
   await page.locator('.bar').getByText('NIF por confirmar').waitFor()

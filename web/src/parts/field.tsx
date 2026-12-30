@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useId, useState, type ComponentProps, type ReactNode } from 'react'
+import { selectsWhole } from './focus.ts'
 import { t } from '../texts/index.ts'
 
 type Props = Omit<ComponentProps<'input'>, 'onChange' | 'value'> & {
@@ -23,6 +24,8 @@ export function Field({ label, value, onChange, hint, error, suffix, className, 
       <div className="around">
         <input
           {...input}
+          // An amount is written again, and a date or a NIF is corrected in the middle.
+          {...(input.inputMode === 'decimal' && selectsWhole)}
           id={id}
           className="input"
           value={value}

@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { afterEach } from 'node:test'
 import type { Document, Draft, Receipt, ReceiptCheck, Withholding } from '../src/contract/types.ts'
-import { chromium, type Browser, type BrowserContext, type Page, type Route } from 'playwright-core'
+import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page, type Route } from 'playwright-core'
 import { claims, NOBODY_KNOWS, refusal, unissued, watch, type Memory } from './claims.ts'
 
 const given = process.env.OPEN_FATURA_TRY
@@ -43,15 +43,36 @@ const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.mi
 const browsers = new Map<number, Browser>()
 const USUAL = 16
 
+/** The Chrome of the machine, but never with the profile of whoever uses it. `webkit` and `firefox` are the ones that Playwright brings. */
+export const BROWSER = process.env.OPEN_FATURA_BROWSER ?? 'chrome'
+/** In a Mac, WebKit only stops at the buttons with this one, unless the person changes it in the settings. */
+export const TAB = BROWSER === 'webkit' ? 'Alt+Tab' : 'Tab'
+/** Why a journey with bigger letters doesn't run, or `false`: nothing from outside changes their size in WebKit. */
+export const noLetters = (letters: number): string | false => BROWSER === 'webkit' && letters !== USUAL && 'the size of the letters can not be asked for in this browser'
+/** Whether a journey can see what was copied. Firefox lets nobody read it, and copies the same. */
+export async function readsCopies(context: BrowserContext): Promise<boolean> {
+  if (BROWSER === 'firefox') return false
+  await context.grantPermissions(BROWSER === 'webkit' ? ['clipboard-read'] : ['clipboard-read', 'clipboard-write'])
+  return true
+}
+function launch(letters: number): Promise<Browser> {
+  if (BROWSER === 'firefox') {
+    // In a Mac it also looks in the folder of whoever uses the machine, whatever the profile. This one is of these programs, and goes with them.
+    const home = join(folder, 'firefox')
+    mkdirSync(home, { recursive: true })
+    return firefox.launch({ headless: true, env: { ...process.env, CFFIXED_USER_HOME: home }, firefoxUserPrefs: { 'font.size.variable.x-western': letters } })
+  }
+  if (BROWSER === 'webkit') {
+    assert.equal(letters, USUAL, 'nothing here changes the size of the letters of WebKit')
+    return webkit.launch({ headless: true })
+  }
+  return chromium.launch({ channel: BROWSER, headless: true, args: letters === USUAL ? [] : [`--blink-settings=defaultFontSize=${letters}`] })
+}
+
 export async function open(letters = USUAL): Promise<Browser> {
   const known = browsers.get(letters)
   if (known) return known
-  // The Chrome of the machine, but never with the profile of whoever uses it.
-  const browser = await chromium.launch({
-    channel: process.env.OPEN_FATURA_BROWSER ?? 'chrome',
-    headless: true,
-    args: letters === USUAL ? [] : [`--blink-settings=defaultFontSize=${letters}`],
-  })
+  const browser = await launch(letters)
   browsers.set(letters, browser)
   return browser
 }
@@ -101,13 +122,16 @@ export class Someone {
     const context = await (await open(letters)).newContext({
       viewport: isPhone ? { width: 375, height: 667 } : { width: 1280, height: 800 },
       hasTouch: isPhone,
-      isMobile: isPhone,
+      // Firefox doesn't have it: there, a phone is only a small screen that can be touched.
+      ...(BROWSER !== 'firefox' && { isMobile: isPhone }),
       deviceScaleFactor: isPhone ? 2 : 1,
       colorScheme: look,
       locale: 'pt-PT',
       // Without movement, so that a picture is never of the middle of something.
       reducedMotion: 'reduce',
       acceptDownloads: true,
+      // With `--https`, the certificate is made here and nobody signs it.
+      ignoreHTTPSErrors: address.startsWith('https:'),
     })
     // In each frame that the page draws, whatever the journey is about. It goes to the errors, which end the journey.
     await context.addInitScript(() => {
@@ -120,6 +144,7 @@ export class Someone {
       }
       requestAnimationFrame(look)
     })
+    await context.addInitScript(axe)
     // Here, and not in the browser, where nothing can stay.
     let asked: string[] = []
     const memory: Memory = { askedBefore: async () => asked, stillAsked: async (all) => void (asked = all) }
@@ -275,16 +300,13 @@ export class Someone {
       assert.deepEqual(await this.#outside(), [], `${name}, with 320 px`)
       await page.setViewportSize(size)
     }
-    // `eval` in the page is what the policy refuses, and this one is of the test.
-    const session = await this.context.newCDPSession(page)
-    await session.send('Runtime.evaluate', { expression: axe })
-    const { result } = await session.send('Runtime.evaluate', {
-      expression: `axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] })
-        .then((it) => JSON.stringify(it.violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.target + ' ' + n.failureSummary).join(' | '))))`,
-      awaitPromise: true,
-      returnByValue: true,
+    // With what comes from outside the page, as `eval` in it is what the policy refuses.
+    const violations = await page.evaluate(async () => {
+      const { axe } = globalThis as unknown as { axe: { run: (it: Document, how: { runOnly: string[] }) => Promise<{ violations: { id: string; nodes: { target: unknown; failureSummary?: string }[] }[] }> } }
+      const found = await axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] })
+      return found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(' | ')}`)
     })
-    assert.deepEqual(JSON.parse(result.value as string), [], name)
+    assert.deepEqual(violations, [], name)
     if (!pictures) return
     mkdirSync(pictures, { recursive: true })
     const { width } = page.viewportSize() ?? { width: 0 }
@@ -299,6 +321,8 @@ export class Someone {
       localStorage.length, sessionStorage.length, (await indexedDB.databases()).length, (await caches.keys()).length, document.cookie,
     ])
     assert.deepEqual(kept, [0, 0, 0, 0, ''])
+    // The page can still be reading something through one of the journey, and from here on nobody is there to be answered.
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await this.context.close()
     assert.deepEqual(errors, [])
   }
@@ -431,4 +455,30 @@ export async function stopsAfter({ page, company }: Someone, path: string, isThe
     const response = await route.fetch()
     await route.fulfill({ response, json: { ...(await response.json()), stopped: asked > 0 } })
   })
+}
+
+/** Goes through the page with the keyboard, and says what stays below a bar (WCAG 2.2, 2.4.11). */
+export async function hiddenByBars({ page }: Someone): Promise<string[]> {
+  const found: string[] = []
+  await page.evaluate(() => {
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    scrollTo(0, 0)
+  })
+  for (let presses = 0; presses < 80; presses += 1) {
+    await page.keyboard.press(TAB)
+    const at = await page.evaluate(() => {
+      const it = document.activeElement
+      if (!it || it === document.body) return null
+      const mine = it.getBoundingClientRect()
+      const bars = [...document.querySelectorAll('.top, .bar')].filter((bar) => !bar.contains(it) && getComputedStyle(bar).position === 'sticky')
+      const isHidden = bars.some((bar) => {
+        const { top, bottom } = bar.getBoundingClientRect()
+        return mine.top < bottom - 1 && mine.bottom > top + 1
+      })
+      return `${isHidden ? 'hidden: ' : ''}${it.tagName} ${it.id} ${it.textContent?.slice(0, 40)}`
+    })
+    if (at === null) break
+    if (at.startsWith('hidden')) found.push(at)
+  }
+  return found
 }

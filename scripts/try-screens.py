@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Starts everything that the screens need, with made up data, to try them in a browser.
 
-Usage: scripts/try-screens.py [--built] [--empty] [--keep] [--port N] [-- command ...]
+Usage: scripts/try-screens.py [--built] [--empty] [--keep] [--https] [--port N] [-- command ...]
        scripts/try-screens.py --only-build
 
 It makes a new Postgres, a key, three companies, their series and some invoices, all in a new folder that only you
@@ -12,6 +12,7 @@ can read, and says the address to open. Ctrl-C stops it, and deletes that folder
   --only-build  compile everything, for --built, and stop
   --empty   only one company and its series, with a code for its administrator, as in a real installation
   --keep    leave the folder there at the end, with the data and the logs
+  --https   with a certificate that nobody trusts, for a browser that only keeps the session over HTTPS, as WebKit
   --port N  where to listen. Without it, 8080 if nobody is there, or any other. With a command, any
 
 With a command after `--`, it runs that instead of waiting, with the address and the accounts in
@@ -31,9 +32,11 @@ import re
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -111,10 +114,13 @@ def wait_until(is_ready, process, log):
 class Place:
     """Everything that has to stop at the end, in the order in which it started."""
 
-    def __init__(self, port):
+    def __init__(self, port, secure_port=None):
         # Socket paths have to be short, about 100 characters.
         self.folder = Path(tempfile.mkdtemp(prefix="open-fatura-", dir="/tmp"))
-        self.address = f"http://localhost:{port}"
+        # What asks from here goes straight to the server, and a browser goes by the address.
+        self.server = f"http://localhost:{port}"
+        self.address = f"https://localhost:{secure_port}" if secure_port else self.server
+        self.secure_port = secure_port
         self.processes = []
         self.environment = {
             "PATH": os.environ["PATH"],
@@ -163,6 +169,48 @@ class Place:
         answers = self.folder / f"{name}.json"
         answers.write_text(json.dumps(content))
         return self.run(PROGRAMS / "open-fatura", name, "--from", answers, "--yes", *options)
+
+    def open_https(self):
+        """Takes HTTPS and gives the server the same without it, as what stands in front of it in a real installation."""
+        key, certificate = self.folder / "https.key", self.folder / "https.crt"
+        self.run(
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-keyout", key, "-out", certificate,
+            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+        door = socket.create_server(("127.0.0.1", self.secure_port), backlog=128)
+
+        def pass_on(source, target):
+            try:
+                while content := source.recv(65536):
+                    target.sendall(content)
+            except OSError:
+                pass
+            finally:
+                # Whoever still waits for the other half has to know that nothing else comes.
+                for end in [source, target]:
+                    try:
+                        end.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+        def serve(connection):
+            try:
+                with context.wrap_socket(connection, server_side=True) as person:
+                    with socket.create_connection(("127.0.0.1", self.port)) as server:
+                        back = threading.Thread(target=pass_on, args=(server, person), daemon=True)
+                        back.start()
+                        pass_on(person, server)
+                        back.join()
+            except OSError:
+                connection.close()
+
+        def listen():
+            while True:
+                threading.Thread(target=serve, args=(door.accept()[0],), daemon=True).start()
+
+        threading.Thread(target=listen, daemon=True).start()
 
     def create_company(self, company):
         """The address where its first administrator uses the code, its identifier, and the code."""
@@ -247,15 +295,23 @@ class Place:
                     process.wait()
         # Only what this made, and only after everything that used it ended.
         if not keep:
-            shutil.rmtree(self.folder)
+            delete(self.folder)
+
+
+def delete(folder):
+    if sys.platform == "darwin":
+        # A browser in a Mac makes the folders that every person has, such as `Library`, and they say that nobody can delete them.
+        # Only these, because a socket has no such rules, and asking is an error.
+        subprocess.run(["find", folder, "-type", "d", "-exec", "chmod", "-N", "{}", "+"], check=True)
+    shutil.rmtree(folder)
 
 
 class Person:
     """Asks what the screens ask, as in docs/contrato.md."""
 
-    def __init__(self, address, company):
+    def __init__(self, place, company):
         self.company = f"/app/companies/{company['id']}"
-        self.address = address
+        self.server, self.address = place.server, place.address
         # By hand, because Python only sends a `Secure` cookie by HTTPS. Browsers also do it to localhost.
         self.cookie = None
         # Each request says from which session it is, and the server refuses it if the cookie is of another one.
@@ -263,7 +319,7 @@ class Person:
 
     def ask(self, method, path, body=None, **headers):
         request = urllib.request.Request(
-            self.address + path,
+            self.server + path,
             method=method,
             data=None if body is None else json.dumps(body).encode(),
             headers={
@@ -360,6 +416,7 @@ def main():
     parser.add_argument("--only-build", action="store_true")
     parser.add_argument("--empty", action="store_true")
     parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--https", action="store_true")
     parser.add_argument("--port", type=int, default=0)
     options = parser.parse_args(options)
     if not options.built:
@@ -370,16 +427,20 @@ def main():
     # Whatever stops this script, it still stops the rest.
     for way_to_stop in [signal.SIGTERM, signal.SIGHUP]:
         signal.signal(way_to_stop, lambda *_: sys.exit(1))
-    place = Place(free_port(options.port, command is None))
+    # With HTTPS, the port that someone asked for is the one of the address.
+    asked = free_port(options.port, command is None)
+    place = Place(free_port(0, False), asked) if options.https else Place(asked)
     # Until something says that all went well, also when it doesn't even start.
     code = 1
     try:
         companies = place.open([COMPANY] if options.empty else [COMPANY, *OTHERS])
+        if options.https:
+            place.open_https()
         known = {"address": place.address, "folder": str(place.folder), "password": PASSWORD}
         known |= {"companies": companies, "login": None if options.empty else "rita"}
         if not options.empty:
             for company in companies:
-                person = Person(place.address, company)
+                person = Person(place, company)
                 person.join(company.pop("code"), "rita")
                 if company is companies[0]:
                     add_examples(person)

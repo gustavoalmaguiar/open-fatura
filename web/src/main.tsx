@@ -3,11 +3,16 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app.tsx'
 import { listenToEchoes } from './parts/echo.ts'
+import { focusWhatIsPressed, showWhatHasTheFocus } from './parts/browsers.ts'
+import { watchFields } from './parts/focus.ts'
 import { t } from './texts/index.ts'
 import './styles/index.css'
 
 document.documentElement.lang = t.language
 listenToEchoes()
+focusWhatIsPressed()
+showWhatHasTheFocus()
+watchFields()
 
 const root = document.getElementById('root')
 if (root) {
