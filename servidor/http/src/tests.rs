@@ -367,6 +367,15 @@ impl Got {
         content
     }
 
+    /// It did what was asked. [`Self::answers`] is also right when the server refuses, so whoever doesn't look at what it
+    /// gives asks this instead.
+    fn did(&self, request: Request) -> Value {
+        let content = self.answers(request);
+        let is_done = (200..300).contains(&self.status);
+        assert!(is_done, "{request:?} was refused: {}", content["code"]);
+        content
+    }
+
     fn refuses(&self, request: Request, code: Code) -> Problem {
         let problem: Problem = serde_json::from_value(self.answers(request)).unwrap();
         assert_eq!(problem.code, code, "{request:?}");

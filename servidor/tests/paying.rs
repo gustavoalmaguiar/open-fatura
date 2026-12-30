@@ -658,6 +658,39 @@ async fn a_changed_payment_stops_the_company() {
     drop(sale);
 }
 
+/// It's allowed, but someone has to say yes, and that stays in the log.
+#[tokio::test]
+async fn cash_in_a_large_sale_is_confirmed_and_logged() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "FR", "R").await;
+    let in_cash = Paid {
+        payments: vec![payment("NU", None)],
+        ..Paid::default()
+    };
+    let draft = Uuid::now_v7();
+    let mut sale = content(&it.company, series, in_cash);
+    // 3000.01, and then 2999.99.
+    sale.lines[0].unit_price = text("2439.03");
+    save(&it, draft, None, &sale).await.unwrap();
+    let checked = check(&it, draft).await;
+    assert_eq!(checked.to_confirm, [DocumentWarning::LargeSaleInCash]);
+    let refused = it.try_issue(draft).await;
+    assert!(
+        matches!(refused, Err(IssueError::NeedsConfirmation { .. })),
+        "{refused:?}"
+    );
+    let issued = it.try_issue_confirming(draft, &checked.to_confirm).await;
+    assert_eq!(issued.unwrap().gross, "3000.01");
+    let logged = "select count(*) from audit_log where action = 'confirmed cash in a large sale'";
+    assert_eq!(it.company.get::<i64>(&mut it.app, logged).await, 1);
+    let below = Uuid::now_v7();
+    sale.lines[0].unit_price = text("2439.02");
+    save(&it, below, None, &sale).await.unwrap();
+    assert_eq!(check(&it, below).await.to_confirm, []);
+    assert_eq!(it.try_issue(below).await.unwrap().gross, "2999.99");
+    assert_verified(&it).await;
+}
+
 /// The two mistakes that cost the most: the money of an invoice that already existed, and the same money twice.
 #[tokio::test]
 async fn asks_before_writing_the_same_money_again() {

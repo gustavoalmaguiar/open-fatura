@@ -262,6 +262,9 @@ Por agora, sim: vai o que se recebeu, e o que se reteve vai em `WithholdingTax`.
 **5.28. O mesmo pagamento pode estar em duas faturas-recibo, a que se creditou e a que se emitiu em vez dela?** O campo é a "data do pagamento" (4.1.4.20.6.3), e o pagamento foi um só.
 Por agora, sim: as duas levam o dia verdadeiro. O programa avisa que já há outra com o mesmo dinheiro, e pede para confirmar. Está em `servidor/src/paid.rs`.
 
+**5.29. Numa venda de 5000 euros, podem receber-se 1000 em numerário e o resto por transferência?** A [Lei Geral Tributária, artigo 63.º-E](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/lgt/Pages/lgt63e.aspx), n.º 1, proíbe o numerário "em transações de qualquer natureza que envolvam montantes iguais ou superiores a (euro) 3 000". O n.º 4 soma "todos os pagamentos associados à venda", mesmo que cada um não chegue ao limite. Nenhum diz se contam os pagamentos feitos de outra maneira.
+Por agora, conta a venda toda: a fatura com as notas dela, também com o que o cliente reteve. É leitura nossa, a mais estrita. Se for de 3000 euros ou mais e uma parte for em numerário, o programa avisa e pede para confirmar. Nunca recusa, porque o limite de um particular não residente é de 10 000 euros (n.º 3), há exceções (n.º 6), e um recibo tem de dizer o que se recebeu. Está em `servidor/src/paid.rs`.
+
 ## Pedido 6: modo de formação e ficheiros da AT
 
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)

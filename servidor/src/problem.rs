@@ -209,6 +209,9 @@ pub enum ProblemCode {
     MayPayInvoice,
     /// Only a warning, but someone has to confirm it: there is already something with the same money of this customer.
     RepeatedPayment,
+    /// Only a warning, but someone has to confirm it: a part was in cash, in a sale of 3000 euros or more (Lei Geral
+    /// Tributária, article 63-E).
+    LargeSaleInCash,
     /// The note doesn't fit in its invoice.
     Correction(CorrectionError),
 }
@@ -294,6 +297,7 @@ impl ProblemCode {
             Self::CashVatReceipt => "cash_vat_receipt",
             Self::MayPayInvoice => "may_pay_invoice",
             Self::RepeatedPayment => "repeated_payment",
+            Self::LargeSaleInCash => "large_sale_in_cash",
             Self::Correction(why) => why.code(),
         }
     }
@@ -390,6 +394,7 @@ impl fmt::Display for ProblemCode {
             Self::RepeatedPayment => {
                 "the same money of this customer is already in another document"
             }
+            Self::LargeSaleInCash => "the sale is of 3000 euros or more, and a part was in cash",
             Self::Correction(why) => return why.fmt(f),
         })
     }

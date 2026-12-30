@@ -1148,6 +1148,7 @@ fn a_warning_has_the_same_name_in_both_lists() {
         (Warning::ClockBehind, FieldCode::ClockBehind),
         (Warning::UnusualVatRate, FieldCode::UnusualVatRate),
         (Warning::RepeatedReceipt, FieldCode::RepeatedReceipt),
+        (Warning::LargeSaleInCash, FieldCode::LargeSaleInCash),
         (Warning::SaleStands, FieldCode::SaleStands),
         (Warning::CentsDiffer, FieldCode::CentsDiffer),
     ] {

@@ -33,6 +33,8 @@ pub enum DocumentWarning {
     MayPayInvoice,
     /// There is already another invoice-receipt or a receipt with the same money of this customer.
     RepeatedPayment,
+    /// Cash in a sale of 3000 euros or more (Lei Geral Tributária, article 63-E).
+    LargeSaleInCash,
 }
 
 impl DocumentWarning {
@@ -56,6 +58,7 @@ impl DocumentWarning {
             ProblemCode::PaidEarlier => Some(Self::PaidEarlier),
             ProblemCode::MayPayInvoice => Some(Self::MayPayInvoice),
             ProblemCode::RepeatedPayment => Some(Self::RepeatedPayment),
+            ProblemCode::LargeSaleInCash => Some(Self::LargeSaleInCash),
             _ => None,
         }
     }
