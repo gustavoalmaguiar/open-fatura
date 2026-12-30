@@ -2,7 +2,7 @@
 // Every text of the screens, in Portuguese of Portugal. Another language is another file with the same type, and
 // nothing else changes. What the server says already comes written in `detail`, and `problems` only has what the
 // screens can say better.
-import type { Effect } from '../correct/change.ts'
+import type { AtRisk, Effect } from '../correct/change.ts'
 import type { Why, WhyNot } from '../route.ts'
 import type { Code, Day, Decimal, FieldProblem, PaymentMechanism, Problem, Role, SaveDraft, Settled, WithholdingKind } from '../contract/types.ts'
 import type { Doubt, LineField } from '../draft/compare.ts'
@@ -62,6 +62,9 @@ const lineFields: Record<LineField | 'discount' | 'exemption' | 'product', strin
 }
 
 const credits = (notes: string[]) => (notes.length === 1 ? `A nota de crédito ${notes[0]} credita-a toda` : `As notas de crédito ${notes.join(' e ')}, juntas, creditam-na toda`)
+/** Of the proofs that a note needs. */
+const withoutProof = ({ amount }: AtRisk, ofWhat: string) => (amount === null ? `Sem uma delas, pode perder o IVA ${ofWhat}.` : `Sem uma delas, perde os ${f.euros(amount)} de IVA ${ofWhat}.`)
+const theNotes = (notes: string[]) => (notes.length === 1 ? `a nota de crédito ${notes[0]}` : `as notas de crédito ${notes.join(' e ')}`)
 
 /** Of a code to send to someone. */
 type Letter = { inviter: string; company: string; address: string; everyCompany: string; code: string; until: string; isReader: boolean; isTraining: boolean }
@@ -1033,18 +1036,31 @@ export const pt = {
         inDebitNotes: (it: Decimal) => `Nas notas de débito faltam ${f.euros(it)}, que se recebem à parte.`,
         notYet: 'Corrija a nota para ver com quanto fica a fatura.',
       },
+      /**
+       * To take back the VAT of a note, the law asks for a proof that the customer knew of it, or that they got the tax back (Código do IVA,
+       * article 78(5)). These are the ones that the AT takes, from anyone (Ofício-Circulado n.º 25131/2026, 12 to 16 and 18, and examples 2 to
+       * 4). Nobody at a counter writes back, so whoever buys as a person isn't asked for it.
+       */
+      proof: (isPrivate: boolean, atRisk: AtRisk | null): string[] => [
+        ...(isPrivate && atRisk ? [] : ['Envie a nota ao cliente.']),
+        ...(atRisk === null
+          ? []
+          : [
+              `Guarde uma destas provas: ${isPrivate ? '' : 'a resposta do cliente a confirmar que a recebeu, '}o duplicado da nota assinado ${isPrivate ? 'pelo cliente' : 'por ele'}, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota.`,
+              withoutProof(atRisk, 'desta nota'),
+            ]),
+      ],
       /** What happens to the invoice, to the customer and to the VAT. `after` is with how much the invoice stays. */
       effects: {
-        returned: (number: string, gross: Decimal, after: string) => [
+        returned: (number: string, gross: Decimal, after: string, proof: string[]) => [
           `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
           after,
-          'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
+          ...proof,
         ],
-        less: (number: string, gross: Decimal, after: string) => [
+        less: (number: string, gross: Decimal, after: string, proof: string[]) => [
           `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
           after,
-          'Envie a nota ao cliente.',
-          'Guarde a resposta dele, ou a prova do reembolso. Sem uma delas, não recupera o IVA.',
+          ...proof,
         ],
         more: (number: string, gross: Decimal, after: string) => [
           `${number} fica, e a nota acrescenta-lhe ${f.euros(gross)}.`,
@@ -1052,10 +1068,10 @@ export const pt = {
           `O cliente passa a dever mais ${f.euros(gross)}. Envie-lhe a nota.`,
           'O IVA da nota é para entregar, como o de uma fatura. Confirme em que declaração.',
         ],
-        vat_less: (number: string, gross: Decimal, after: string) => [
+        vat_less: (number: string, gross: Decimal, after: string, proof: string[]) => [
           `O preço sem IVA de ${number} não muda. A nota tira-lhe ${f.euros(gross)} de IVA.`,
           after,
-          'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
+          ...proof,
         ],
         vat_more: (number: string, gross: Decimal, after: string) => [
           `O preço sem IVA de ${number} não muda. A nota acrescenta-lhe ${f.euros(gross)} de IVA.`,
@@ -1069,7 +1085,7 @@ export const pt = {
           `Se não é, ${inside(after)}`,
           'Envie a nota ao cliente. Se já declarou o IVA, fale com o contabilista.',
         ],
-      } satisfies Record<Effect, (number: string, gross: Decimal, after: string) => string[]>,
+      } satisfies Record<Effect, (number: string, gross: Decimal, after: string, proof: string[]) => string[]>,
     },
 
     /** The page couldn't be read, and whoever loads it again may have asked to cancel. */
@@ -1752,11 +1768,16 @@ export const pt = {
       both: 'Os dois documentos, ao cliente',
       wrong: (name: string) => `A nota de crédito, a ${name}`,
       right: (name: string) => `A fatura nova, a ${name}`,
-      toWrong: (number: string, notes: string[]) => `A ${number} não é sua. ${credits(notes)}, e não tem nada a pagar. Se deduziu o IVA, corrija-o. Confirme, por favor, que recebeu ${notes.length === 1 ? `a nota de crédito ${notes[0]}` : `as notas de crédito ${notes.join(' e ')}`}.`,
+      toWrong: (number: string, notes: string[]) => `A ${number} não é sua. ${credits(notes)}, e não tem nada a pagar. Se deduziu o IVA, corrija-o. Responda, por favor, a confirmar que recebeu ${theNotes(notes)}.`,
       toRight: 'Esta é a fatura certa da sua compra. Se já pagou, não pague outra vez.',
-      toBoth: (number: string, notes: string[], right: string) => `A ${number} tinha os seus dados errados. ${credits(notes)}, e a ${right} é a certa. Se já pagou, não pague outra vez. Se deduziu o IVA da primeira, corrija-o. Confirme, por favor, que recebeu os dois documentos.`,
-      then: [
-        'Guarde a prova de que quem recebeu a fatura errada soube da nota. Sem ela, o IVA não se recupera.',
+      toBoth: (number: string, notes: string[], right: string) => `A ${number} tinha os seus dados errados. ${credits(notes)}, e a ${right} é a certa. Se já pagou, não pague outra vez. Se deduziu o IVA da primeira, corrija-o. Responda, por favor, a confirmar que recebeu ${theNotes(notes)} e a ${right}.`,
+      then: (atRisk: AtRisk | null) => [
+        ...(atRisk === null
+          ? []
+          : [
+              'Guarde uma destas provas: a resposta de quem recebeu a fatura errada a confirmar que recebeu a nota, o duplicado da nota assinado, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota.',
+              withoutProof(atRisk, 'da nota'),
+            ]),
         'O IVA continua a ser do período da venda, e não do desta fatura. Confirme com o contabilista como declarar as duas.',
       ],
     },

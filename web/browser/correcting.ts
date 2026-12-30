@@ -46,6 +46,9 @@ const takes = async (someone: Someone, { id }: Document) => {
 const reads = async (someone: Someone, id: string) => (await someone.ask<Document>('GET', `${someone.company}/documents/${id}`)).body
 const hereId = ({ page }: Someone) => /documentos\/([^/?]+)/.exec(page.url())?.[1] ?? assert.fail(page.url())
 
+const TO_A_PERSON = 'Guarde uma destas provas: o duplicado da nota assinado pelo cliente, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota.'
+const TO_A_COMPANY = 'Guarde uma destas provas: a resposta do cliente a confirmar que a recebeu, o duplicado da nota assinado por ele, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota.'
+
 test('a part of an invoice comes back, chosen by units on a phone', async () => {
   const someone = await Someone.signedIn({ size: 'phone' })
   const { page } = someone
@@ -70,7 +73,9 @@ test('a part of an invoice comes back, chosen by units on a phone', async () => 
   await page.getByText('Emite: Atelier Modelo, Lda. · NIF 599999993').waitFor()
   await page.getByText(`${it.document_number} fica, e a nota tira-lhe 24,60\u00a0€.`).waitFor()
   await page.getByText('A fatura fica em 86,10\u00a0€. Falta receber 86,10\u00a0€. Se o cliente já pagou, devolva-lhe a diferença.', { exact: true }).waitFor()
-  await page.getByText('Só recupera o IVA com uma prova').waitFor()
+  // At a counter nobody writes back.
+  await page.getByText(TO_A_PERSON).waitFor()
+  await page.getByText('Sem uma delas, perde os 4,60\u00a0€ de IVA desta nota.').waitFor()
   await someone.looksRight('42-rever-nota')
   await issues(someone, 'Emitir nota de crédito de teste')
   await someone.title(/^Nota de crédito de teste NC FORM2026\/\d+ emitida$/)
@@ -291,6 +296,56 @@ test('the average that a note leaves is said as about how much', async () => {
   // Without a discount there is nothing to say about one.
   await page.getByLabel('Preço certo: Candeeiro').waitFor()
   await page.getByText('Agora é cerca de 9,6667\u00a0€. Deixe em branco se está certo.').waitFor()
+  await someone.leaves()
+})
+
+test('the proof of a note is what each customer can give, and without VAT there is nothing to prove', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const CASH = 'Caixa Que Espera, Lda.'
+  const CHAIRS = { description: 'Cadeiras' }
+  // Its VAT doesn't get to a cent, and in the screen it would be 0,00.
+  const SCREW = { description: 'Parafuso', unit_price: '0.02' }
+  const TRAINING = { description: 'Formação', vat_category: 'ISE', vat_percent: '0', exemption_code: 'M07' }
+  const loses = page.getByText(/perde os .* de IVA desta nota|perder o IVA/)
+  // Only the record says who buys as a person. While nobody wrote it, the text has to be right for both.
+  const LOSES = 'Sem uma delas, perde os 2,30\u00a0€ de IVA desta nota.'
+  for (const [name, nif, is_taxable_person, line, proof, lost] of [
+    ['Confirma As Notas, Lda.', '599999993', true, CHAIRS, TO_A_COMPANY, LOSES],
+    ['Ana Que Devolve', '123456789', false, CHAIRS, TO_A_PERSON, LOSES],
+    ['Rui Que Ninguém Perguntou', '123456789', null, CHAIRS, TO_A_COMPANY, LOSES],
+    // It's only due once the customer pays, and nobody knows if they did.
+    [CASH, '599999993', true, CHAIRS, TO_A_COMPANY, 'Sem uma delas, pode perder o IVA desta nota.'],
+    ['Um Parafuso, Lda.', '599999993', true, SCREW, null, null],
+    ['Formação Isenta, Lda.', '599999993', true, TRAINING, null, null],
+  ] as const) {
+    const id = crypto.randomUUID()
+    const made = await someone.ask('PUT', `${someone.company}/customers/${id}`, {
+      code: null, nif, name, address: 'Rua do Exemplo, 9', city: 'Porto', postal_code: '4000-009', country: 'PT', is_taxable_person,
+    }, { 'If-None-Match': '*' })
+    assert.ok(made.status < 300, JSON.stringify(made.body))
+    const sale = await invoice(someone, [line], { record: id })
+    await opens(someone, sale)
+    await says(someone, 'O cliente devolveu, ou desistiu')
+    await page.getByRole('button', { name: `Mais uma unidade: ${line.description}` }).click()
+    await page.getByRole('button', { name: 'Devolução' }).click()
+    await page.getByRole('button', { name: 'Rever a nota' }).click()
+    await someone.title('Emitir esta nota de crédito de teste?')
+    if (name === CASH) {
+      // No company here has a series of cash accounting for the note, so it's only said to be of it now.
+      await page.route(`**/documents/${sale.id}/correctable`, async (route) => {
+        const answer = await route.fetch()
+        await route.fulfill({ response: answer, json: { ...((await answer.json()) as object), cash_vat: true } })
+      })
+      await page.reload()
+      await someone.title('Emitir esta nota de crédito de teste?')
+    }
+    if (proof) await page.getByText(proof, { exact: true }).waitFor()
+    // At a counter they already have it.
+    assert.equal(await page.getByText('Envie a nota ao cliente.', { exact: true }).count(), proof === TO_A_PERSON ? 0 : 1, name)
+    assert.deepEqual(await loses.allInnerTexts(), lost === null ? [] : [lost], name)
+    await someone.looksRight(`42-prova-de-${name.slice(0, 5)}`)
+  }
   await someone.leaves()
 })
 
