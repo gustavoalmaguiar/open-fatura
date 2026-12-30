@@ -1209,7 +1209,7 @@ fn total(amounts: &[Decimal]) -> Option<Decimal> {
 }
 
 /// What a receipt would have, and everything that keeps it from being issued.
-struct Review {
+pub(crate) struct Review {
     fingerprint: String,
     /// What each line settles, and what would still be outstanding.
     lines: Vec<Line>,
@@ -1708,11 +1708,27 @@ impl Issuer {
                 value: None,
             });
         }
+        self.save_receipt(&mut tx, review, confirmed).await?;
+        let shown = self.show_receipt_in(&mut tx, id).await?;
+        let shown = just_saved(&mut tx, shown).await?;
+        tx.commit().await?;
+        Ok(shown)
+    }
+
+    /// Signs and saves a receipt that was already examined, in a transaction that someone else ends. Whoever calls it
+    /// holds its documents and its series.
+    pub(crate) async fn save_receipt(
+        &self,
+        tx: &mut PgConnection,
+        review: Review,
+        confirmed: &[ReceiptWarning],
+    ) -> Result<(), ReceiptError> {
         let warnings = review.warnings();
         // Never missing if nothing is wrong.
         let Some(mut receipt) = review.receipt else {
             return Err(ReceiptError::Invalid(review.problems));
         };
+        let (company, id) = (receipt.company_id, receipt.id);
         let missing: Vec<_> = warnings
             .iter()
             .copied()
@@ -1752,7 +1768,7 @@ impl Issuer {
         };
         let user_code = &receipt.user_code;
         let clock: Vec<_> = review.clock.into_iter().map(FieldProblem::from).collect();
-        log_confirmed(&mut tx, company, user_code, id, &clock).await?;
+        log_confirmed(tx, company, user_code, id, &clock).await?;
         if warnings.contains(&ReceiptWarning::RepeatedReceipt) {
             sqlx::query(
                 "insert into audit_log (company_id, user_code, action, details)
@@ -1765,10 +1781,7 @@ impl Issuer {
             .execute(&mut *tx)
             .await?;
         }
-        let shown = self.show_receipt_in(&mut tx, id).await?;
-        let shown = just_saved(&mut tx, shown).await?;
-        tx.commit().await?;
-        Ok(shown)
+        Ok(())
     }
 
     /// Cancels a receipt, and what it settled is outstanding again. If it already is, gives the
@@ -1777,10 +1790,27 @@ impl Issuer {
         &self,
         request: CancelReceiptRequest<'_>,
     ) -> Result<ReceiptCancellation, IssueError> {
+        let company = request.company;
+        let mut tx = begin_for(&self.pool, company, request.session).await?;
+        match self.cancel_receipt_in(&mut tx, request).await? {
+            Ok(cancellation) => {
+                tx.commit().await?;
+                Ok(cancellation)
+            }
+            Err(problem) => Err(refuse_to_save(tx, company, problem).await?),
+        }
+    }
+
+    /// The same, in a transaction of the same company that someone else ends. If the receipt was changed, that is what it
+    /// gives, and nothing was done.
+    pub(crate) async fn cancel_receipt_in(
+        &self,
+        tx: &mut PgConnection,
+        request: CancelReceiptRequest<'_>,
+    ) -> Result<Result<ReceiptCancellation, Problem>, IssueError> {
         let CancelReceiptRequest {
             company, receipt, ..
         } = request;
-        let mut tx = begin_for(&self.pool, company, request.session).await?;
         // Whoever is receiving from one of its documents, or cancelling it, has already read the clock.
         sqlx::query(
             "select hold_settled(array(
@@ -1803,10 +1833,10 @@ impl Issuer {
         let Json(stored) = stored.ok_or(IssueError::NotFound)?;
         let issued = match stored.check(&self.keys) {
             Ok(issued) => issued,
-            Err(problem) => return Err(refuse_to_save(tx, company, problem).await?),
+            Err(problem) => return Ok(Err(problem)),
         };
         if let Some(cancellation) = issued.cancellation {
-            return Ok(cancellation);
+            return Ok(Ok(cancellation));
         }
         if row.try_get("stopped")? {
             return Err(IssueError::Stopped);
@@ -1848,9 +1878,8 @@ impl Issuer {
         .execute(&mut *tx)
         .await?;
         let user_code = &cancellation.user_code;
-        log_confirmed(&mut tx, company, user_code, receipt, warnings).await?;
-        tx.commit().await?;
-        Ok(cancellation)
+        log_confirmed(tx, company, user_code, receipt, warnings).await?;
+        Ok(Ok(cancellation))
     }
 }
 
