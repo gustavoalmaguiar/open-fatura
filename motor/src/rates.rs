@@ -18,7 +18,13 @@ const NORMAL: VatCategory = VatCategory::Normal;
 ///   (docs/fontes-da-lei.md). It says that the reduced rate of Madeira was 5% before 1 October 2024,
 ///   but not since when, so that one isn't here.
 ///
-/// Checked on 28 December 2026. We haven't read the regional budgets for 2027.
+/// Checked on 30 December 2026, with the three budgets for 2027 (docs/fontes-da-lei.md). None of them changes a
+/// percentage:
+/// - Madeira: Decreto Legislativo Regional n.º 20/2026/M, published that day. No article is about VAT, and the one that
+///   sets the 4% stays.
+/// - Azores: as its parliament approved it on 26 November. To confirm when it's published.
+/// - Mainland: Decreto da Assembleia n.º 124/XVII. It moves some goods to another rate, and foresees 0% for some food
+///   (docs/duvidas-at.md, 3.6). To confirm when it's published.
 #[rustfmt::skip]
 const RATES: [(TaxRegion, VatCategory, &str, i64); 9] = [
     (TaxRegion::MAINLAND, REDUCED,      "2011-01-01", 6),
