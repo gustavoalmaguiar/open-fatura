@@ -208,6 +208,13 @@ export const pt = {
     date: 'Não percebemos esta data. Um exemplo: 27/01/2027.',
   },
 
+  /** docs/contrato.md, "Com quem falar". It's of the whole installation, and not of the company. */
+  contact: {
+    is: 'Quem gere este programa:',
+    /** Only when nobody wrote one. If it couldn't be read, nobody knows. */
+    none: 'Se não sabe quem é, pergunte a quem lhe deu acesso.',
+  },
+
   /** Instead of the text of the server, where the screen knows more. */
   problems: {
     internal_error: () => 'Algo falhou no servidor, e não sabemos se ficou feito. Tente outra vez. Se continuar, fale com quem gere este programa.',
@@ -370,7 +377,7 @@ export const pt = {
     /** Before it says where else to issue. */
     stoppedUnsure: 'Há uma fatura que talvez já tenha saído. Abra-a primeiro, para o confirmar.',
     noSeries: 'Falta uma série de faturas',
-    noSeriesText: 'Sem ela não se pode começar uma fatura. Quem a cria é quem gere este programa.',
+    noSeriesText: 'Sem ela não se pode começar uma fatura. Peça-a a quem gere este programa.',
     noCustomer: 'Sem cliente',
     finalConsumer: 'Consumidor final',
     lines: (many: number) => (many === 0 ? 'Sem linhas' : count(many, 'linha', 'linhas')),
@@ -1023,7 +1030,7 @@ export const pt = {
       confirm: 'Confirme com o seu contabilista.',
     },
     noSeries: (kind: 'NC' | 'ND') => `Falta uma série de ${kind === 'NC' ? 'notas de crédito' : 'notas de débito'}`,
-    noSeriesText: 'Sem ela não se pode fazer esta nota. Quem a cria é quem gere este programa.',
+    noSeriesText: 'Sem ela não se pode fazer esta nota. Peça-a a quem gere este programa.',
     review: 'Rever a nota',
     /** A test document goes to nobody and takes no VAT, so what follows is about a real one. */
     whatHappens: (isTest: boolean) => (isTest ? 'O que aconteceria, se não fosse um teste' : 'O que acontece'),

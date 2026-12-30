@@ -2,6 +2,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app.tsx'
+import { askWhomToTalkTo } from './parts/contact.tsx'
 import { listenToEchoes } from './parts/echo.ts'
 import { focusWhatIsPressed, showWhatHasTheFocus } from './parts/browsers.ts'
 import { watchFields } from './parts/focus.ts'
@@ -13,6 +14,7 @@ listenToEchoes()
 focusWhatIsPressed()
 showWhatHasTheFocus()
 watchFields()
+void askWhomToTalkTo()
 
 const root = document.getElementById('root')
 if (root) {

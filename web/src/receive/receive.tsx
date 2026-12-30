@@ -15,6 +15,7 @@ import { inField } from '../draft/content.ts'
 import type { AnyAnswer } from '../draft/saver.ts'
 import { isSameAmount } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
+import { Contact } from '../parts/contact.tsx'
 import { useDebounced } from '../parts/debounced.ts'
 import { isSecondHalf } from '../parts/echo.ts'
 import { useAskBeforeLeaving } from '../parts/leaving.ts'
@@ -176,6 +177,7 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
           <Title>{t.receive.title}</Title>
           {over && <p>{t.receive.meanwhile(over.mayBeOut)}</p>}
           {why ? <p>{why === 'nothing' ? t.receive.nothing(of.length) : t.receive.cannot[why]}</p> : loaded.is === 'failed' && (isOfStopped(loaded.refusal) ? <StoppedReceipt of={first} mayBeOut={wasLost} /> : <Refused {...loaded.refusal} onRetry={reload}><MayBeOut /></Refused>)}
+          {why === 'series' && <Contact />}
           {subject && <Listing of={of.map((document) => ({ document, items: itemsOf(knownOf(subject, document)) ?? [] }))} main={of} nameOf={(id) => subject.documents.find((it) => it.id === id)?.number ?? ''} />}
           <p className="actions">
             <Button onClick={back}>{t.common.back}</Button>
@@ -586,7 +588,7 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
     if (outcome.is === 'unknown') return setNews((it) => it + 1)
     if (outcome.is === 'refused') return setRefusal({ problem: outcome.problem })
     if (outcome.why === 'silent') setRefusal({ problem: null })
-    if (outcome.why === 'unavailable') setRefusal({ problem: null, text: text.unavailable })
+    if (outcome.why === 'unavailable') setRefusal({ problem: null, isUnavailable: true, text: text.unavailable })
   }
 
   const hasReceipts = (document: string) => (receiptsOf(document) ?? []).length > 0

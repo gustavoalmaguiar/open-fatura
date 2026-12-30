@@ -20,6 +20,15 @@
   font-weight: 600;
   color: var(--soft);
 }
+.contact {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.contact .actions {
+  gap: 0 12px;
+  margin-inline: -8px;
+}
 .entrance form {
   display: grid;
   gap: 16px;

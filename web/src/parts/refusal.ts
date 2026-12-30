@@ -7,6 +7,8 @@ import { t } from '../texts/index.ts'
 export type Refusal = {
   problem: (Problem & { isReading?: true; isRepeat?: true }) | null
   outdated?: boolean
+  /** The company doesn't open, and who said it was another request, whose code isn't here. */
+  isUnavailable?: true
   /** Where the screen knows more than the code says. */
   text?: string
   /** Next to something else that nobody knows whether it was done, and whoever reads this would take it for that. */

@@ -490,8 +490,9 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 
 Vários textos mandam falar com quem gere o programa. `getInstallation` diz quem é: um nome, um email e um telefone, ou só alguns deles. É o único sítio de onde os ecrãs o leem. Quem aloja [escreve-o na configuração](servidor-http.md#com-quem-falar), e `contact` é `null` se não o fez.
 
-- **Pede-se ao abrir a página, e guarda-se.** Quando fizer falta, pode já não haver rede. Se falhar, os textos ficam como se não houvesse contacto, e não se mostra nenhum erro.
+- **Pede-se ao abrir a página, e guarda-se.** Quando fizer falta, pode já não haver rede. Se falhar, os textos ficam como estão, e não se mostra nenhum erro.
 - **Não precisa de sessão nem de base de dados**, nem espera por lugar. Responde mesmo quando uma empresa não abre ou quando mais ninguém consegue entrar.
+- **Se não houver contacto** (`null`), aparece no lugar dele: "Se não sabe quem é, pergunte a quem lhe deu acesso." Nunca se diz enquanto não houver resposta, nem se ela falhar: aí ninguém sabe se há.
 - **Mostra-se uma só vez por página**, mesmo que dois textos mandem falar com essa pessoa. O `detail` das recusas não muda.
 
   | Onde | Quando |
