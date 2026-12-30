@@ -149,7 +149,7 @@ pub struct SentEmail {
     /// Only with [`EmailOutcome::Refused`].
     pub refused: Option<Refusal>,
     pub mistake: Option<EmailMistake>,
-    /// Everything that someone said about it, the first one first. The last one is what counts.
+    /// Everything that someone said about it, the first one first.
     pub marks: Vec<EmailMark>,
     /// From this day on, an administrator can erase the address. Of a mistake, also before.
     pub erase_from: String,

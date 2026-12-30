@@ -1581,7 +1581,6 @@ async fn whoever_marked_the_wrong_one_can_say_that_it_was_right() {
     assert_eq!(it.emails(document.id).await.sent, [erased]);
 }
 
-/// Whoever comes first wins, and the other one hears what there is by then.
 #[tokio::test]
 async fn an_address_is_not_erased_while_someone_says_that_it_was_right() {
     let mut it = sender().await;
