@@ -70,6 +70,18 @@ fn draft(open: server::OpenDraft) -> Result<contract::Draft, Failure> {
     let corrects = shown.corrects.clone();
     let corrects = corrects.map(|it| correction(it, choice)).transpose()?;
     let lines = shown.lines.iter().cloned().map(line);
+    let paid = shown.paid.clone();
+    let payments = paid.payments.into_iter().map(|it| contract::DraftPayment {
+        mechanism: it.mechanism,
+        amount: it.amount.map(Decimal),
+        date: it.date.map(Day),
+    });
+    let withholdings = paid.withholdings.into_iter();
+    let withholdings = withholdings.map(|it| contract::DraftWithholding {
+        kind: it.kind,
+        description: it.description,
+        amount: it.amount.map(Decimal),
+    });
     Ok(contract::Draft {
         id: saved.id,
         revision: saved.revision,
@@ -81,6 +93,9 @@ fn draft(open: server::OpenDraft) -> Result<contract::Draft, Failure> {
         cash_vat: shown.cash_vat,
         corrects,
         lines: lines.collect::<Result<_, _>>()?,
+        payments: payments.collect(),
+        withholdings: withholdings.collect(),
+        waives_withholding: paid.waives_withholding,
         date: shown.date.map(Day),
         today: shown.today.map(Day),
         customer: shown.customer.map(|it| contract::Customer {
@@ -169,7 +184,24 @@ pub(crate) async fn save_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer,
         date,
         customer,
         lines,
+        payments,
+        withholdings,
+        waives_withholding,
     } = asked.body()?;
+    let payments = payments.into_iter().map(|it| {
+        Ok(server::DraftPayment {
+            mechanism: it.mechanism.as_ref().map(name_of).transpose()?,
+            amount: text(it.amount),
+            date: it.date.map(|Day(date)| date),
+        })
+    });
+    let withholdings = withholdings.into_iter().map(|it| {
+        Ok(server::DraftWithholding {
+            kind: it.kind.as_ref().map(name_of).transpose()?,
+            description: it.description,
+            amount: text(it.amount),
+        })
+    });
     let content = DraftContent {
         series_id,
         date: date.map(|Day(date)| date),
@@ -183,6 +215,11 @@ pub(crate) async fn save_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer,
             .into_iter()
             .map(written)
             .collect::<Result<_, Failure>>()?,
+        paid: server::Paid {
+            payments: payments.collect::<Result<_, Failure>>()?,
+            withholdings: withholdings.collect::<Result<_, Failure>>()?,
+            waives_withholding,
+        },
     };
     let company = asked.company()?;
     let (revision, status) = had(asked)?;
@@ -403,6 +440,14 @@ pub(crate) async fn check_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer
         to_confirm: to_confirm(&check.to_confirm),
         lines: check.lines.into_iter().map(amounts).collect(),
         totals: totals.transpose()?,
+        to_receive: check.to_receive.map(Decimal),
+        invoice_after: check.invoice_after.map(|it| contract::InvoiceAfter {
+            total: Decimal(it.total),
+            outstanding: Decimal(it.outstanding),
+            to_return: Decimal(it.to_return),
+            withheld: it.withheld.map(Decimal),
+            outstanding_in_debit_notes: Decimal(it.outstanding_in_debit_notes),
+        }),
     })
 }
 

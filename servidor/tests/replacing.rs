@@ -9,10 +9,11 @@ use common::{
 };
 use open_fatura_motor::{Decimal, parse_decimal};
 use open_fatura_servidor::{
-    CancelRequest, CorrectionError, CustomerChoice, Document, DocumentWarning, ExportRequest,
-    FieldProblem, IssueError, IssueReplacement, Issued, Issuer, Keys, NewNote, Period,
-    ReceiptContent, ReceiptContentLine, ReceiptContentPayment, ReceiptRequest, ReplacementCheck,
-    ReplacementContent, ReplacementError, ReplacementNote, ReplacementWarning, Session,
+    CancelRequest, CorrectionError, CustomerChoice, CustomerOnPaper, Document, DocumentWarning,
+    ExportRequest, FieldProblem, IssueError, IssueReplacement, Issued, Issuer, Keys, NewNote,
+    Period, ReceiptContent, ReceiptContentLine, ReceiptContentPayment, ReceiptRequest,
+    ReplacementCheck, ReplacementContent, ReplacementError, ReplacementNote, ReplacementWarning,
+    Session,
 };
 use sqlx::{Connection, Executor};
 use std::sync::Arc;
@@ -61,6 +62,19 @@ async fn customer(it: &mut Setup, code: &str, name: &str) -> Uuid {
     );
     run(it, &sql).await;
     id
+}
+
+fn on_paper(document: &Document) -> CustomerOnPaper {
+    let document = document.clone();
+    CustomerOnPaper {
+        id: document.customer_id,
+        nif: document.customer_nif,
+        name: document.customer_name,
+        address: document.customer_address,
+        city: document.customer_city,
+        postal_code: document.customer_postal_code,
+        country: document.customer_country,
+    }
 }
 
 impl Wrong {
@@ -123,6 +137,9 @@ impl Wrong {
             .await;
         result.unwrap();
         let (note, invoice) = (self.get(content.note_id()).await, self.get(id).await);
+        // Whoever saw the check saw who each one is for.
+        assert_eq!(check.customer, Some(on_paper(&invoice)));
+        assert_eq!(check.wrong_customer, Some(on_paper(&note)));
         assert_eq!(
             (&check.note.unwrap().gross, &check.invoice.unwrap().gross),
             (&note.gross, &invoice.gross)
@@ -831,6 +848,7 @@ async fn whoever_already_credited_everything_only_needs_the_invoice() {
 #[tokio::test]
 async fn says_what_keeps_it_from_being_issued() {
     let mut it = wrong().await;
+    let receipts = it.it.company.add_series(&mut it.it.app, "FR", "R").await;
     let good = it.content();
     let series = |note| {
         ReplacementNote::New(NewNote {
@@ -857,6 +875,11 @@ async fn says_what_keeps_it_from_being_issued() {
         ),
         (
             of(|it, id| it.series = id, it.credit),
+            ("wrong_series", "series_id"),
+        ),
+        // The new one would say that it was paid, and nobody said how.
+        (
+            of(|it, id| it.series = id, receipts),
             ("wrong_series", "series_id"),
         ),
         (
@@ -907,6 +930,10 @@ async fn says_what_keeps_it_from_being_issued() {
             "{expected:?}: {result:?}"
         );
     }
+    // And nothing about payments, which aren't in what the screen sent.
+    let of_receipts = of(|it, id| it.series = id, receipts);
+    let check = it.check(&of_receipts).await;
+    assert_eq!(told(&check), [("wrong_series", "series_id", "")]);
     let mut blank = good.clone();
     if let ReplacementNote::New(note) = &mut blank.note {
         note.reason = "  ".into();
@@ -949,6 +976,34 @@ async fn receipts_and_debit_notes_keep_the_invoice_as_it_is() {
     let expected = [("receipts_stay", "invoice_id", "")];
     assert_eq!(told(&it.check(&content).await), expected);
     // What would be issued is the same, so only the receipt keeps it from being issued.
+    let result = it.try_issue(Uuid::now_v7(), &content, &check.fingerprint, &[]);
+    let result = result.await;
+    assert!(
+        matches!(result, Err(ReplacementError::Invalid(_))),
+        "{result:?}"
+    );
+}
+
+/// The new one would be owed, and the customer already paid.
+#[tokio::test]
+async fn an_invoice_receipt_stays_as_it_is() {
+    let mut it = wrong().await;
+    let series = it.it.company.add_series(&mut it.it.app, "FR", "R").await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    let paid = format!(
+        "update drafts set series_id = '{series}'; update draft_lines set tax_point_date = null;
+         insert into draft_payments (company_id, draft_id, line_number, mechanism)
+             select company_id, id, 1, 'NU' from drafts"
+    );
+    run(&mut it.it, &paid).await;
+    // The customer still owes the other one, of the same amount.
+    let other_money = [open_fatura_servidor::DocumentWarning::MayPayInvoice];
+    let paid = it.it.try_issue_confirming(draft, &other_money).await;
+    it.invoice = paid.unwrap();
+    let content = it.content();
+    let check = it.check(&content).await;
+    let expected = [("invoice_receipt_stays", "invoice_id", "")];
+    assert_eq!(told(&check), expected);
     let result = it.try_issue(Uuid::now_v7(), &content, &check.fingerprint, &[]);
     let result = result.await;
     assert!(
@@ -1129,6 +1184,89 @@ async fn the_file_prefers_the_customer_of_the_other_invoices() {
     let cancelled = company.cancel(&it.it.issuer, right.id, "Engano").await;
     cancelled.unwrap();
     assert_eq!(of_january(&it).await, [1, 0, 1]);
+}
+
+/// Someone finds the right customer, sees the check, and issues. The record can change at any moment, and the two documents
+/// always go to who the check said.
+#[tokio::test]
+async fn nobody_replaces_an_invoice_for_a_customer_that_they_did_not_see() {
+    let mut it = wrong().await;
+    let content = it.content();
+    // After the search, and before the check.
+    run(
+        &mut it.it,
+        "update customers set address = 'Rua Nova, 3' where code = 'C9'",
+    )
+    .await;
+    let mut check = it.check(&content).await;
+    assert_eq!(told(&check), []);
+    let seen = check.customer.clone().unwrap();
+    assert_eq!((seen.id, &*seen.address), (Some(it.right), "Rua Nova, 3"));
+    assert_eq!(check.wrong_customer, Some(on_paper(&it.invoice)));
+    // Between the check and issuing.
+    for change in [
+        "name = 'Outro Nome'",
+        "nif = '599900075'",
+        "address = 'Rua Outra'",
+        "city = 'Faro'",
+        "postal_code = '8000-001'",
+        "country = 'ES'",
+        // It only goes to SAF-T.
+        "code = 'C10'",
+    ] {
+        let sql = format!("update customers set {change} where id = '{}'", it.right);
+        run(&mut it.it, &sql).await;
+        let result = it
+            .try_issue(
+                Uuid::now_v7(),
+                &content,
+                &check.fingerprint,
+                &check.to_confirm,
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ReplacementError::Changed)),
+            "{change}: {result:?}"
+        );
+        let again = it.check(&content).await;
+        assert_eq!(told(&again), []);
+        assert_eq!(
+            again.customer == check.customer,
+            change.starts_with("code"),
+            "{change}"
+        );
+        check = again;
+    }
+    let seen = check.customer.clone();
+    let id = Uuid::now_v7();
+    let result = it
+        .try_issue(id, &content, &check.fingerprint, &check.to_confirm)
+        .await;
+    result.unwrap();
+    // And afterwards.
+    let after = "update customers set address = 'Rua Depois' where code = 'C10'";
+    run(&mut it.it, after).await;
+    assert_eq!(Some(on_paper(&it.get(id).await)), seen);
+    let note = it.get(content.note_id()).await;
+    assert_eq!(on_paper(&note), on_paper(&it.invoice));
+
+    it.invoice = it.it.issue().await;
+    let to = |customer| ReplacementContent {
+        customer,
+        ..it.content()
+    };
+    let consumer = it.check(&to(CustomerChoice::FinalConsumer)).await;
+    let nif = consumer.customer.map(|it| (it.id, it.nif));
+    assert_eq!(nif, Some((None, "999999990".into())));
+    for nobody in [
+        CustomerChoice::Missing,
+        CustomerChoice::Record(Uuid::now_v7()),
+    ] {
+        let check = it.check(&to(nobody)).await;
+        assert_eq!(told(&check).len(), 1);
+        assert_eq!(check.customer, None);
+        assert_eq!(check.wrong_customer, Some(on_paper(&it.invoice)));
+    }
 }
 
 /// Someone else goes on correcting the same invoice. What the check says is all from one moment: with a half from before a
@@ -1382,6 +1520,15 @@ async fn the_database_refuses_what_is_not_the_same_sale() {
                 it.invoice.id
             )),
             "only the credit notes of the wrong invoice",
+        ),
+        // It was paid, and this one says nothing of that.
+        (
+            format!(
+                "update documents set document_number = 'FR A/1' where id = '{}'; {}",
+                it.invoice.id,
+                head("replaces_document_number = 'FR A/1'")
+            ),
+            "only an invoice takes the place",
         ),
         (
             head("replaces_document_number = 'FT A/9'"),

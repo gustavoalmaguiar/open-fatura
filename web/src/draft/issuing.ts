@@ -9,7 +9,7 @@ import type { AnyAnswer } from './saver.ts'
 
 export type CodeOf<Ask extends (...given: never[]) => Promise<unknown>> = Extract<Awaited<ReturnType<Ask>>, { problem: { code: unknown } }>['problem']['code']
 /** Every refusal of what can't be undone. */
-export type AskedCode = CodeOf<typeof requests.issueDraft> | CodeOf<typeof requests.cancelDocument> | CodeOf<typeof requests.issueReceipt> | CodeOf<typeof requests.cancelReceipt>
+export type AskedCode = CodeOf<typeof requests.issueDraft> | CodeOf<typeof requests.cancelDocument> | CodeOf<typeof requests.issueReceipt> | CodeOf<typeof requests.cancelReceipt> | CodeOf<typeof requests.issueReplacement>
 
 export type Outcome<Body = Document> =
   | { is: 'issued'; document: Body }

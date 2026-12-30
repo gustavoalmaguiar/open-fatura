@@ -34,6 +34,8 @@ const COMPANY: &str = "
     insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
             vat_category, vat_percent)
         values ('{C}1', '{C}7', 1, '{C}6', 1, 10, 'NOR', 23);
+    insert into draft_payments (company_id, draft_id, line_number) values ('{C}1', '{C}7', 1);
+    insert into draft_withholdings (company_id, draft_id, line_number) values ('{C}1', '{C}7', 1);
     insert into drafts (company_id, id, series_id) values ('{C}1', '{C}a', '{C}3');
     delete from drafts where id = '{C}a';
     insert into audit_log (company_id, user_code, action) values ('{C}1', 'u1', 'exported SAF-T');
@@ -87,6 +89,24 @@ const RECEIPT: &str = "
             reason, content_hash)
         values ('{C}1', '{C}e', 'u1', '2026-03-10 15:01', '2026-03-10 15:01Z', 'Engano', sha256(''));";
 
+/// An invoice-receipt of the same sale, in its own series: 10.00 came in, and 2.30 was withheld.
+fn paid_document() -> String {
+    let (document, _) = DOCUMENT.split_once("insert into cancellations").unwrap();
+    let document = document.replace("'{C}8'", "'{C}b'").replace(
+        "'{C}3', 1, 'FT A/1', 'AAAA1111-1'",
+        "'{C}c', 1, 'FR B/1', 'AAAA4444-1'",
+    );
+    format!(
+        "insert into series (company_id, id, kind, code, validation_code)
+             values ('{{C}}1', '{{C}}c', 'FR', 'B', 'AAAA4444');
+         {document}
+         insert into document_payments (company_id, document_id, line_number, mechanism, amount, date)
+             values ('{{C}}1', '{{C}}b', 1, 'NU', 10.00, '2026-03-10');
+         insert into document_withholdings (company_id, document_id, line_number, kind, description, amount)
+             values ('{{C}}1', '{{C}}b', 1, 'IRS', 'Artigo 101.º', 2.30);"
+    )
+}
+
 /// The document that comes after [`DOCUMENT`] in the same series.
 fn next_document() -> String {
     DOCUMENT
@@ -108,7 +128,7 @@ fn next_receipt() -> String {
 }
 
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 21] = [
+const TABLES: [&str; 25] = [
     "companies",
     "users",
     "memberships",
@@ -118,9 +138,13 @@ const TABLES: [&str; 21] = [
     "given_codes",
     "drafts",
     "draft_lines",
+    "draft_payments",
+    "draft_withholdings",
     "deleted_drafts",
     "documents",
     "document_lines",
+    "document_payments",
+    "document_withholdings",
     "cancellations",
     "receipts",
     "receipt_lines",
@@ -215,7 +239,8 @@ async fn two_companies() -> Server {
         // The receipt has to be cancelled before its document.
         let cancellation = "insert into cancellations";
         let (document, cancelled) = DOCUMENT.split_once(cancellation).unwrap();
-        let rows = format!("{document} {RECEIPT} {cancellation} {cancelled}");
+        let paid = paid_document();
+        let rows = format!("{document} {RECEIPT} {cancellation} {cancelled} {paid}");
         run(&mut owner, Some(company), &of(company, &rows))
             .await
             .unwrap();
@@ -786,6 +811,10 @@ async fn a_company_never_writes_in_another() {
         "update products set unit = 'd' where company_id = '{C}1'",
         "update given_codes set last = 2 where company_id = '{C}1'",
         "update drafts set date = null where company_id = '{C}1'",
+        "update draft_payments set mechanism = 'NU' where company_id = '{C}1'",
+        "update draft_withholdings set kind = 'IRS' where company_id = '{C}1'",
+        "delete from draft_payments where company_id = '{C}1'",
+        "delete from draft_withholdings where company_id = '{C}1'",
         "delete from draft_lines where company_id = '{C}1'",
         "delete from drafts where company_id = '{C}1'",
     ] {
@@ -916,7 +945,7 @@ async fn a_session_that_ends_is_an_error_and_not_an_empty_company() {
         let begin = of('a', "begin; set local open_fatura.company_id = '{C}1';") + &session_of('a');
         app.execute(AssertSqlSafe(begin)).await.unwrap();
         let documents = "select from documents";
-        assert_eq!(app.fetch_all(documents).await.unwrap().len(), 1);
+        assert_eq!(app.fetch_all(documents).await.unwrap().len(), 2);
         admin.execute(end).await.unwrap();
         let error = app.fetch_all(documents).await.unwrap_err();
         assert_eq!(common::message(error), expected, "{end}");
@@ -1011,6 +1040,8 @@ async fn the_daily_check_only_reads() {
         ("series", "company_id"),
         ("documents", "company_id"),
         ("document_lines", "company_id"),
+        ("document_payments", "company_id"),
+        ("document_withholdings", "company_id"),
         ("cancellations", "company_id"),
         ("receipts", "company_id"),
         ("receipt_lines", "company_id"),
@@ -1136,13 +1167,13 @@ async fn a_receipt_only_settles_what_it_can() {
         (
             format!(
                 "insert into series (company_id, id, kind, code, validation_code)
-                     values ('{{C}}1', '{{C}}c', 'FR', 'A', 'AAAA4444'); {}",
+                     values ('{{C}}1', '{{C}}2', 'FS', 'A', 'AAAA5555'); {}",
                 in_document(
                     "'{C}3', 2, 'FT A/2', 'AAAA1111-2'",
-                    "'{C}c', 1, 'FR A/1', 'AAAA4444-1'"
+                    "'{C}2', 1, 'FS A/1', 'AAAA5555-1'"
                 )
             ),
-            change(&[("'FT A/2'", "'FR A/1'")]),
+            change(&[("'FT A/2'", "'FS A/1'")]),
             of_document,
         ),
         (
@@ -1307,7 +1338,7 @@ async fn series_have_identifiers_the_at_accepts() {
     )
     .await;
 
-    let insert = insert.replace("{validation}", "AAAA4444");
+    let insert = insert.replace("{validation}", "BBBB4444");
     for code in [
         "", "a b", "a/1", "é", "a..b", "-a", "a-", "AT1", "at1", "a\n", &too_long,
     ] {
@@ -1513,7 +1544,11 @@ async fn drafts_can_be_incomplete() {
         values ('{C}1', '{C}7', 2)";
     accepted(&mut app, line).await;
     // This isn't a day, but Postgres would take it.
-    for (table, column) in [("drafts", "date"), ("draft_lines", "tax_point_date")] {
+    for (table, column) in [
+        ("drafts", "date"),
+        ("draft_lines", "tax_point_date"),
+        ("draft_payments", "date"),
+    ] {
         let change = format!("update {table} set {column} = 'infinity'");
         let check = format!("{table}_{column}_check");
         refused(&mut app, &change, &check).await;
@@ -1532,6 +1567,14 @@ async fn amounts_in_drafts_are_numbers() {
         }
         // Issuing refuses it, but it's a number, and someone may be about to correct it.
         let change = format!("update draft_lines set {column} = -1");
+        accepted(&mut app, &change).await;
+    }
+    for table in ["draft_payments", "draft_withholdings"] {
+        for value in ["NaN", "infinity", "-infinity"] {
+            let change = format!("update {table} set amount = '{value}'");
+            refused(&mut app, &change, &format!("{table}_amount_check")).await;
+        }
+        let change = format!("update {table} set amount = -1");
         accepted(&mut app, &change).await;
     }
     let nothing = "update draft_lines set quantity = null, unit_price = null, vat_percent = null";
@@ -1837,7 +1880,11 @@ async fn migrating_again_changes_nothing() {
     let server = two_companies().await;
     let mut owner = server.connect(OWNER).await;
     open_fatura_servidor::migrate(&mut owner).await.unwrap();
-    accepted(&mut owner, "select from documents").await;
+    accepted(
+        &mut owner,
+        "select from documents where number = 1 and document_number ~ '^FT'",
+    )
+    .await;
 }
 
 /// The separation between companies doesn't apply to a superuser.

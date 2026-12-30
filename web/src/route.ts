@@ -10,8 +10,8 @@ export type Route =
   /** A code only works in the company that gave it. */
   | { at: 'code'; company: string }
   | { at: 'company'; company: string }
-  /** `isNew` until it's saved for the first time. */
-  | { at: 'draft'; company: string; id: string; isNew: boolean }
+  /** `isNew` until it's saved for the first time. `wasLost` as in `review`, for as long as it can still go out. */
+  | { at: 'draft'; company: string; id: string; isNew: boolean; wasLost?: boolean }
   /** `wasLost` after the answer to issuing got lost, so that whoever loads the page again knows that someone tried. */
   | { at: 'review'; company: string; id: string; wasLost: boolean }
   | { at: 'document'; company: string; id: string }
@@ -26,6 +26,15 @@ export type Route =
   | { at: 'outstanding'; company: string; customer: string | null; credited: boolean }
   /** The SAF-T file, for the AT. */
   | { at: 'saft'; company: string }
+  /** Who is in the company, and the invitations. A code that was just made is never in the address. */
+  | { at: 'people'; company: string }
+  | { at: 'invite'; company: string }
+  | { at: 'person'; company: string; id: string }
+  /**
+   * The right invoice in the place of the one of `id`. `invoice` and `note` are of what goes out, also before there is any, so an answer
+   * that got lost is found by them. `wasLost` as in `review`.
+   */
+  | { at: 'replace'; company: string; id: string; invoice: string; note: string; step: 'answer' | 'review'; wasLost: boolean }
   | { at: 'nowhere' }
 
 /** What happened to a document, as it goes in the address. */
@@ -60,6 +69,10 @@ const CANCEL_RECEIPT = pattern('/empresas/:id/recibos/:id/anular')
 const OUTSTANDING = pattern('/empresas/:id/falta-recibo')
 const CREDITED = pattern('/empresas/:id/creditado-depois-de-pago')
 const SAFT = pattern('/empresas/:id/saft')
+const PEOPLE = pattern('/empresas/:id/pessoas')
+const INVITE = pattern('/empresas/:id/pessoas/convidar')
+const PERSON = pattern('/empresas/:id/pessoas/:id')
+const REPLACE = pattern('/empresas/:id/documentos/:id/substituir')
 
 export function readRoute(address: string): Route {
   const [path = '', search = ''] = address.split('?')
@@ -73,7 +86,7 @@ export function readRoute(address: string): Route {
   const [codeOf] = of(CODE) ?? []
   if (codeOf) return { at: 'code', company: codeOf }
   const draft = of(DRAFT)
-  if (draft) return { at: 'draft', company: draft[0], id: draft[1], isNew: marks.has('novo') }
+  if (draft) return { at: 'draft', company: draft[0], id: draft[1], isNew: marks.has('novo'), ...(marks.has('sem-resposta') && { wasLost: true }) }
   const review = of(REVIEW)
   if (review) return { at: 'review', company: review[0], id: review[1], wasLost: marks.has('sem-resposta') }
   const correct = of(CORRECT)
@@ -103,6 +116,19 @@ export function readRoute(address: string): Route {
   }
   const [saft] = of(SAFT) ?? []
   if (saft) return { at: 'saft', company: saft }
+  const [people] = of(PEOPLE) ?? []
+  if (people) return { at: 'people', company: people }
+  const [invite] = of(INVITE) ?? []
+  if (invite) return { at: 'invite', company: invite }
+  const replace = of(REPLACE)
+  if (replace) {
+    const [invoice, note] = ['fatura', 'nota'].map((it) => marks.get(it)?.toLowerCase() ?? '') as [string, string]
+    // Without them nobody would find what went out.
+    if (!ONE.test(invoice) || !ONE.test(note)) return { at: 'document', company: replace[0], id: replace[1] }
+    return { at: 'replace', company: replace[0], id: replace[1], invoice, note, step: marks.has('rever') ? 'review' : 'answer', wasLost: marks.has('sem-resposta') }
+  }
+  const person = of(PERSON)
+  if (person) return { at: 'person', company: person[0], id: person[1] }
   const document = of(DOCUMENT)
   return document ? { at: 'document', company: document[0], id: document[1] } : { at: 'nowhere' }
 }
@@ -117,7 +143,7 @@ export function addressOf(route: Exclude<Route, { at: 'nowhere' }>): string {
     case 'code':
       return `${company}/codigo`
     case 'draft':
-      return `${company}/rascunhos/${route.id}${route.isNew ? '?novo' : ''}`
+      return `${company}/rascunhos/${route.id}${route.isNew ? '?novo' : route.wasLost ? '?sem-resposta' : ''}`
     case 'review':
       return `${company}/rascunhos/${route.id}/rever${route.wasLost ? '?sem-resposta' : ''}`
     case 'document':
@@ -132,6 +158,14 @@ export function addressOf(route: Exclude<Route, { at: 'nowhere' }>): string {
       return `${company}/${route.credited ? 'creditado-depois-de-pago' : 'falta-recibo'}${route.customer ? `?cliente=${route.customer}` : ''}`
     case 'saft':
       return `${company}/saft`
+    case 'people':
+      return `${company}/pessoas`
+    case 'invite':
+      return `${company}/pessoas/convidar`
+    case 'replace':
+      return `${company}/documentos/${route.id}/substituir?fatura=${route.invoice}&nota=${route.note}${route.step === 'review' ? '&rever' : ''}${route.wasLost ? '&sem-resposta' : ''}`
+    case 'person':
+      return `${company}/pessoas/${route.id}`
     case 'correct':
       return `${company}/documentos/${route.id}/corrigir${route.why ? `?porque=${WHY[route.why]}` : ''}`
   }

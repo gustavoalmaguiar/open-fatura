@@ -14,6 +14,8 @@ export const at = {
   date: 'date',
   series: 'series',
   newLine: 'new-line',
+  /** The notice of a company that stopped, when this may already be out. */
+  stopped: 'stopped',
   line: (field: LinePlace, key: string) => `${field}-${key}`,
 }
 export type LinePlace = 'description' | 'quantity' | 'price' | 'vat' | 'exemption' | 'actions'
@@ -91,7 +93,7 @@ function placeOf(problem: FieldProblem, checked: Checked, now: SaveDraft, writte
 }
 
 /** What is wrong, in the order of the page. */
-export function problemsOf(state: Pick<OpenState, 'checked' | 'written' | 'saving' | 'revision'>): Found[] {
+export function problemsOf(state: Pick<OpenState, 'checked' | 'written' | 'saving' | 'revision'> & Partial<Pick<OpenState, 'mayBeOut'>>): Found[] {
   const { checked, written, saving, revision } = state
   const now = contentOf(written)
   const found: Found[] = []
@@ -114,7 +116,9 @@ export function problemsOf(state: Pick<OpenState, 'checked' | 'written' | 'savin
   const sent: Checked = { check: null as never, keys: written.lines.map((it) => it.key), content: now, customer: written.customer }
   for (const [problems, about] of [[refused, sent], [checked?.check.problems ?? [], checked]] as const) {
     for (const problem of problems) {
-      const place = about && placeOf(problem, about, now, written)
+      // What the server says tells where else to issue, and that is only for what can't have gone out.
+      const isUnsure = problem.code === 'company_stopped' && state.mayBeOut === true
+      const place = isUnsure ? { at: at.stopped, text: t.review.stoppedBut.invoice } : about && placeOf(problem, about, now, written)
       if (place) add({ ...place, isMissing: problem.code === 'required' })
     }
   }

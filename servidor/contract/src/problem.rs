@@ -271,8 +271,10 @@ field_codes! {
     /// `value` is what is outstanding, after the credit notes and the other receipts. Never zero.
     MoreThanOutstanding "Neste documento só falta receber {} euros, já com o que o cliente reteve. Baixe o valor.",
     Zero "Tem de ser mais do que zero. Corrija o valor ou retire a linha.",
-    /// Only invoices and debit notes. An invoice-receipt was paid when it was issued.
+    /// Only invoices and debit notes.
     NotReceivable "Só se passam recibos de faturas e de notas de débito. Retire este documento.",
+    /// An invoice-receipt.
+    PaidWhenIssued "Esta fatura-recibo já está paga, e o recibo era do mesmo dinheiro. Retire-a.",
     DocumentCancelled "Este documento foi anulado. Retire-o do recibo.",
     /// Even if it's the same person, with two records.
     OtherCustomer "Este documento é de outra ficha de cliente. Passe um recibo à parte para ele.",
@@ -283,9 +285,33 @@ field_codes! {
     /// Our choice: a receipt is of what was already received.
     PaymentAfterReceipt "O pagamento tem uma data posterior à do recibo. Corrija uma das datas.",
     /// Our choice, even if someone confirms a receipt with a date in the future.
-    PaymentInFuture "O pagamento tem uma data que ainda não chegou. Se a data está errada, corrija-a. Se ainda não recebeu, passe o recibo nesse dia.",
+    PaymentInFuture "O pagamento tem uma data que ainda não chegou. Se a data está errada, corrija-a. Se ainda não recebeu, espere por esse dia.",
     /// Our choice. `value` is the date of the document.
     BeforeDocument "Este documento é de {}, e o recibo não pode ser anterior. Mude a data do recibo.",
+    // Only in the draft of a sale, in what was already received.
+    /// The type of the document is the last thing to choose, so the draft keeps it. Our choice.
+    OnlyInInvoiceReceipts "Uma fatura não diz o que já recebeu. Se recebeu tudo, escolha uma série de faturas-recibo. Se recebeu só uma parte, emita a fatura e passe depois um recibo.",
+    /// `value` is how much. That an invoice-receipt is of all of it is our choice (docs/duvidas-at.md, 5.24).
+    PaidTooLittle "Faltam {} €. Se recebeu só uma parte, passe uma fatura e registe já o que recebeu num recibo. Se o cliente lhe reteve imposto, escreva-o.",
+    /// `value` is how much.
+    PaidTooMuch "Os pagamentos e a retenção somam mais {} € do que o total. Corrija os valores, ou o preço.",
+    NothingToPay "O total é zero, e por isso não há nada para receber. Passe uma fatura.",
+    /// AT, frequently asked questions 5813 and 5855.
+    SoldBefore "Vendeu num dia e recebeu noutro. Passe uma fatura e, do que recebeu, um recibo. Se foi no mesmo dia, corrija as datas.",
+    /// An advance payment needs an invoice on the day it comes in (Código do IVA, article 36(1)(c)).
+    PaidBeforeSale "Recebeu antes do dia da venda. Se foi no mesmo dia, corrija as datas. Se é um adiantamento que recebeu hoje, ponha na linha o dia de hoje e escreva na descrição que é um adiantamento. Se o recebeu noutro dia, já devia ter passado um documento: fale com o contabilista.",
+    PaymentAfterDocument "O pagamento tem uma data posterior à do documento. Corrija uma das datas.",
+    /// Someone has to confirm it, in each payment. It was due on the day in which it was paid (Código do IVA, article 36(1)(c)).
+    PaidEarlier "Vendeu e recebeu antes da data deste documento. Confirme as datas. A fatura devia ter saído no dia em que recebeu. Se só está atrasada, emita-a na mesma. Se está a passar outra no lugar de uma que anulou, ficam as datas verdadeiras.",
+    /// Only a warning, and nobody has to confirm it (Código do IRS, article 101-B(1) and (2)).
+    WithheldAndWaived "Tem retenção e também a dispensa. Só combinam se uma parte for reembolso de despesas ou comissões. Na dúvida, fale com o contabilista.",
+    /// Someone has to confirm it. `value` is the number of the invoice or of the debit note that the customer owes.
+    MayPayInvoice "Este cliente tem por receber {}, com este mesmo valor. Se é esse dinheiro, não emita outra: registe o pagamento dessa, ou a venda fica faturada duas vezes.",
+    /// Someone has to confirm it. `value` is the number of the other document and the time when it was saved, as in
+    /// `FR A/12 10:15`.
+    RepeatedPayment "Já registou este valor, deste cliente e deste dia: {}. Se é outra venda, continue.",
+    /// It would have to separate what the law asks for (Decreto-Lei n.º 71/2013, annex, article 6(3)).
+    CashVatReceipt "O programa ainda não passa faturas-recibo no regime de IVA de caixa. Passe uma fatura e fale com o contabilista: o recibo ainda não se faz aqui.",
     // Only when cancelling.
     /// Of an invoice or a debit note. The receipts have to be cancelled first.
     HasReceipts "Este documento tem recibos. Anule primeiro os recibos. Se foi uma devolução ou um desconto, não o anule: faça uma nota de crédito.",
@@ -305,6 +331,9 @@ field_codes! {
     /// The program can't move what was paid to the new invoice yet. The receipt is true, so nobody is told to cancel
     /// it, nor to credit the invoice and stay without one.
     ReceiptsStay "Esta fatura já tem recibos, e o programa ainda não sabe passar o que foi pago para a fatura nova. Não anule um recibo do que recebeu, nem credite a fatura sem passar a nova. Fale com o contabilista.",
+    /// The invoice to replace is an invoice-receipt. Whoever credits it can't say in the draft of the new one which one it
+    /// corrects, and it has to (Ofício-Circulado n.º 25131/2026, 66), so nobody is told to.
+    InvoiceReceiptStays "Esta fatura-recibo diz que já está paga, e o programa ainda não sabe passar isso para outra. Se o cliente lhe devolveu o original, anule-a e emita outra, com o dia em que recebeu. Se não recebeu o dinheiro, a nova é uma fatura, e não uma fatura-recibo. Se o original não voltou, fale com o contabilista.",
     /// `value` is the number of the one that is in its place.
     Replaced "Esta fatura já tem outra no lugar dela, a {}. Se essa também tiver um erro, corrija essa.",
     /// Nothing of what the invoice says about the customer would change.
@@ -388,6 +417,10 @@ impl FieldCode {
                 | Self::BaseMoves
                 | Self::VatDoesNotFit
                 | Self::UnusualVatRate
+                | Self::PaidTooLittle
+                | Self::PaidTooMuch
+                | Self::MayPayInvoice
+                | Self::RepeatedPayment
         )
     }
 
@@ -405,8 +438,11 @@ impl FieldCode {
             | Self::CentsDiffer
             | Self::LessThanInvoice
             | Self::BaseMoves
-            | Self::VatDoesNotFit => self.text().replace("{}", &value.replace('.', ",")),
+            | Self::VatDoesNotFit
+            | Self::PaidTooLittle
+            | Self::PaidTooMuch => self.text().replace("{}", &value.replace('.', ",")),
             Self::UnusualVatRate => self.text().replace("{}", &usual(value)),
+            Self::RepeatedPayment => self.text().replace("{}", &at_what_time(value)),
             Self::VatCorrectedSince => self.text().replace("{}", &corrected(value)),
             _ => self.text().replace("{}", value),
         }
@@ -419,6 +455,14 @@ fn corrected(value: &str) -> String {
     match &parts[..] {
         [before, now, vat] => format!("de {before}% para {now}%, uma diferença de {vat} euros,"),
         _ => value.into(),
+    }
+}
+
+/// `FR A/12 10:15`, as people say it.
+fn at_what_time(value: &str) -> String {
+    match value.rsplit_once(' ') {
+        Some((number, time)) => format!("{number}, às {time}"),
+        None => value.to_string(),
     }
 }
 
@@ -474,7 +518,7 @@ pub struct FieldProblem {
     /// Where it is, as in RFC 6901: `/lines/1/quantity`. In RFC 9457 it starts with `#`. Here it
     /// doesn't. What comes from a record has the name of the record first: `/lines/1/product/unit`.
     pub pointer: String,
-    /// As people count them, from 1. In a receipt it can also be of the payments or of the withholdings,
+    /// As people count them, from 1. In a receipt and in the draft of a sale it can also be of the payments or of the withholdings,
     /// and `field` says which. `null` outside these lists.
     pub line: Option<u32>,
     /// Such as `quantity` or `product.unit`, and in a note `change.less.by`. Outside the lines, it starts with
@@ -484,7 +528,7 @@ pub struct FieldProblem {
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
     /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, how much in `base_moves`,
-    /// `vat_does_not_fit`, `cents_differ` and `less_than_invoice`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
+    /// `vat_does_not_fit`, `cents_differ`, `less_than_invoice`, `paid_too_little` and `paid_too_much`, which document it is in `may_pay_invoice` and `repeated_payment`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
     /// numbers of the notes in `debit_notes_stay` and `debit_notes_of_other`, what would go in the field in
     /// `unusual_vat_rate` and the date of the document in `before_document` and `note_in_future`. In `locked_nif` and `locked_name`, the
     /// characters that the PDF can't write, if any: the text doesn't say them.

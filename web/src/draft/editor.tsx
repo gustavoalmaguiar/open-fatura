@@ -120,7 +120,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
     }
     // Whoever comes back begins where they were.
     draft.goTo = lastField.current
-    still(() => go({ at: 'review', company, id: draft.id, wasLost: draft.state.wasLost }))
+    still(() => go({ at: 'review', company, id: draft.id, wasLost: draft.state.mayBeOut }))
   }
 
   const press = (event: KeyboardEvent) => {

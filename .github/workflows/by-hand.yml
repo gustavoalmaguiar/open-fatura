@@ -24,3 +24,6 @@ jobs:
   motor:
     name: By hand
     uses: ./.github/workflows/motor.yml
+  screens:
+    name: By hand, the screens
+    uses: ./.github/workflows/screens.yml

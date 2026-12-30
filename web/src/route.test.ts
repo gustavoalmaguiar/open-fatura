@@ -14,6 +14,7 @@ test('an address brings back the same place', () => {
     { at: 'company', company },
     { at: 'draft', company, id, isNew: true },
     { at: 'draft', company, id, isNew: false },
+    { at: 'draft', company, id, isNew: false, wasLost: true },
     { at: 'review', company, id, wasLost: true },
     { at: 'review', company, id, wasLost: false },
     { at: 'document', company, id },
@@ -27,9 +28,16 @@ test('an address brings back the same place', () => {
     { at: 'outstanding', company, customer: null, credited: false },
     { at: 'outstanding', company, customer: id, credited: true },
     { at: 'saft', company },
+    { at: 'people', company },
+    { at: 'invite', company },
+    { at: 'person', company, id },
+    { at: 'replace', company, id, invoice: company, note: id, step: 'answer', wasLost: false },
+    { at: 'replace', company, id, invoice: company, note: id, step: 'review', wasLost: true },
   ]
   for (const place of places) assert.deepEqual(readRoute(addressOf(place)), place)
   assert.deepEqual(readRoute(`/empresas/${company}/`), { at: 'company', company })
+  // Without the identifiers there is no telling what went out.
+  assert.deepEqual(readRoute(`/empresas/${company}/documentos/${id}/substituir`), { at: 'document', company, id })
   assert.deepEqual(readRoute(`/empresas/${company.toUpperCase()}`), { at: 'company', company })
 })
 

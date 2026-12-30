@@ -556,6 +556,20 @@ test('whoever keeps something is told once, as soon as it is no longer theirs', 
   assert.equal(times, 2)
 })
 
+test('what is not allowed reads the session again, because the role may be another one now', async () => {
+  const { keeper, person, say } = await signedIn()
+  const member = { ...ana, membership: { ...ana.membership!, role: 'member' as const } }
+  const refusal = no('not_allowed')
+  for (const ask of [person.ask, person.askOnce, person.askMine]) {
+    keeper.signedIn(ana)
+    say(ok(member))
+    const refused = request(refusal)
+    assert.deepEqual(await ask(refused), refusal)
+    assert.equal(refused.entries.length, 1)
+    assert.ok(keeper.state.is === 'signed_in' && keeper.state.session.membership?.role === 'member')
+  }
+})
+
 test('a connection that hangs is given up after ten seconds, and it asks again', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let hangs = false

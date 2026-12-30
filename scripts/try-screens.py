@@ -3,17 +3,20 @@
 """Starts everything that the screens need, with made up data, to try them in a browser.
 
 Usage: scripts/try-screens.py [--built] [--empty] [--keep] [--port N] [-- command ...]
+       scripts/try-screens.py --only-build
 
 It makes a new Postgres, a key, three companies, their series and some invoices, all in a new folder that only you
 can read, and says the address to open. Ctrl-C stops it, and deletes that folder.
 
   --built   don't compile anything, and use what is already there
+  --only-build  compile everything, for --built, and stop
   --empty   only one company and its series, with a code for its administrator, as in a real installation
   --keep    leave the folder there at the end, with the data and the logs
   --port N  where to listen. Without it, 8080 if nobody is there, or any other. With a command, any
 
 With a command after `--`, it runs that instead of waiting, with the address and the accounts in
-OPEN_FATURA_TRY, as JSON, and then stops.
+OPEN_FATURA_TRY, as JSON, and then stops. If it fails and there is a folder in OPEN_FATURA_FAILED, what each program
+said stays there.
 
 It needs Rust, Node, pnpm and the programs of Postgres 18 in PATH. The program is compiled with a made up
 producer, so nothing that it issues is a real invoice (docs/servidor-http.md).
@@ -23,6 +26,7 @@ import argparse
 import datetime
 import json
 import os
+import random
 import re
 import shutil
 import signal
@@ -67,21 +71,32 @@ def build():
     )
     # What signs and what draws here are only for tests, and nothing that comes out of them is worth anything.
     subprocess.run([*cargo, "-p", "open-fatura-testes"], cwd=ROOT, check=True)
-    subprocess.run(["pnpm", "install", "--frozen-lockfile"], cwd=ROOT / "web", check=True)
-    subprocess.run(["pnpm", "build"], cwd=ROOT / "web", check=True)
+    # Through a shell, because npm can install pnpm without the line that says what runs it, and only a shell guesses.
+    for command in ["pnpm install --frozen-lockfile", "pnpm build"]:
+        subprocess.run(["sh", "-c", command], cwd=ROOT / "web", check=True)
+
+
+# None of these goes to a connection on its way out: those get theirs from 32768 up in Linux, and from 49152 in macOS. The
+# server only listens in 127.0.0.1, and whoever asks for localhost tries [::1] first. When the port was one of theirs, once in
+# some thousands that connection went out from the same port, connected to itself, and got its own request as the answer.
+PORTS = range(20000, 32768)
 
 
 def free_port(wanted, is_for_a_person):
     # An address that is always the same is only good for people. Two runs at the same time would both take it.
-    for port in [wanted] if wanted else [8080, 0] if is_for_a_person else [0]:
+    always = [wanted] if wanted else [8080] if is_for_a_person else []
+    for port in [*always, *([] if wanted else random.sample(PORTS, 100))]:
         with socket.socket() as attempt:
-            attempt.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # To have it again right after stopping, as the server does. In macOS it also takes one that another program has in
+            # every address, so it's not for the ones that nobody asked for.
+            if port in always:
+                attempt.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 attempt.bind(("127.0.0.1", port))
             except OSError:
                 continue
-            return attempt.getsockname()[1]
-    sys.exit(f"port {wanted} is taken")
+            return port
+    sys.exit(f"port {wanted} is taken" if wanted else "no port is free")
 
 
 def wait_until(is_ready, process, log):
@@ -209,6 +224,11 @@ class Place:
         logs = [(log.name, log.read_text(errors="replace")[-2000:]) for log in self.folder.glob("*.log")]
         return "\n".join(f"--- {name}\n{text}" for name, text in sorted(logs))
 
+    def leave_logs(self, folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        for log in self.folder.glob("*.log"):
+            shutil.copyfile(log, folder / log.name)
+
     def close(self, keep):
         # Whoever is in a hurry presses Ctrl-C again, and that would leave half of it behind.
         for way_to_stop in [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]:
@@ -320,6 +340,7 @@ def add_examples(person):
         line |= {"unit_price": price, "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR"}
         line |= {"vat_percent": "23", "exemption_code": None, "tax_point_date": None}
         content = {"series_id": series, "date": day.isoformat(), "customer": {"record": who}}
+        content |= {"payments": [], "withholdings": [], "waives_withholding": False}
         draft = person.create("drafts", {**content, "lines": [line]})
         check = person.ask("POST", f"{person.company}/drafts/{draft}/check")
         body = {"fingerprint": check["fingerprint"], "confirmed": check["to_confirm"]}
@@ -333,17 +354,22 @@ def main():
         options, command = options[:place], options[place + 1 :]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--built", action="store_true")
+    parser.add_argument("--only-build", action="store_true")
     parser.add_argument("--empty", action="store_true")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--port", type=int, default=0)
     options = parser.parse_args(options)
     if not options.built:
         build()
+    if options.only_build:
+        return 0
 
     # Whatever stops this script, it still stops the rest.
     for way_to_stop in [signal.SIGTERM, signal.SIGHUP]:
         signal.signal(way_to_stop, lambda *_: sys.exit(1))
     place = Place(free_port(options.port, command is None))
+    # Until something says that all went well, also when it doesn't even start.
+    code = 1
     try:
         companies = place.open([COMPANY] if options.empty else [COMPANY, *OTHERS])
         known = {"address": place.address, "folder": str(place.folder), "password": PASSWORD}
@@ -356,7 +382,8 @@ def main():
                     add_examples(person)
         if command:
             environment = {**os.environ, "OPEN_FATURA_TRY": json.dumps(known)}
-            return subprocess.run(command, env=environment, check=False).returncode
+            code = subprocess.run(command, env=environment, check=False).returncode
+            return code
         [first, *_] = companies
         where = first["code_address"] if options.empty else f"{place.address}/empresas/{first['id']}"
         print(f"\nAbra {where} no Chrome, no Edge ou no Firefox.")
@@ -379,7 +406,11 @@ def main():
         print("\nA parar…", flush=True)
         return 0
     finally:
-        place.close(options.keep)
+        try:
+            if command and code and os.environ.get("OPEN_FATURA_FAILED"):
+                place.leave_logs(Path(os.environ["OPEN_FATURA_FAILED"]))
+        finally:
+            place.close(options.keep)
 
 
 if __name__ == "__main__":

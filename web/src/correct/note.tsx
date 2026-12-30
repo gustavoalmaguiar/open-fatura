@@ -3,13 +3,13 @@
 // wants something else deletes it and answers again. If someone corrects the same invoice first, nothing goes out until
 // the person says that they saw it.
 import { useEffect, useState } from 'react'
-import { usePlaceOf } from '../company/place.tsx'
+import { isOfStopped, saysStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
-import type { Draft, DraftCheck, FieldProblem, Problem, Warning } from '../contract/types.ts'
+import type { Decimal, Draft, DraftCheck, FieldProblem, Problem, Warning } from '../contract/types.ts'
 import { ofDraft, Paper } from '../document/paper.tsx'
 import { Confirm, withIt } from '../draft/confirm.tsx'
 import { customerDetails } from '../draft/customer.tsx'
-import { Doubt, OnceKnown, Tried } from '../draft/doubt.tsx'
+import { Doubt, OnceKnown, Stopped, Tried } from '../draft/doubt.tsx'
 import { howItWentOut } from '../draft/reviewed.ts'
 import { isSameAmount } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
@@ -21,7 +21,7 @@ import { useTurn } from '../parts/turn.ts'
 import { addressOf, go } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { Effects } from './cancelling.tsx'
-import { cameAfter, effectOf } from './change.ts'
+import { cameAfter, effectOf, withoutReceipt } from './change.ts'
 import { Changed, News } from './news.tsx'
 import { Notes, type Known } from './notes.tsx'
 import { useForSure } from './sure.ts'
@@ -66,6 +66,10 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
   const detailsOf = (code: Warning) => [...check.warnings, ...found].filter((it) => it.code === code).map((it) => it.detail)
   const mustSee = isChanged && !hasSeen
   useEffect(() => setConfirmed(new Set()), [check.fingerprint])
+  useOnceOpen(isOfStopped(refusal) || saysStopped(check), () => {
+    if (isOfStopped(refusal)) setRefusal(null)
+    if (saysStopped(check)) void onReload()
+  })
   if (!corrects) return null
 
   /** What the refusal asks for, also while nobody knows what happened to an earlier request. */
@@ -146,8 +150,24 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
   const { settled } = check.totals ?? {}
   const saysBase = settled != null && !isSameAmount(settled.net, '0')
   const effect = effectOf(kind, draft.lines, corrects.correction)
-  const effects = gross === null ? [] : text.effects[effect](corrects.document_number, gross)
-  const canIssue = check.problems.length === 0 && !details.stopped
+  const left = check.invoice_after
+  const isThere = (it: Decimal) => !isSameAmount(it, '0')
+  // Someone may have paid what this note takes, and nobody registered it.
+  const mayHavePaid = kind === 'NC' && gross !== null && left !== null ? withoutReceipt(known.owed, gross, left) : null
+  // As the server says them, without adding them up. Nothing is said of the ones at zero, except of the total.
+  const after = left === null ? text.after.notYet : [
+    text.after.total(left.total),
+    isThere(left.outstanding) && text.after.outstanding(left.outstanding),
+    isThere(left.to_return) && text.after.toReturn(left.to_return),
+    mayHavePaid && (mayHavePaid === 'rest' ? text.after.ifPaidTheRest : text.after.ifPaid(!isThere(left.total))),
+    isThere(left.to_return) && left.withheld !== null && text.after.withheld(left.withheld),
+    isThere(left.outstanding_in_debit_notes) && text.after.inDebitNotes(left.outstanding_in_debit_notes),
+  ].filter(Boolean).join(' ')
+  // Correcting the note solves nothing here, and what is wrong is already said.
+  const isOver = corrects.cancelled || (kind === 'NC' && known.correctable.credited)
+  const effects = isOver ? [] : gross === null ? [after] : text.effects[effect](corrects.document_number, gross, after)
+  const isStopped = details.stopped || isOfStopped(refusal) || isOfStopped(unknown)
+  const canIssue = check.problems.length === 0 && !isStopped
   const isBusy = phase !== 'ready' || isReading
   return (
     <main className="page narrow review">
@@ -248,7 +268,14 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
       ))}
       {mustConfirm && !mustSee && toConfirm.some((it) => !confirmed.has(it)) && <p className="error">{t.review.confirmFirst}</p>}
       {phase === 'silence' && <p role="status">{t.review.silence}</p>}
-      <OnceKnown isGoing={isBusy} unknown={unknown}>{refusal && <Refused {...refusal} isAside={wasLost} />}</OnceKnown>
+      {isStopped && !isBusy && (
+        <Stopped
+          mayBeOut={unknown !== null || wasLost}
+          what="note"
+          see={{ to: addressOf({ at: 'document', company, id: corrects.id }), label: t.review.stoppedBut.see(corrects.document_number) }}
+        />
+      )}
+      <OnceKnown isGoing={isBusy} unknown={unknown}>{refusal && !isStopped && <Refused {...refusal} isAside={wasLost} />}</OnceKnown>
       {stillUnknown && <p role="status">{stillUnknown}</p>}
       {canIssue && (
         <p>

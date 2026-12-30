@@ -162,6 +162,64 @@ h2.second {
   color: var(--soft);
   text-decoration: line-through;
 }
+.row > .whole {
+  display: grid;
+  gap: 10px;
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+.row > .whole.actions {
+  display: flex;
+  gap: 8px 20px;
+}
+.row > .whole > .link {
+  margin: 0 -8px;
+}
+.invite {
+  display: grid;
+  /* A long name doesn't make it wider than the phone. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  overflow-wrap: anywhere;
+}
+.invite .button {
+  max-width: 100%;
+}
+section.invite {
+  gap: 8px;
+  margin-top: 16px;
+}
+.given {
+  display: grid;
+  gap: 2px;
+}
+.given dt {
+  color: var(--soft);
+}
+.given dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 20px;
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.given code {
+  font-size: 20px;
+  line-height: 28px;
+}
+section.sending {
+  gap: 16px;
+}
+.message {
+  display: grid;
+  gap: 8px;
+}
+.letter {
+  padding: 16px 20px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 .row:focus-visible {
   outline-offset: -2px;
 }
@@ -191,7 +249,7 @@ h2.second {
 }
 
 @media (hover: hover) {
-  .row:hover,
+  a.row:hover,
   .company:hover,
   .account:hover {
     background: var(--hover);

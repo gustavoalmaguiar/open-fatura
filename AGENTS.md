@@ -132,7 +132,7 @@ gh run list --workflow by-hand.yml --branch <ramo>
 
 Corre o ramo tal como está, e o pull request corre-o já junto com a `main`. Por isso **não conta para o pull request**, que volta a correr tudo. Não inclui o CodeQL, as regras dos commits nem o guia de instalação.
 
-- **Não o peças por hábito.** Ocupa até 7 máquinas ao mesmo tempo, e o GitHub só dá 20 a uma conta gratuita, para todos. Pode atrasar os pull requests dos outros.
+- **Não o peças por hábito.** Ocupa até 11 máquinas ao mesmo tempo, e o GitHub só dá 20 a uma conta gratuita, para todos. Pode atrasar os pull requests dos outros.
 - **Um ramo de segurança não se testa aqui:** o resultado é público.
 
 Contrato entre o servidor e os ecrãs. Os ficheiros de `web/src/contract/` são gerados pelos testes: não os alteres à mão. Se mudares `servidor/contract/`, gera-os outra vez com o primeiro comando. O resto está em [docs/contrato.md](docs/contrato.md).
@@ -142,13 +142,25 @@ UPDATE_CONTRACT=1 cargo test --locked -p open-fatura-servidor-contract
 cd web && pnpm install --frozen-lockfile && pnpm check && pnpm test
 ```
 
-Ecrãs, para experimentar com dados inventados. O primeiro comando compila tudo, cria três empresas e diz o endereço. Precisa do que está em cima, incluindo o Postgres. Os outros dois fazem o percurso inteiro num Chrome sem janela, com um perfil temporário, contra o programa verdadeiro: da entrada ao PDF, com respostas perdidas pelo meio. Com `OPEN_FATURA_PICTURES=<pasta>`, deixam uma imagem de cada ecrã. O CI ainda não os corre.
+Ecrãs, para experimentar com dados inventados. O primeiro comando compila tudo, cria três empresas e diz o endereço. Precisa do que está em cima, incluindo o Postgres. Os outros dois fazem o percurso inteiro num Chrome sem janela, com um perfil temporário, contra o programa verdadeiro: da entrada ao PDF, com respostas perdidas pelo meio. Com `OPEN_FATURA_PICTURES=<pasta>`, deixam uma imagem de cada ecrã.
 
 ```sh
 scripts/try-screens.py
 scripts/try-screens.py -- pnpm --dir web journey
 scripts/try-screens.py --empty -- pnpm --dir web first-invoice
 ```
+
+O CI corre-os em cada pull request e na `main` (`.github/workflows/screens.yml`), em Linux, com um servidor para cada ficheiro. Só não os corre quando tudo o que mudou é documentação ou outro workflow. Um ficheiro novo em `web/browser` corre sem ninguém o acrescentar, e um teste falha se faltar no `journey` de `web/package.json`, se estiver numa subpasta ou se não acabar em `.ts`. Numa cópia privada, gasta os minutos da tua conta. Para repetir aqui um dos ficheiros, com os programas já compilados:
+
+```sh
+scripts/try-screens.py --only-build
+scripts/ci_jobs.py journey correcting
+```
+
+- **Nada se repete sozinho.** Se falhar uma vez, há uma causa, mesmo que depois passe: procura-a antes de o correr de novo. Quem o repetir à mão fica com um aviso que diz que não foi à primeira. Para um percurso que depende do tempo, espera pelo que aparece no ecrã, em vez de aumentar a espera.
+- **Dois ficheiros nunca se encontram aqui**, porque cada um tem o seu servidor. Se convidarem alguém com o mesmo nome, só o `pnpm journey`, num computador, dá por isso.
+- **Quando um falha**, a página da corrida guarda durante 5 dias uma imagem de cada página que estava aberta e o que os programas disseram (`failed-<ficheiro>-<tentativa>`). Os dados são inventados. Vêm de pull requests de qualquer pessoa: são para se ver, e nenhum workflow os pode ler.
+- **O `Screens` ainda não é obrigatório na `main`.** Até ser, quem junta olha para ele. Para o exigir, quem mantém o projeto acrescenta `Screens` às verificações obrigatórias, ao lado de `Tests`. Quando nada pode estragar um ecrã, ele corre na mesma e passa.
 
 O que um ecrã não pode fazer está em [docs/servidor-http.md](docs/servidor-http.md#os-ecrãs). Os textos vão todos em `web/src/texts/`, e um teste falha se houver um fora de lá.
 

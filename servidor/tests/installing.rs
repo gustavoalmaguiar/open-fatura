@@ -294,7 +294,11 @@ async fn a_wrong_series_is_refused_before() {
         assert_eq!(created.is_ok(), !cash_vat, "{created:?}");
     }
     // Only invoices come back from their duplicates for now.
-    for (kind, expected) in [("FT", vec![]), ("NC", vec![Some("recovers_year")])] {
+    for (kind, expected) in [
+        ("FT", vec![]),
+        ("FR", vec![Some("recovers_year")]),
+        ("NC", vec![Some("recovers_year")]),
+    ] {
         let series = NewSeries {
             kind,
             code: "D",
@@ -305,8 +309,8 @@ async fn a_wrong_series_is_refused_before() {
         let problems = check_series(series).into_iter().map(|it| it.field);
         assert_eq!(problems.collect::<Vec<_>>(), expected);
     }
-    // The tables take these types, and nobody can issue in them yet.
-    for kind in ["FS", "FR"] {
+    // The tables take a simplified invoice, and nobody can issue one yet.
+    for (kind, problems) in [("FS", 1), ("FR", 0)] {
         let series = NewSeries {
             kind,
             code: "A",
@@ -314,6 +318,6 @@ async fn a_wrong_series_is_refused_before() {
             cash_vat: false,
             recovers_year: None,
         };
-        assert_eq!(check_series(series).len(), 1);
+        assert_eq!(check_series(series).len(), problems);
     }
 }

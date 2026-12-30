@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // From what a person says about an invoice to the note that says it. People think of what came back, or of the right
 // price, and a note says the difference. Everything else comes from the invoice, and the server works out the totals.
-import type { Correctable, CorrectableLine, Decimal, Document, DocumentKind, NoteCorrection, NoteLine, VatCategory } from '../contract/types.ts'
-import { amountOf, isSameAmount, readNumber, roundedTo, units } from '../numbers.ts'
+import type { Correctable, CorrectableLine, Decimal, Document, DocumentKind, InvoiceAfter, NoteCorrection, NoteLine, VatCategory } from '../contract/types.ts'
+import { amountOf, isLess, isSameAmount, readNumber, roundedTo, units } from '../numbers.ts'
 import type { Why } from '../route.ts'
 import { PRICE_PLACES, QUANTITY_PLACES } from '../draft/content.ts'
 
@@ -190,6 +190,20 @@ export function effectOf(
   if (lines.some((it) => it.units_returned)) return 'returned'
   // The customer keeps it all and pays nothing: either another invoice comes next, or it was given to them.
   return correction && 'everything' in correction ? 'replaced' : 'less'
+}
+
+/** What has no receipt, of an invoice and of all of its debit notes. */
+export type Owed = Pick<InvoiceAfter, 'outstanding' | 'outstanding_in_debit_notes'>
+
+/**
+ * What a credit note takes of what has no receipt. If the customer had already paid it, and nobody registered it, that money goes back
+ * too, and `to_return` doesn't count it. `all` if the note takes nothing else, and `rest` if it also takes something with a receipt.
+ * The amounts are the ones of the server, and they are only compared.
+ */
+export function withoutReceipt(owed: Owed, gross: Decimal, after: InvoiceAfter): 'all' | 'rest' | null {
+  if (isSameAmount(gross, '0')) return null
+  if (isSameAmount(after.to_return, '0')) return 'all'
+  return isLess(after.outstanding, owed.outstanding) || isLess(after.outstanding_in_debit_notes, owed.outstanding_in_debit_notes) ? 'rest' : null
 }
 
 export const isInvoice = ({ kind }: Pick<Document, 'kind'>): boolean => kind === 'FT' || kind === 'FS' || kind === 'FR'

@@ -32,6 +32,8 @@ type Props<Body> = {
   inTheWay?: ReactNode
   /** What to do if the customer still has the original. */
   kept: string
+  /** And if they never give it back. */
+  otherwise?: ReactNode
   suggestions: readonly string[]
   effects: string[]
   /** What else changes with it, to see before pressing. */
@@ -48,7 +50,7 @@ type Props<Body> = {
 }
 
 export function Cancelling<Body extends { cancellation: Cancellation | null }>(props: Props<Body>) {
-  const { id, what, title, number, isPrinted, children, inTheWay, kept, suggestions, effects, also, address, read, ask, onDone, onBack, onReload } = props
+  const { id, what, title, number, isPrinted, children, inTheWay, kept, otherwise, suggestions, effects, also, address, read, ask, onDone, onBack, onReload } = props
   /** Only what the person said here. Nothing answers for them. */
   const [said, setSaid] = useState<Original | null>(null)
   /** After someone restored a backup, the server may not know that the original left, and the person may. */
@@ -182,6 +184,7 @@ export function Cancelling<Body extends { cancellation: Cancellation | null }>(p
           {original === 'kept' && (
             <Notice title={text.kept.title}>
               <p>{kept}</p>
+              {otherwise}
             </Notice>
           )}
           {original !== null && original !== 'kept' && (

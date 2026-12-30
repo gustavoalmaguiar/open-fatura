@@ -3,13 +3,14 @@
 // the way.
 import { usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
+import { Button } from '../parts/button.tsx'
 import { Notice } from '../parts/problem.tsx'
 import { addressOf, go } from '../route.ts'
 import { Receipts } from '../receive/receipts.tsx'
 import { t } from '../texts/index.ts'
 import { Cancelling } from './cancelling.tsx'
 import { isInvoice } from './change.ts'
-import type { Subject } from './correct.tsx'
+import { References, type Subject } from './correct.tsx'
 import { Notes } from './notes.tsx'
 
 type Props = {
@@ -19,7 +20,7 @@ type Props = {
   onReload: () => Promise<void>
 }
 
-export function Cancel({ subject: { document, known, receipts }, why, onBack, onReload }: Props) {
+export function Cancel({ subject: { document, known, receipts, replacedBy }, why, onBack, onReload }: Props) {
   const { company, details, ask, askOnce, shelf } = usePlaceOf()
   const { id, document_number: number } = document
   const text = t.correct.cancel
@@ -36,6 +37,7 @@ export function Cancel({ subject: { document, known, receipts }, why, onBack, on
       number={number}
       isPrinted={document.original_printed}
       kept={text.kept[why]}
+      otherwise={why === 'data' && !isNote && <InItsPlace id={id} label={t.replace.start.cannotGetIt} />}
       suggestions={isNote ? t.correct.reasons.note : t.correct.reasons[why]}
       effects={[
         isNote ? text.effects.noteEnds : text.effects.ends(number), isNote ? text.effects.customerNote : text.effects.customer, what,
@@ -51,7 +53,12 @@ export function Cancel({ subject: { document, known, receipts }, why, onBack, on
       onBack={onBack}
       onReload={onReload}
       inTheWay={
-        (notes.length > 0 || receipts.length > 0) && (
+        replacedBy ? (
+          <Notice title={text.blocked(number)}>
+            <p>{t.replace.goesFirst}</p>
+            <References items={[replacedBy]} />
+          </Notice>
+        ) : (notes.length > 0 || receipts.length > 0) && (
           <Notice title={text.blocked(number)}>
             {notes.length > 0 && (
               <>
@@ -65,7 +72,14 @@ export function Cancel({ subject: { document, known, receipts }, why, onBack, on
                 <Receipts items={receipts} />
               </>
             )}
-            {(why === 'mistake' || notes.length > 0) && <p>{inTheWay.end}</p>}
+            {why === 'data' && receipts.length === 0 ? (
+              <>
+                <p>{t.replace.start.onlyCustomer}</p>
+                <InItsPlace id={id} label={t.replace.start.rightOne} />
+              </>
+            ) : (
+              (why === 'mistake' || notes.length > 0) && <p>{inTheWay.end}</p>
+            )}
           </Notice>
         )
       }
@@ -74,3 +88,20 @@ export function Cancel({ subject: { document, known, receipts }, why, onBack, on
     </Cancelling>
   )
 }
+
+/** Whoever can't get the original back doesn't cancel it: another invoice takes its place. Whoever issues can do it. */
+function InItsPlace({ id, label }: { id: string; label: string }) {
+  const { company, canWrite } = usePlaceOf()
+  if (!canWrite) return null
+  return (
+    <>
+      <p className="actions">
+        <Button onClick={() => replaceIt(company, id)}>{label}</Button>
+      </p>
+      <p>{t.replace.start.whatHappens}</p>
+    </>
+  )
+}
+
+export const replaceIt = (company: string, id: string) =>
+  go({ at: 'replace', company, id, invoice: crypto.randomUUID(), note: crypto.randomUUID(), step: 'answer', wasLost: false })

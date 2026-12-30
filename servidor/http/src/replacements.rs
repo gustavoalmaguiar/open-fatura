@@ -3,7 +3,7 @@
 
 use crate::answer::{Answer, Failure};
 use crate::asked::Asked;
-use crate::documents::{document, named, settled, tax};
+use crate::documents::{customer, document, named, settled, tax};
 use crate::refusals::{fields, refused};
 use open_fatura_servidor::{
     CustomerChoice, DocumentWarning, DraftTotals, EarlierNote, FieldProblem, IssueReplacement,
@@ -42,6 +42,9 @@ fn warning(it: &ReplacementWarning) -> contract::Warning {
             DocumentWarning::ClockBehind => contract::Warning::ClockBehind,
             DocumentWarning::UnusualVatRate => contract::Warning::UnusualVatRate,
             DocumentWarning::FromACopy => contract::Warning::FromACopy,
+            DocumentWarning::PaidEarlier => contract::Warning::PaidEarlier,
+            DocumentWarning::MayPayInvoice => contract::Warning::MayPayInvoice,
+            DocumentWarning::RepeatedPayment => contract::Warning::RepeatedPayment,
         },
         ReplacementWarning::SaleStands => contract::Warning::SaleStands,
         ReplacementWarning::CentsDiffer => contract::Warning::CentsDiffer,
@@ -58,6 +61,9 @@ fn confirmed(it: &contract::Warning) -> Option<ReplacementWarning> {
         contract::Warning::ClockBehind => of_any(DocumentWarning::ClockBehind),
         contract::Warning::UnusualVatRate => of_any(DocumentWarning::UnusualVatRate),
         contract::Warning::FromACopy => of_any(DocumentWarning::FromACopy),
+        contract::Warning::PaidEarlier => of_any(DocumentWarning::PaidEarlier),
+        contract::Warning::MayPayInvoice => of_any(DocumentWarning::MayPayInvoice),
+        contract::Warning::RepeatedPayment => of_any(DocumentWarning::RepeatedPayment),
         contract::Warning::SaleStands => Some(ReplacementWarning::SaleStands),
         contract::Warning::CentsDiffer => Some(ReplacementWarning::CentsDiffer),
         contract::Warning::LessThanInvoice => Some(ReplacementWarning::LessThanInvoice),
@@ -153,6 +159,8 @@ pub(crate) async fn check_replacement(issuer: &Issuer, asked: &Asked) -> Result<
         warnings,
         to_confirm,
         earlier_notes,
+        customer: chosen,
+        wrong_customer,
         lines,
         note,
         invoice,
@@ -165,6 +173,8 @@ pub(crate) async fn check_replacement(issuer: &Issuer, asked: &Asked) -> Result<
         warnings: fields(warnings),
         to_confirm: to_confirm.iter().map(warning).collect(),
         earlier_notes: earlier_notes.into_iter().map(earlier).collect(),
+        customer: chosen.map(customer),
+        wrong_customer: wrong_customer.map(customer),
         lines: lines.collect::<Result<_, Failure>>()?,
         note: note.map(totals).transpose()?,
         invoice: invoice.map(totals).transpose()?,

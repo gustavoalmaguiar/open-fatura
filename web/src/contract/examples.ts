@@ -725,9 +725,12 @@ export const examples = {
           "vat_percent": "6"
         }
       ],
+      "payments": [],
       "revision": 4,
       "series_id": "01980000-0000-7000-9000-000000000001",
-      "today": "2026-12-28"
+      "today": "2026-12-28",
+      "waives_withholding": false,
+      "withholdings": []
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001",
@@ -772,7 +775,10 @@ export const examples = {
           "vat_percent": "6"
         }
       ],
-      "series_id": "01980000-0000-7000-9000-000000000001"
+      "payments": [],
+      "series_id": "01980000-0000-7000-9000-000000000001",
+      "waives_withholding": false,
+      "withholdings": []
     },
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001",
     "query": null,
@@ -834,6 +840,7 @@ export const examples = {
     "answer": {
       "date": "2026-12-28",
       "fingerprint": "5f1d7a84db00d2fce00b31a7fc73224f1d5f0a0d4c1b8e6f3a9c2b7d8e4f6a10",
+      "invoice_after": null,
       "lines": [
         {
           "corrected_vat": null,
@@ -849,6 +856,7 @@ export const examples = {
       "to_confirm": [
         "clock_behind"
       ],
+      "to_receive": null,
       "totals": {
         "gross": "591.48",
         "lines_add_up": true,
@@ -957,6 +965,8 @@ export const examples = {
       ],
       "original_printed": false,
       "outstanding": "591.48",
+      "outstanding_in_debit_notes": "0.00",
+      "payments": [],
       "replaced_by": null,
       "replaces": null,
       "series_id": "01980000-0000-7000-9000-000000000001",
@@ -987,7 +997,10 @@ export const examples = {
         "vat": "105.64974"
       },
       "training": true,
-      "user_code": "ana"
+      "user_code": "ana",
+      "waives_withholding": false,
+      "withheld": null,
+      "withholdings": []
     },
     "body": {
       "confirmed": [
@@ -1125,6 +1138,8 @@ export const examples = {
       ],
       "original_printed": true,
       "outstanding": null,
+      "outstanding_in_debit_notes": null,
+      "payments": [],
       "replaced_by": null,
       "replaces": null,
       "series_id": "01980000-0000-7000-9000-000000000002",
@@ -1148,7 +1163,10 @@ export const examples = {
         "vat": "10.35"
       },
       "training": true,
-      "user_code": "ana"
+      "user_code": "ana",
+      "waives_withholding": false,
+      "withheld": null,
+      "withholdings": []
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000002",
@@ -1229,6 +1247,15 @@ export const examples = {
   } satisfies Example<null, null, T.Correctable>,
   checkReplacement: {
     "answer": {
+      "customer": {
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "country": "PT",
+        "id": "01980000-0000-7000-b000-000000000001",
+        "name": "Cliente de Exemplo, Lda.",
+        "nif": "599999993",
+        "postal_code": "1000-001"
+      },
       "date": "2026-12-28",
       "earlier_notes": [],
       "fingerprint": "c3a1e07b5d2948f6b0e4d7a9135c8f2e6b7d0a4c9e1f3852d6a8b0c7e5f41239",
@@ -1283,7 +1310,16 @@ export const examples = {
       },
       "problems": [],
       "to_confirm": [],
-      "warnings": []
+      "warnings": [],
+      "wrong_customer": {
+        "address": null,
+        "city": null,
+        "country": null,
+        "id": null,
+        "name": "Consumidor final",
+        "nif": "999999990",
+        "postal_code": null
+      }
     },
     "body": {
       "customer": {
@@ -1352,6 +1388,8 @@ export const examples = {
         ],
         "original_printed": false,
         "outstanding": "221.40",
+        "outstanding_in_debit_notes": "0.00",
+        "payments": [],
         "replaced_by": null,
         "replaces": {
           "date": "2026-12-20",
@@ -1379,7 +1417,10 @@ export const examples = {
           "vat": "41.40"
         },
         "training": true,
-        "user_code": "ana"
+        "user_code": "ana",
+        "waives_withholding": false,
+        "withheld": null,
+        "withholdings": []
       },
       "note": {
         "atcud": "EFGH5678-3",
@@ -1429,6 +1470,8 @@ export const examples = {
         ],
         "original_printed": false,
         "outstanding": null,
+        "outstanding_in_debit_notes": null,
+        "payments": [],
         "replaced_by": null,
         "replaces": null,
         "series_id": "01980000-0000-7000-9000-000000000002",
@@ -1452,7 +1495,10 @@ export const examples = {
           "vat": "41.40"
         },
         "training": true,
-        "user_code": "ana"
+        "user_code": "ana",
+        "waives_withholding": false,
+        "withheld": null,
+        "withholdings": []
       }
     },
     "body": {

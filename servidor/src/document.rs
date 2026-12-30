@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::cancel::Cancellation;
 use crate::draft::VatCorrection;
+use crate::receipt::{ReceiptPayment, sum};
 use crate::saft::{decimal, tax};
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{
@@ -82,9 +83,27 @@ pub struct Document {
     pub signature: String,
     pub key_version: u32,
     pub lines: Vec<DocumentLine>,
+    /// Only in an invoice-receipt, as the next two. What came in, which with what was withheld gives the total.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payments: Vec<ReceiptPayment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withholdings: Vec<DocumentWithholding>,
+    /// Only `true`, as in [`crate::Receipt::waives_withholding`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waives_withholding: Option<bool>,
     /// SHA-256 of everything above, in hexadecimal.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub content_hash: String,
+}
+
+/// Tax that the customer kept when paying an invoice-receipt, as in [`crate::ReceiptWithholding`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentWithholding {
+    /// `IRS`, `IRC` or `IS`.
+    pub kind: String,
+    /// The law it's based on.
+    pub description: String,
+    pub amount: String,
 }
 
 /// A document, and whether it still counts. Whoever shows or prints a cancelled one has to say that
@@ -420,6 +439,7 @@ pub(crate) fn kind_of(document_number: &str) -> Option<InvoiceType> {
     let number = DocumentNumber::parse(document_number).ok()?;
     [
         InvoiceType::Invoice,
+        InvoiceType::InvoiceReceipt,
         InvoiceType::CreditNote,
         InvoiceType::DebitNote,
     ]
@@ -436,6 +456,18 @@ impl Document {
 
     pub(crate) fn kind(&self) -> Option<InvoiceType> {
         kind_of(&self.document_number)
+    }
+
+    /// Whether an invoice-receipt has all of its total in what was paid and withheld, and the others have nothing.
+    pub(crate) fn is_paid_as_it_says(&self) -> bool {
+        if self.kind() != Some(InvoiceType::InvoiceReceipt) {
+            return self.payments.is_empty()
+                && self.withholdings.is_empty()
+                && self.waives_withholding.is_none();
+        }
+        let paid = self.payments.iter().map(|it| &it.amount);
+        let all = sum(paid.chain(self.withholdings.iter().map(|it| &it.amount)));
+        !self.payments.is_empty() && all.is_some() && all == parse_decimal(&self.gross)
     }
 
     /// The customer, as SAF-T has it.
@@ -832,6 +864,9 @@ mod tests {
             recovers_atcud: None,
             signature: text("signature"),
             key_version: 1,
+            payments: Vec::new(),
+            withholdings: Vec::new(),
+            waives_withholding: None,
             lines: vec![line, taxed],
             content_hash: text("isn't part of itself"),
         };
@@ -858,6 +893,30 @@ mod tests {
         );
         assert_eq!(crate::print::details(&new), [corrected]);
         assert_eq!(crate::print::details(&document), []);
+
+        // An invoice-receipt says how it was paid, and what isn't there isn't in the hash.
+        let mut paid = Document {
+            payments: vec![ReceiptPayment {
+                mechanism: text("NU"),
+                amount: text("20.00"),
+                date: text("2026-03-10"),
+            }],
+            ..document.clone()
+        };
+        assert_eq!(
+            paid.hash(),
+            "3ce45ad0c1875918fc62549d862f0d610a44b94062b8413dccd4ba1941c57083"
+        );
+        paid.withholdings = vec![DocumentWithholding {
+            kind: text("IRS"),
+            description: text("Artigo 101.º"),
+            amount: text("5.00"),
+        }];
+        paid.waives_withholding = Some(true);
+        assert_eq!(
+            paid.hash(),
+            "d2052ad2629b0a54b0e55749d649213ebaf800a677423297591e6b080d46dc76"
+        );
 
         // A note has five more fields in each line.
         let mut note = document;

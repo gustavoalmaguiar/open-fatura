@@ -32,6 +32,7 @@ fn content(company: &Company) -> DraftContent {
         series_id: company.series[0],
         date: None,
         customer: CustomerChoice::FinalConsumer,
+        paid: open_fatura_servidor::Paid::default(),
         corrects: None,
         lines: vec![LineContent::default()],
     }

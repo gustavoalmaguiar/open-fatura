@@ -14,6 +14,7 @@ mod letters;
 mod list;
 mod mode;
 mod note;
+mod paid;
 mod print;
 mod problem;
 mod proposal;
@@ -39,7 +40,9 @@ pub use access::{
 };
 pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
-pub use document::{Document, DocumentLine, DocumentTax, Issued, LineAmounts, Settled};
+pub use document::{
+    Document, DocumentLine, DocumentTax, DocumentWithholding, Issued, LineAmounts, Settled,
+};
 pub use draft::{
     CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, Replaced,
     VatCorrection,
@@ -56,12 +59,13 @@ pub use note::{
     Correctable, CorrectableLine, LineChange, NoteChange, NoteContent, NoteCorrection, NoteLine,
     NoteVatLine, SaveNote,
 };
+pub use paid::{DraftPayment, DraftWithholding, Paid};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
 pub use proposal::{
     LastSale, LineProposal, ProposalRequest, ProposalSource, ProposedPrice, ProposedVat, UsualTerms,
 };
-pub use reading::{CompanyCard, OpenSeries, ShownDocument};
+pub use reading::{CompanyCard, InvoiceAfter, OpenSeries, ShownDocument};
 pub use receipt::{
     CancelReceiptRequest, IssuedReceipt, Receipt, ReceiptCancellation, ReceiptCheck,
     ReceiptCheckLine, ReceiptContent, ReceiptContentLine, ReceiptContentPayment, ReceiptError,
@@ -76,8 +80,9 @@ pub use records::{
 };
 pub use recover::{Original, OriginalError, RecoverRequest};
 pub use replace::{
-    EarlierNote, IssueReplacement, NewNote, ReplacementCheck, ReplacementContent, ReplacementError,
-    ReplacementLine, ReplacementNote, ReplacementWarning, ReturnedUnits, ShownReplacement,
+    CustomerOnPaper, EarlierNote, IssueReplacement, NewNote, ReplacementCheck, ReplacementContent,
+    ReplacementError, ReplacementLine, ReplacementNote, ReplacementWarning, ReturnedUnits,
+    ShownReplacement,
 };
 pub use restored::{
     Restored, RestoredCopy, SeriesInUse, is_same_database, knows_itself, migrate_copy,
@@ -96,7 +101,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 32] = [
+const MIGRATIONS: [(i64, &str, &str); 34] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -205,11 +210,21 @@ const MIGRATIONS: [(i64, &str, &str); 32] = [
         "certificate",
         include_str!("../migrations/0032_certificate.sql"),
     ),
+    (
+        33,
+        "draft payments",
+        include_str!("../migrations/0033_draft_payments.sql"),
+    ),
+    (
+        34,
+        "invoice receipts",
+        include_str!("../migrations/0034_invoice_receipts.sql"),
+    ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "keep_certificate()";
+const LAST_MADE: &str = "check_paid()";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

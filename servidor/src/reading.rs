@@ -7,6 +7,7 @@ use crate::document::Issued;
 use crate::integrity::{Problem, Stored};
 use crate::issue::{IssueError, Issuer, refuse};
 use crate::list::DocumentReference;
+use open_fatura_motor::{Decimal, parse_decimal, to_cents};
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Row};
@@ -59,6 +60,12 @@ pub struct ShownDocument {
     pub outstanding: Option<String>,
     /// What the credit notes and the receipts have above the total.
     pub to_return: Option<String>,
+    /// Of what settled it, the tax that the customer withheld. `None` if they withheld nothing, and also where there is
+    /// no `to_return`.
+    pub withheld: Option<String>,
+    /// What is outstanding in all the debit notes of an invoice, which are received by themselves. `None` in a note, and in
+    /// what was cancelled.
+    pub outstanding_in_debit_notes: Option<String>,
     /// The invoice that is in the place of this one, if it still counts.
     pub replaced_by: Option<DocumentReference>,
 }
@@ -72,6 +79,114 @@ pub(crate) const OWED: &str = "
         select c.document_id from cancellations c
         where c.company_id = current_company() and c.document_id = d.id
     ) is null then d.id end) as b";
+
+/// The same of the document `d`, and what is outstanding in the debit notes of an invoice: of the ones that corrected its
+/// VAT, and of the ones that charge more. `total` is what the invoice is worth with all of its notes.
+///
+/// `document_balance` reads all of the notes, so it's only asked once. What it leaves in the debit notes that corrected the
+/// VAT is what stays of all of them together, without what is of the invoice.
+const OWED_WITH_NOTES: &str = "
+    select b.outstanding, b.to_return, d.gross + n.debited - n.credited as total,
+        d.gross + n.of_vat - n.credited - b.settled - b.outstanding + b.to_return as of_vat, n.of_prices
+    from document_balance(case when (
+            select c.document_id from cancellations c
+            where c.company_id = current_company() and c.document_id = d.id
+        ) is null then d.id end) b
+        cross join lateral (
+            select coalesce(sum(n.gross) filter (where c.is_credit), 0.00) as credited,
+                coalesce(sum(n.gross) filter (where not c.is_credit), 0.00) as debited,
+                coalesce(sum(n.gross - r.received) filter (where c.is_vat), 0.00) as of_vat,
+                coalesce(sum(n.gross - r.received) filter (where not c.is_credit and not c.is_vat), 0.00)
+                    as of_prices
+            from active_notes(d.id) n
+                cross join lateral (
+                    select is_credit_note(n.document_number) as is_credit,
+                        not is_credit_note(n.document_number)
+                            and not only_adds_value(n.id, n.document_number) as is_vat
+                ) c
+                cross join lateral (
+                    select coalesce(sum(l.amount), 0.00) as received from active_receipt_lines(n.id) l
+                ) r
+        ) n";
+
+/// What the customer withheld of the document `d`, or null. In the receipts that count, only what each one says that is of
+/// this document. An invoice-receipt says it itself.
+const WITHHELD: &str = "(
+    select sum(kept.amount)::text from (
+        select w.amount from active_receipt_lines(d.id) l
+            join receipt_withholdings w on w.company_id = current_company() and w.receipt_id = l.receipt_id
+                and w.document_id = d.id
+        union all
+        select w.amount from document_withholdings w
+        where w.company_id = current_company() and w.document_id = d.id
+    ) kept
+)";
+
+/// What an invoice would have after a note that isn't issued yet. All of it can be read afterwards: the total is the one
+/// of the invoice and of its notes together, and the others are what [`Issuer::document`] says of each document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvoiceAfter {
+    pub total: String,
+    /// Of the invoice, like the next two.
+    pub outstanding: String,
+    pub to_return: String,
+    pub withheld: Option<String>,
+    /// Each debit note is received by itself, and this is of all of them.
+    pub outstanding_in_debit_notes: String,
+}
+
+impl InvoiceAfter {
+    /// After a note with this total, of an invoice that still counts.
+    pub(crate) async fn read(
+        tx: &mut PgConnection,
+        invoice: Uuid,
+        is_credit: bool,
+        gross: Decimal,
+    ) -> Result<Self, sqlx::Error> {
+        // Safe, because the text is always written in the code.
+        let (amounts, withheld): (Vec<String>, _) = sqlx::query_as(AssertSqlSafe(format!(
+            "select array[owed.total, owed.outstanding, owed.to_return, owed.of_vat, owed.of_prices]::text[],
+                 {WITHHELD}
+             from documents d cross join lateral ({OWED_WITH_NOTES}) as owed
+             where d.company_id = current_company() and d.id = $1"
+        )))
+        .bind(invoice)
+        .fetch_one(tx)
+        .await?;
+        let amounts: Option<Vec<_>> = amounts.iter().map(|it| parse_decimal(it)).collect();
+        let amounts = amounts.and_then(|it| <[_; 5]>::try_from(it).ok());
+        let [total, outstanding, to_return, of_vat, of_prices] =
+            amounts.ok_or_else(|| sqlx::Error::Decode("not an amount".into()))?;
+        let [total, outstanding, to_return, debits] = if is_credit {
+            // It takes the same as in `document_balance`, where every correction of VAT came before it: first what is
+            // outstanding in those, and then in the invoice. The rest is to give back.
+            let from_vat = gross.min(of_vat);
+            let from_invoice = (gross - from_vat).min(outstanding);
+            [
+                total - gross,
+                outstanding - from_invoice,
+                to_return + gross - from_vat - from_invoice,
+                of_vat - from_vat + of_prices,
+            ]
+        } else {
+            // It's owed by itself, and changes nothing in the invoice.
+            [
+                total + gross,
+                outstanding,
+                to_return,
+                of_vat + of_prices + gross,
+            ]
+        }
+        .map(|it| to_cents(it).to_string());
+        Ok(Self {
+            total,
+            outstanding,
+            to_return,
+            withheld,
+            outstanding_in_debit_notes: debits,
+        })
+    }
+}
 
 /// Whether someone pays a document. Nobody pays a credit note, or what was cancelled.
 pub(crate) fn is_paid(kind: &str, is_cancelled: bool) -> bool {
@@ -176,8 +291,10 @@ impl Issuer {
                      select from audit_log where company_id = current_company()
                          and document_id = d.id and action = 'printed the original'
                  ) as original_printed,
-                 owed.outstanding, owed.to_return, r.id as new_id, r.document_number as new_number
-             from documents d left join lateral ({OWED}) as owed on true
+                 owed.outstanding::text as outstanding, owed.to_return::text as to_return,
+                 (owed.of_vat + owed.of_prices)::text as in_debit_notes, {WITHHELD} as withheld,
+                 r.id as new_id, r.document_number as new_number
+             from documents d left join lateral ({OWED_WITH_NOTES}) as owed on true
                  left join lateral active_replacement(d.id) r on true
              where d.company_id = current_company() and d.id = $1"
         )))
@@ -202,11 +319,18 @@ impl Issuer {
         let new_number: Option<String> = row.try_get("new_number")?;
         let replaced_by = new_id.zip(new_number);
         let amount = |name| is_paid.then(|| row.try_get(name)).transpose();
+        let withheld: Option<String> = row.try_get("withheld")?;
         Ok(Some(Ok(ShownDocument {
             training: training.unwrap_or(true),
             original_printed: row.try_get("original_printed")?,
             outstanding: amount("outstanding")?,
             to_return: amount("to_return")?,
+            withheld: withheld.filter(|_| is_paid),
+            outstanding_in_debit_notes: if kind == "ND" {
+                None
+            } else {
+                amount("in_debit_notes")?
+            },
             replaced_by: replaced_by.map(|(id, document_number)| DocumentReference {
                 id,
                 document_number,

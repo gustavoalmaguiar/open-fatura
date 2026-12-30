@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::document::{DocumentLine, DocumentTax, MotorLine, sha256, vat_only_line};
 use crate::issue::{CorrectionError, FINAL_CONSUMER_NIF, IssueError};
+use crate::paid::Paid;
 use open_fatura_motor::saft::{InvoiceType, SaftError};
 use open_fatura_motor::{
     Credited, Decimal, ExemptionReason, Left, Line, LineTax, TaxRegion, Totals, TotalsError,
@@ -38,6 +39,9 @@ pub struct Draft {
     #[serde(skip)]
     pub replaces: Option<Replaced>,
     pub lines: Vec<DraftLine>,
+    /// What was already received. Drafts without it keep the fingerprint they always had.
+    #[serde(default, skip_serializing_if = "Paid::is_empty")]
+    pub paid: Paid,
 }
 
 /// The invoice that another one replaces, and the credit note that took what was left of it.
@@ -513,6 +517,7 @@ mod tests {
             corrects: None,
             replaces: None,
             lines: vec![line],
+            paid: Paid::default(),
         };
         assert_eq!(
             draft.fingerprint(),

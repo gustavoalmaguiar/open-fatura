@@ -29,6 +29,10 @@ const WAIVER_LIMIT =
   'Por esse limite, quem já lá chegou no ano passado não a pode usar, e quem lá chegar durante este ano deixa de a poder usar no mês seguinte. Nas despesas, o limite não conta.'
 
 /** "Oficina Exemplo, Lda." already ends with one. */
+/** Why a company stopped, and where else to issue in the meantime. */
+const STOPPED = 'Um documento já emitido foi alterado. Pode consultar os outros. Avise quem gere este programa: é preciso um relatório técnico para continuar.'
+const ELSEWHERE = 'o Portal das Finanças ou impressos de uma tipografia autorizada'
+
 const stop = (text: string) => (text.endsWith('.') ? text : `${text}.`)
 
 /** A sentence after a colon. "PDF" and "IVA" stay as they are. */
@@ -46,6 +50,12 @@ const lineFields: Record<LineField | 'discount' | 'exemption' | 'product', strin
   exemption: 'motivo da isenção',
   product: 'artigo',
 }
+
+const credits = (notes: string[]) => (notes.length === 1 ? `A nota de crédito ${notes[0]} credita-a toda` : `As notas de crédito ${notes.join(' e ')}, juntas, creditam-na toda`)
+
+/** Of a code to send to someone. */
+type Letter = { inviter: string; company: string; address: string; everyCompany: string; code: string; until: string; isReader: boolean; isTraining: boolean }
+const ONLY_TEST = 'Só para desenvolver, com dados inventados. Os documentos não são faturas.'
 
 const roles: Record<Role, string> = { admin: 'Administrador', member: 'Passa faturas', reader: 'Só consulta' }
 
@@ -78,6 +88,8 @@ export const pt = {
     loading: 'A abrir…',
     retry: 'Tentar outra vez',
     cancel: 'Cancelar',
+    chooseOne: 'Escolha uma resposta.',
+    working: 'Um momento…',
     back: 'Voltar',
     close: 'Fechar',
     choose: 'Escolher',
@@ -336,8 +348,11 @@ export const pt = {
     noneText: 'Uma fatura fica aqui desde que a começa até a emitir.',
     noneToRead: 'Não há faturas por emitir.',
     stopped: 'Nesta empresa não se pode emitir',
-    stoppedText:
-      'Um documento já emitido foi alterado. Pode consultar os outros. Avise quem gere este programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.',
+    stoppedText: `${STOPPED} Se tiver de faturar entretanto, use ${ELSEWHERE}.`,
+    /** Of what isn't an invoice, and can't be made anywhere else. */
+    stoppedOnly: STOPPED,
+    /** Before it says where else to issue. */
+    stoppedUnsure: 'Há uma fatura que talvez já tenha saído. Abra-a primeiro, para o confirmar.',
     noSeries: 'Falta uma série de faturas',
     noSeriesText: 'Sem ela não se pode começar uma fatura. Quem a cria é quem gere este programa.',
     noCustomer: 'Sem cliente',
@@ -721,7 +736,13 @@ export const pt = {
     unknownUnavailable: 'Esta empresa não abre, e por isso não o conseguimos saber agora. Avise quem gere este programa.',
     checks: {
       /** What to say in the box of the ones that come with the words of the server, by their code. */
-      others: { from_a_copy: 'Procurei no e-mail e nos PDF, e não o encontrei.' } as Readonly<Record<string, string>>,
+      others: {
+        from_a_copy: 'Procurei no e-mail e nos PDF, e não o encontrei.',
+        sale_stands: 'A venda aconteceu, e mantém-se.',
+        less_than_invoice: 'Foram devoluções ou descontos verdadeiros.',
+        cents_differ: 'Vi a diferença, e é dos arredondamentos.',
+        vat_corrected_since: 'O IVA certo é o que está na fatura nova.',
+      } as Readonly<Record<string, string>>,
       /** The same, for the ones that these screens don't know. */
       read: 'Li este aviso, e quero continuar.',
       /** For all of them at once: the server takes one answer. */
@@ -760,6 +781,25 @@ export const pt = {
     unknownOutdated: 'Esta página está desatualizada. Recarregue-a, e procuramos logo o documento. Não faça outra fatura desta venda.',
     /** Of what someone asked for and nobody heard back about. */
     noAnswer: 'A resposta do servidor não chegou. Pode ser da rede.',
+    /** The sentence of a stopped company says where else to issue, and whoever may already have issued it would do it twice. */
+    stoppedBut: {
+      invoice: 'Não sabemos se a fatura saiu. Não fature outra vez antes de o confirmar.',
+      note: 'Não sabemos se a nota saiu. Não faça outra antes de o confirmar.',
+      both: 'Não sabemos se os dois documentos saíram. Não fature outra vez antes de o confirmar.',
+      receipt: 'Não sabemos se o recibo saiu. Não registe este pagamento noutra página antes de o confirmar.',
+      /** An invoice that didn't go out isn't in the list, and there is nothing to find there. */
+      ask: 'Ver se já saiu',
+      asking: 'A ver…',
+      notYet: (hour: string) => `Às ${hour} ainda não tinha saído. Veja outra vez daqui a uns minutos, porque o pedido pode ainda estar a acabar.`,
+      see: (number: string) => `Ver ${number}`,
+      invoiceOf: 'Ver o documento e os recibos dele',
+      /** A request that the server already had can end after the company stopped, and only then is it in the list. */
+      look: 'Se lá estiver, saiu. Se não estiver, veja outra vez daqui a uns minutos, porque o pedido pode ainda estar a acabar.',
+      then: `Se continuar a não estar, use ${ELSEWHERE}.`,
+      /** The same, for the button. There is no list to look at. */
+      askLater: 'Se ainda não tiver saído, veja outra vez daqui a uns minutos, porque o pedido pode ainda estar a acabar.',
+      thenAsked: `Se continuar sem sair, use ${ELSEWHERE}.`,
+    },
     /**
      * Why the last request wasn't enough to know, while nobody does. Each one is only about that request, and never says whether
      * anything was issued or cancelled: one before it may have done it.
@@ -789,6 +829,9 @@ export const pt = {
       receipt_changed: 'Alguma coisa mudou nestes documentos. Veja-a em baixo antes de carregar.',
       invalid_fields: 'Há campos por corrigir.',
       already_issued: 'Este recibo já existe.',
+      already_replaced: 'Já saiu uma fatura no lugar desta.',
+      replacement_changed: 'Alguma coisa mudou na fatura, nas notas ou na ficha do cliente. Veja-a em baixo antes de carregar.',
+      invalid_replacement: 'A fatura nova tem campos por corrigir.',
       invalid_request: 'Esta página está desatualizada. Recarregue-a para continuar.',
       other_site: 'Abra o programa no endereço habitual para continuar.',
       too_large: 'O pedido é demasiado grande.',
@@ -951,40 +994,58 @@ export const pt = {
       unknown: 'Não sabemos se a nota foi emitida',
       unknownText: (login: string, isLater: boolean) =>
         `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Emitir». Se já saiu, aparece a mesma nota, e nunca uma segunda. ${isLater ? '' : `Se não, sai em nome de ${login}. `}Não faça outra nota desta venda.`,
-      /** What happens to the invoice, to the customer and to the VAT. */
+      /**
+       * With how much the invoice stays (docs/contrato.md, `invoice_after`). The program doesn't know if the money was given back, nor if
+       * there is some that nobody registered: without a receipt, what was paid is still in what is missing.
+       */
+      after: {
+        total: (it: Decimal) => `A fatura fica em ${f.euros(it)}.`,
+        outstanding: (it: Decimal) => `Falta receber ${f.euros(it)}.`,
+        toReturn: (it: Decimal) => `Há ${f.euros(it)} a devolver, se ainda não os devolveu.`,
+        ifPaid: (isAll: boolean) => `Se o cliente já pagou, devolva-lhe ${isAll ? 'o dinheiro' : 'a diferença'}.`,
+        ifPaidTheRest: 'Se já pagou o resto, devolva-lhe também a diferença.',
+        /** It counts as paid, and never came in. */
+        withheld: (it: Decimal) => `Nesta fatura, o cliente reteve ${f.euros(it)} de imposto, que não lhe chegaram. Antes de devolver, fale com o contabilista.`,
+        inDebitNotes: (it: Decimal) => `Nas notas de débito faltam ${f.euros(it)}, que se recebem à parte.`,
+        notYet: 'Corrija a nota para ver com quanto fica a fatura.',
+      },
+      /** What happens to the invoice, to the customer and to the VAT. `after` is with how much the invoice stays. */
       effects: {
-        returned: (number: string, gross: Decimal) => [
+        returned: (number: string, gross: Decimal, after: string) => [
           `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
-          `A dívida do cliente baixa ${f.euros(gross)}. Se ele já pagou, tem de lhos devolver.`,
+          after,
           'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
         ],
-        less: (number: string, gross: Decimal) => [
+        less: (number: string, gross: Decimal, after: string) => [
           `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
-          'Envie a nota ao cliente. Se já pagou, devolva-lhe a diferença.',
+          after,
+          'Envie a nota ao cliente.',
           'Guarde a resposta dele, ou a prova do reembolso. Sem uma delas, não recupera o IVA.',
         ],
-        more: (number: string, gross: Decimal) => [
+        more: (number: string, gross: Decimal, after: string) => [
           `${number} fica, e a nota acrescenta-lhe ${f.euros(gross)}.`,
+          after,
           `O cliente passa a dever mais ${f.euros(gross)}. Envie-lhe a nota.`,
           'O IVA da nota é para entregar, como o de uma fatura. Confirme em que declaração.',
         ],
-        vat_less: (number: string, gross: Decimal) => [
+        vat_less: (number: string, gross: Decimal, after: string) => [
           `O preço sem IVA de ${number} não muda. A nota tira-lhe ${f.euros(gross)} de IVA.`,
-          'O cliente paga menos essa diferença. Se já pagou, devolva-lha.',
+          after,
           'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
         ],
-        vat_more: (number: string, gross: Decimal) => [
+        vat_more: (number: string, gross: Decimal, after: string) => [
           `O preço sem IVA de ${number} não muda. A nota acrescenta-lhe ${f.euros(gross)} de IVA.`,
+          after,
           'O cliente passa a dever essa diferença. Envie-lhe a nota.',
           'O imposto que falta entrega-se com uma declaração de substituição do período da fatura.',
         ],
-        replaced: (number: string, gross: Decimal) => [
+        replaced: (number: string, gross: Decimal, after: string) => [
           `${number} fica creditada por inteiro. A nota tira-lhe ${f.euros(gross)}.`,
-          'Se é para a trocar por outra, pare aqui. Este programa ainda não faz a fatura que substitui esta. Fale com o contabilista.',
-          'Se não é, e o cliente já pagou, devolva-lhe o dinheiro.',
+          'Se é para a trocar por outra com o cliente certo, pare aqui. Volte atrás e escolha «Os dados estão errados».',
+          `Se não é, ${inside(after)}`,
           'Envie a nota ao cliente. Se já declarou o IVA, fale com o contabilista.',
         ],
-      } satisfies Record<Effect, (number: string, gross: Decimal) => string[]>,
+      } satisfies Record<Effect, (number: string, gross: Decimal, after: string) => string[]>,
     },
 
     /** The page couldn't be read, and whoever loads it again may have asked to cancel. */
@@ -1011,6 +1072,15 @@ export const pt = {
         seen: (hour: string) => `Às ${hour} ainda não tinha sido emitida. Se escolher outra coisa, apagamos o rascunho dela, e já não pode sair.`,
         again: 'Voltar à nota',
         show: 'Ver a nota',
+      },
+      replacement: {
+        going: { title: 'Ainda estamos a emitir a fatura certa', text: (number: string) => `Pediu outra fatura no lugar de ${number} e mudou de página. O pedido já tinha seguido, e ainda não teve resposta. Espere aqui um momento.` },
+        done: { title: 'A fatura certa foi emitida', text: (number: string) => `A fatura no lugar de ${number} foi emitida, como pediu, já depois de mudar de página.` },
+        nothing: { title: 'A fatura certa não foi emitida', text: (number: string) => `O servidor recusou a fatura no lugar de ${number}.` },
+        unknown: { title: 'Não sabemos se a fatura certa foi emitida', text: (number: string) => `Pediu outra fatura no lugar de ${number} e mudou de página antes da resposta. Pode ter sido emitida. Veja como está antes de escolher outra coisa.` },
+        seen: (hour: string) => `Às ${hour} ainda não tinha sido emitida. Se escolher outra coisa, confirme no fim que continua assim.`,
+        again: 'Voltar à fatura certa',
+        show: 'Ver a fatura certa',
       },
       receipt: {
         going: { title: 'Ainda estamos a emitir o recibo', text: () => 'Pediu este recibo e mudou de página. O pedido já tinha seguido, e ainda não teve resposta. Espere aqui um momento, e não registe o mesmo dinheiro outra vez.' },
@@ -1040,7 +1110,7 @@ export const pt = {
         },
         data: {
           notes: 'A venda existiu, e estas notas corrigem-na. Não foram um engano, por isso não se anulam, e enquanto contarem a fatura também não:',
-          receipts: 'Os recibos podem anular-se primeiro, e depois a fatura. São estes:',
+          receipts: 'Se tudo voltar, comece por anular o recibo, que tem o mesmo engano, e só depois a fatura. Se não voltar, fale com o contabilista: este programa ainda não passa para outra fatura o que já foi pago. Os recibos são estes:',
           end: 'Por isso, os dados errados não se corrigem aqui. Fale com o seu contabilista.',
         },
       },
@@ -1058,7 +1128,7 @@ export const pt = {
       },
       kept: {
         title: 'Enquanto o cliente o tiver, não se pode anular',
-        data: 'Peça-lhe que o devolva ou apague, e anule só depois. Este programa ainda não faz a fatura que toma o lugar de uma que o cliente guardou. Uma nota de crédito, sozinha, deixava a venda sem fatura nenhuma. Se não der, fale com o contabilista. Pergunte se pode creditar tudo e faturar de novo.',
+        data: 'Peça-lhe que o devolva ou apague, e anule só depois. Foi por email? Basta que o apague e lho confirme.',
         /** There is no sale to invoice again. */
         mistake: 'Peça-lhe que o devolva ou apague, e depois anule. Se não der, fale com o contabilista antes de fazer outra coisa. Pergunte se pode creditar tudo.',
         exemption: 'Peça-lhe que o devolva ou apague. Depois anule, e faça outra com o motivo certo. Se não der, fale com o contabilista antes de fazer outra coisa. Pergunte se pode creditar tudo e faturar de novo.',
@@ -1120,7 +1190,7 @@ export const pt = {
     /** The new one says when the sale really was (docs/contrato.md). */
     afterCancelled:
       'Se esta venda não tem outra fatura e é desta empresa, falta a fatura certa. O rascunho copia o cliente e a data da entrega desta, que podem ser o que estava errado: confira-os.',
-    afterCredited: 'Se a creditou para a trocar por outra, a venda está sem fatura. Este programa ainda não faz a fatura que substitui esta. Fale com o contabilista.',
+    afterCredited: 'Se a creditou por ter o cliente errado, e a venda se mantém, falta a fatura certa.',
     sameSale: 'Fazer a fatura certa',
     gone: 'Este documento não existe',
     goneText: 'O endereço pode ter um engano.',
@@ -1319,6 +1389,8 @@ export const pt = {
     drop: (at: number) => `Tirar a ${at}.ª retenção`,
     /** In the sums before issuing, and in the receipt. */
     kept: (kind: WithholdingKind) => (kind === 'IS' ? 'Imposto do selo retido' : `${kind} retido`),
+    /** Before the number of the invoice, in a receipt of more than one. */
+    keptOf: 'na',
     cameIn: (received: Decimal) => `Entraram ${f.euros(received)}. O resto ficou retido pelo cliente. Este recibo não prova que ele o entregou às Finanças.`,
     /** The words of the law, as they come in the receipt (Código do IRS, article 101-B(2)). */
     waived: 'Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.',
@@ -1427,6 +1499,247 @@ export const pt = {
     /** It isn't something that goes away by trying again. */
     stopped: 'Este ficheiro não se pode fazer',
     stoppedText: 'Um documento já emitido foi alterado, e o ficheiro não seria verdadeiro. Não vale a pena repetir. Avise já quem lhe instalou ou aloja este programa, e o contabilista, por causa dos prazos.',
+  },
+
+  roles,
+  moment: (day: Day, hour: string) => `${f.day(day)}, às ${hour}`,
+
+  /** docs/contrato.md, "Pessoas". */
+  people: {
+    title: 'Pessoas da empresa',
+    invite: 'Convidar',
+    notAllowed: 'Só quem administra a empresa vê e convida pessoas. Peça-o a um administrador.',
+    you: '(a sua conta)',
+    cannotSignIn: 'ainda não consegue entrar',
+    cameIn: (day: Day, withYear: boolean, by: 'me' | { code: string } | null) =>
+      `Entrou a ${withYear ? f.day(day) : f.dayAndMonth(day)}${by === null ? '' : by === 'me' ? ', por convite seu' : `, por convite de ${by.code}`}.`,
+    /** Nobody else could give them another code: `offerRecovery` is only for others, and `reset-access` is of whoever runs the server. */
+    alone: 'Mais ninguém administra esta empresa',
+    aloneText: 'Se perder a palavra-passe, só quem aloja este programa lha pode repor. Se puder, dê também esse acesso a alguém da sua confiança.',
+    invitations: 'Convites por aceitar',
+    until: (moment: string) => `o código serve até ${moment}`,
+    ended: (moment: string) => `o código deixou de servir a ${moment}, e ninguém o usou`,
+    newCode: 'Dar outro código',
+    newCodeText: 'O código anterior deixa logo de servir. O novo só aparece uma vez.',
+    withdraw: 'Retirar o convite',
+    withdrawText: 'O código deixa logo de servir. Faça isto se ele foi parar à pessoa errada, ou se o convite foi um engano.',
+    news: {
+      withdrawn: (name: string) => `Retirou o convite de ${stop(name)} O código já não serve.`,
+      came_in: (name: string) => `${name} já entrou com este convite, e está na lista de cima. Se não devia ter entrado, abra essa pessoa e tire-a da empresa.`,
+      gone: (name: string) => `O convite de ${name} já não existe: alguém o retirou. Se ainda o quer, convide outra vez.`,
+      changed: (name: string) => `Entretanto, alguém mudou o convite de ${stop(name)} Está aqui como ficou.`,
+    },
+    hasAnother: 'Mas esta pessoa tem outro convite, feito entretanto.',
+    /** Asking again does no harm in both. */
+    lost: {
+      code: 'O servidor não respondeu. Carregue outra vez: recebe outro código, e o anterior deixa de servir.',
+      withdraw: 'O servidor não respondeu, e o código ainda pode servir. Carregue outra vez.',
+    },
+    left: 'Já saíram',
+    leftText: 'O código de utilizador fica, porque nunca mais pode ser de outra pessoa.',
+  },
+  invite: {
+    title: 'Convidar uma pessoa',
+    isAccountant: 'É o contabilista?',
+    accountant: 'Sim, ou alguém que só precisa de consultar',
+    issues: 'Não, vai passar faturas',
+    /** An administrator is the one who can cancel and who sees this page. */
+    manages: 'Também pode anular faturas e gerir pessoas?',
+    yes: 'Sim',
+    no: 'Não',
+    can: {
+      reader: 'Vê toda a faturação, descarrega os PDF e faz o ficheiro SAF-T. Não emite nem muda nada: um documento emitido em nome da empresa não se desfaz.',
+      member: 'Emite faturas e notas, e regista o que os clientes pagam. Vê toda a faturação da empresa, e não só a sua.',
+      admin: 'Pode fazer tudo. Também pode tirar qualquer pessoa da empresa, incluindo quem lhe deu este acesso.',
+    },
+    name: 'Nome da pessoa',
+    code: 'Código de utilizador',
+    codeHint: 'Já está preenchido, e pode ficar assim. Vai em cada documento que esta pessoa emitir, para se saber quem foi. Depois de convidar, não se muda.',
+    submit: 'Convidar',
+    working: 'A convidar…',
+    missing: { answer: 'Escolha uma resposta.', name: 'Escreva o nome da pessoa.', user_code: 'Escreva um código, como «rita».' },
+    /** It only asks: two people can have the same name. */
+    same: (code: string) => `Já há alguém com este nome na empresa, com o código ${code}. Se é a mesma pessoa, não precisa de outro convite.`,
+    sameInvited: (code: string) => `Já há um convite por aceitar com este nome, com o código ${code}. Se é a mesma pessoa, peça outro código na lista, em vez de a convidar duas vezes.`,
+    cameBack: (code: string) => `Já esteve na empresa alguém com este nome, com o código ${code}. Se é a mesma pessoa, convide-a, e ela entra com o nome e a palavra-passe que tinha.`,
+    gone: 'O código já não está nesta página. Carregue outra vez em «Convidar», sem mudar nada: recebe outro, e o anterior deixa de servir.',
+    lost: 'O servidor não respondeu, e o convite pode já existir. Carregue outra vez em «Convidar», sem mudar nada: recebe outro código, e o anterior deixa de servir.',
+  },
+  /** docs/contrato.md, "Uma fatura no lugar de outra". */
+  replace: {
+    title: 'A fatura certa, no lugar desta',
+    of: 'No lugar de',
+    credited: (note: string) => `A ${note} já creditou tudo. Falta a fatura certa, no lugar de`,
+    replacedBy: (number: string) => `No lugar de ${number} saiu a`,
+    already: 'Já saiu a fatura certa',
+    onlyInvoices: 'Só uma fatura pode ter outra no lugar dela.',
+    goesFirst: 'Esta nota creditou a fatura errada, e a que saiu no lugar dela conta com isso. Só se anula depois de anular essa:',
+    start: {
+      cannotGetIt: 'Não consigo recuperá-lo',
+      whatHappens: 'A fatura errada não se anula: sai uma nota de crédito e uma fatura nova.',
+      rightOne: 'Passar a fatura certa',
+      /** With true notes it isn't cancelled either, also with the original back. */
+      onlyCustomer: 'Se só o cliente está errado, pode sair a fatura certa no lugar desta. Se for a data ou o serviço, fale com o seu contabilista.',
+    },
+    onlyCustomer: 'Só muda o cliente. O que vendeu, os preços e a data ficam como estão.',
+    /** docs/base-de-dados.md, the reasons that depend on who buys. */
+    otherVat: 'Se o cliente certo for de outro país, ou se a venda passar a ter autoliquidação, como numa obra, o IVA também muda. Pare aqui e fale com o contabilista.',
+    isSame: 'Quem recebeu a fatura é o cliente certo?',
+    same: { yes: 'É, mas o nome, o NIF ou a morada estão errados ou em falta', no: 'Não, a fatura era para outro' },
+    /** A NIF that is in a document doesn't change (`lockedNif`), so it's said before anyone tries. */
+    fixRecord: 'Se o NIF da ficha está errado, crie outra com o certo, e não volte a usar a antiga. O resto corrige-se aqui.',
+    who: { yes: 'Quem é o cliente?', no: 'Quem é o cliente certo?' },
+    sameRecord: 'Esta ficha tem os mesmos dados da fatura errada.',
+    reasons: { same: 'Dados do cliente errados', other: 'Cliente errado' },
+    reasonHint: 'Vai na nota de crédito, e o cliente lê-o.',
+    earlier: {
+      label: (number: string, gross: Decimal) => `${number}, de ${f.euros(gross)}: o cliente devolveu alguma coisa ou teve um desconto?`,
+      about: (day: Day, reason: string) => `${f.day(day)}, «${reason}»`,
+      real: 'Sim',
+      undone: 'Não, só servia para corrigir a fatura',
+      units: (count: Decimal, unit: string, description: string) => `${f.number(count)} ${unit} de ${description}`,
+      cameBack: (units: string[]) => `Esta nota diz que o cliente devolveu ${units.join(', ')}. Não voltaram mesmo?`,
+      came: { no: 'Não voltaram', yes: 'Voltaram' },
+      thenItCounts: 'Então a nota conta, e a fatura nova não leva o que voltou.',
+    },
+    cannot: 'A fatura certa ainda não pode sair',
+    review: 'Rever',
+    ask: { both: 'Emitir estes dois documentos de teste?', one: 'Emitir esta fatura de teste?' },
+    issue: { both: 'Emitir a nota e a fatura de teste', one: 'Emitir a fatura de teste' },
+    unknown: { both: 'Não sabemos se os dois documentos foram emitidos', one: 'Não sabemos se a fatura foi emitida' },
+    unknownText: (login: string, isLater: boolean) =>
+      `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Emitir». Se já saiu, aparece a mesma fatura, e nunca uma segunda. ${isLater ? '' : `Se não, sai em nome de ${login}. `}Não faça outra fatura nem outra nota desta venda.`,
+    wasTried: (login: string, isOver: boolean) =>
+      `Alguém já carregou em «Emitir» nesta página. ${isOver ? `Se responder outra vez e carregar em «Emitir», aparece a mesma fatura, e nunca uma segunda. Se ainda não existir, sai em nome de ${login}.` : 'Pode estar a sair agora.'}`,
+    silence: 'A resposta está a demorar. Estamos a perguntar outra vez pelos mesmos documentos. Não feche a página.',
+    changed: 'Alguma coisa mudou desde que reviu',
+    changedText: 'A fatura errada, as notas dela, a ficha do cliente ou o dia. Está aqui como ficou.',
+    seen: 'Vi como está agora, e é isto que quero emitir',
+    /** The page couldn't be read, and whoever loads it again may have asked for both. */
+    unread: 'Se já carregou em «Emitir», os documentos podem ter saído: não os faça noutra página.',
+    newNote: 'Saiu entretanto outra nota sobre a fatura errada. Volte atrás e diga o que ela foi.',
+    newOne: 'A fatura nova',
+    effects: {
+      credits: (number: string, gross: Decimal | null) => `Sai uma nota de crédito que tira ${gross === null ? 'tudo o que resta' : f.euros(gross)} a ${number}, que fica toda creditada.`,
+      credited: (number: string, note: string) => `${number} já está toda creditada, com a ${note}. Agora sai só a fatura.`,
+      toEach: (both: boolean, wrong: string, right: string) => (both ? `A nota é para ${wrong}, e a fatura para ${stop(right)}` : `A fatura é para ${stop(right)}`),
+      toTheSame: (both: boolean) => (both ? 'São os dois para o mesmo cliente.' : 'A fatura é para o mesmo cliente.'),
+      sale: 'A fatura nova diz que corrige a primeira, e leva a data da venda.',
+      vat: 'O IVA continua a ser do período da venda. Confirme com o contabilista como declarar os dois.',
+    },
+    /** What to say to each one, and never that the note cancels the invoice: it doesn't. */
+    next: {
+      corrects: 'Saiu no lugar de',
+      of: (day: Day) => `, de ${f.day(day)}.`,
+      /** Nobody is told to send a test to a customer. */
+      title: (isTest: boolean) => (isTest ? 'O que faltaria enviar, se não fosse um teste' : 'Falta enviar'),
+      isSame: (number: string) => `Quem recebeu a ${number} é este mesmo cliente?`,
+      yes: 'Sim, e estava com os dados errados',
+      no: 'Não, a fatura era para outro',
+      both: 'Os dois documentos, ao cliente',
+      wrong: (name: string) => `A nota de crédito, a ${name}`,
+      right: (name: string) => `A fatura nova, a ${name}`,
+      toWrong: (number: string, notes: string[]) => `A ${number} não é sua. ${credits(notes)}, e não tem nada a pagar. Se deduziu o IVA, corrija-o. Confirme, por favor, que recebeu ${notes.length === 1 ? `a nota de crédito ${notes[0]}` : `as notas de crédito ${notes.join(' e ')}`}.`,
+      toRight: 'Esta é a fatura certa da sua compra. Se já pagou, não pague outra vez.',
+      toBoth: (number: string, notes: string[], right: string) => `A ${number} tinha os seus dados errados. ${credits(notes)}, e a ${right} é a certa. Se já pagou, não pague outra vez. Se deduziu o IVA da primeira, corrija-o. Confirme, por favor, que recebeu os dois documentos.`,
+      then: [
+        'Guarde a prova de que quem recebeu a fatura errada soube da nota. Sem ela, o IVA não se recupera.',
+        'O IVA continua a ser do período da venda, e não do desta fatura. Confirme com o contabilista como declarar as duas.',
+      ],
+    },
+  },
+  person: {
+    nobody: 'Esta pessoa não está na lista',
+    gone: 'O código já não está nesta página. Se ainda não o entregou, dê outro: o anterior deixa de servir.',
+    code: (code: string) => `Código de utilizador: ${code}`,
+    /** It can only be whoever is reading, because they administer it. */
+    hasToStay: 'Para deixar de o fazer, ou para sair da empresa, dê primeiro este acesso a outra pessoa. A empresa não pode ficar sem ninguém que o tenha.',
+    can: 'O que pode fazer',
+    losesRole: (isMe: boolean) => (isMe ? 'Os convites que fez e ninguém usou deixam de servir. Deixa também de ver esta página.' : 'Os convites que esta pessoa fez e ninguém usou deixam de servir.'),
+    save: 'Gravar',
+    saved: 'Ficou gravado, e já vale.',
+    meanwhile: (name: string, role: string) => `Entretanto, alguém mudou isto. Agora está assim: ${name}, ${role.toLowerCase()}. O que pediu não ficou feito. Se ainda o quer, carregue outra vez.`,
+    left: (name: string) => `${name} já não está na empresa`,
+    leftText: 'Já não consegue entrar. O que já descarregou fica com essa pessoa. Para saber o que emitiu, abra cada documento: diz quem o emitiu.',
+    here: 'Quem está na empresa',
+    hereText: 'Comece por quem administra: pode convidar outras pessoas e tirar qualquer uma. Se houver aqui alguém que não conheça, abra essa pessoa e tire-a já.',
+    /** The rest of `known`, which was in the page before. */
+    leftKnown: 'Se foi porque outra pessoa pode saber a palavra-passe, peça agora a quem aloja este programa que lhe reponha o acesso. Só depois a convide, com outro código de utilizador.',
+    access: {
+      title: 'Não consegue entrar, ou a palavra-passe não é segura?',
+      what: 'O que aconteceu?',
+      happened: { forgot: 'Esqueceu-se da palavra-passe', known: 'Outra pessoa pode sabê-la, ou perdeu o telemóvel', time: 'É altura de a mudar' },
+      then: {
+        forgot: 'Dê-lhe um código, para escolher outra. Até o usar, nada muda: a palavra-passe antiga e as sessões abertas continuam a servir.',
+        time: 'As sessões abertas desta pessoa acabam já. Ela entra com a palavra-passe antiga, e só pode escolher outra.',
+      },
+      button: { forgot: 'Dar um código', time: 'Pedir outra palavra-passe' },
+      /** docs/contrato.md, "Recuperar o acesso ou pedir outra palavra-passe?". */
+      knownTitle: 'Um código não chega: quem a sabe continua a poder entrar',
+      known: [
+        'Tire já esta pessoa da empresa, aqui em baixo.',
+        'Veja, na página que se segue, quem está na empresa. Pode haver alguém que não conheça.',
+        'Peça a quem aloja este programa que lhe reponha o acesso. A pessoa recebe um código, e escolhe outra palavra-passe.',
+        'Convide-a outra vez, com outro código de utilizador. Ela usa o convite com o mesmo nome de entrada e a palavra-passe nova.',
+      ],
+      lost: {
+        forgot: 'O servidor não respondeu. Carregue outra vez: recebe outro código, e o anterior deixa de servir.',
+        time: 'O servidor não respondeu, e o pedido pode ter ficado feito. Carregue outra vez: pedir duas vezes não faz mal.',
+      },
+      asked: 'Ficou pedido. Da próxima vez que entrar, esta pessoa escolhe outra palavra-passe.',
+    },
+    remove: {
+      title: 'Tirar da empresa',
+      ask: 'Tirar esta pessoa da empresa',
+      askMe: 'Sair desta empresa de vez',
+      what: (isMe: boolean, isAdmin: boolean) => [
+        isMe ? 'Deixa já de entrar nesta empresa. Para voltar, precisa de um convite.' : 'Deixa já de entrar, mesmo com a sessão aberta. Para voltar, precisa de um convite.',
+        ...(isAdmin ? ['Os convites que fez e ninguém usou deixam de servir.'] : []),
+        'O que emitiu continua na empresa, com o código de utilizador.',
+      ],
+      button: (name: string) => `Tirar ${name}`,
+      buttonMe: 'Sair da empresa',
+      lost: 'O servidor não respondeu, e pode já ter saído. Carregue outra vez: pedir duas vezes não faz mal.',
+    },
+  },
+  /** A code that was just made. It never goes in a message about something that failed. */
+  given: {
+    title: (name: string) => `Convite para ${name}`,
+    onlyNow: 'Este código só aparece agora',
+    held: 'O código está pronto, mas falhou a ligação. Fique nesta página: aparece quando ela voltar.',
+    onlyFor: 'Entregue-o só a esta pessoa: quem o tiver entra no lugar dela.',
+    code: 'Código',
+    address: 'Onde se usa',
+    works: 'Serve',
+    until: (moment: string) => `uma só vez, até ${moment}`,
+    toSend: 'Texto para enviar',
+    toSendText: 'Leva o endereço e o código, e serve a quem nunca viu este programa.',
+    done: 'Já o copiei',
+    wrongPerson: 'Se o código for parar à pessoa errada, retire o convite, que fica na lista de pessoas. Se o perder, peça lá outro.',
+    recoveryTitle: (name: string) => `Código para ${name}`,
+    recoveryWrongPerson: 'Se o código for parar à pessoa errada, peça outro: este deixa de servir. Se alguém já o pode ter usado, tire esta pessoa da empresa e fale com quem aloja este programa.',
+    recovery: (it: Letter) =>
+      [
+        `${it.inviter}, de ${it.company}, deu-lhe um código para escolher outra palavra-passe. Na dúvida, telefone-lhe antes de abrir, para um número que já conheça.`,
+        [`1. Abra ${it.address}`, `2. Escreva o código: ${it.code}`, '3. Escolha outra palavra-passe, com 15 caracteres ou mais. O nome com que entra aparece nessa página.'].join('\n'),
+        `O código serve uma só vez, até ${it.until}. Ao usá-lo, acabam as sessões que tiver abertas. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.`,
+        ...(it.isTraining ? [ONLY_TEST] : []),
+      ].join('\n\n'),
+    letter: (it: Letter) =>
+      [
+        `${it.inviter}, de ${it.company}, deu-lhe acesso ao programa onde a empresa passa as faturas. Na dúvida, telefone-lhe antes de abrir, para um número que já conheça.`,
+        [
+          `1. Abra ${it.address} no computador ou no telemóvel. Não é preciso instalar nada.`,
+          `2. Escreva o código: ${it.code}`,
+          '3. Invente um nome para entrar e uma palavra-passe com 15 caracteres ou mais. Quatro palavras ao acaso são uma boa escolha. Mais ninguém fica a saber a palavra-passe, nem quem lhe deu o acesso. Se já trabalhou nesta empresa, use o nome e a palavra-passe que tinha.',
+          `4. Guarde o endereço: é por ele que volta a entrar. Se trabalha com várias empresas, também pode entrar em ${it.everyCompany}, com o NIF de cada uma. Cada empresa é uma entrada à parte, com a sua própria palavra-passe.`,
+        ].join('\n'),
+        `O código serve uma só vez, até ${it.until}. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.`,
+        ...(it.isReader
+          ? ['Vai poder ver os documentos da empresa, descarregar os PDF e fazer o ficheiro SAF-T. Não consegue emitir nem mudar nada. Só tem de ter cuidado com uma coisa: o primeiro PDF que alguém descarrega de cada documento é o original, que é para o cliente. O programa avisa quando ele ainda não saiu. Nesse caso, fale primeiro com a empresa.']
+          : []),
+        ...(it.isTraining ? [ONLY_TEST] : []),
+      ].join('\n\n'),
   },
 }
 

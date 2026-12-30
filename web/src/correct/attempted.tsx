@@ -39,20 +39,22 @@ export function Attempted({ id, number, attempt, onReload }: Props) {
   const text = saidOf(attempt)
   useEffect(() => setSeenAt(null), [state])
 
-  const isDone = (found: Document | Receipt) => what.is === 'note' || what.is === 'receipt' || found.cancellation !== null
+  const isDone = (found: Document | Receipt) => what.is === 'note' || what.is === 'receipt' || what.is === 'replacement' || found.cancellation !== null
   const isOfReceipt = what.is === 'receipt' || what.is === 'cancel_receipt'
-  const place = isOfReceipt ? ({ at: 'receipt', company, id } as const) : ({ at: 'document', company, id: what.is === 'note' ? what.draft : id } as const)
+  const place = isOfReceipt ? ({ at: 'receipt', company, id } as const) : ({ at: 'document', company, id: what.is === 'note' ? what.draft : what.is === 'replacement' ? what.invoice : id } as const)
   const look = async () => {
     if (isWorking) return
     setWorking(true)
     setRefusal(null)
+    // Of when it was asked: with a slow answer it could have been done in the meantime.
+    const hour = t.hour(Date.now() / 1000, details.time_zone)
     const answer: AnyAnswer<Document | Receipt> = isOfReceipt
       ? await ask((entry) => requests.getReceipt(entry, company, id))
       : await ask((entry) => requests.getDocument(entry, company, place.id))
     setWorking(false)
     if (answer.ok && isDone(answer.body)) return shelf.setAttempt(id, { ...attempt, state: 'done' })
     // A note that isn't a document yet is `not_found`, and that's an answer.
-    if (answer.ok || answer.problem?.code === 'not_found') return setSeenAt(t.hour(Date.now() / 1000, details.time_zone))
+    if (answer.ok || answer.problem?.code === 'not_found') return setSeenAt(hour)
     setRefusal(answer)
   }
   /** What is in the way comes off, and what there is now is read before anyone chooses. */
@@ -92,7 +94,9 @@ export function Attempted({ id, number, attempt, onReload }: Props) {
     go(
       what.is === 'note' ? { at: 'draft', company, id: what.draft, isNew: false }
         : what.is === 'receipt' ? { at: 'receive', company, id, of: [...what.of], wasLost: true }
-          : what.is === 'cancel_receipt' ? { at: 'cancel_receipt', company, id, why: what.why } : { at: 'correct', company, id, why: what.why },
+          : what.is === 'cancel_receipt' ? { at: 'cancel_receipt', company, id, why: what.why }
+            : what.is === 'replacement' ? { at: 'replace', company, id, invoice: what.invoice, note: what.note, step: 'answer', wasLost: true }
+              : { at: 'correct', company, id, why: what.why },
       'replace',
     )
   }

@@ -932,6 +932,45 @@ fn null_is_taken_where_a_draft_can_be_incomplete() {
         body["lines"][0][name] = Value::Null;
     }
     assert!(read::<SaveDraft>(body.to_string().as_bytes()).is_ok());
+    // The same in what was already received.
+    let nothing = |names: &[&str]| -> Value {
+        names
+            .iter()
+            .map(|name| (name.to_string(), Value::Null))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    body["payments"] = json!([nothing(&["mechanism", "amount", "date"])]);
+    body["withholdings"] = json!([nothing(&["kind", "description", "amount"])]);
+    assert!(read::<SaveDraft>(body.to_string().as_bytes()).is_ok());
+    for (list, wrong) in [
+        (
+            "payments",
+            json!([{"mechanism": "XX", "amount": null, "date": null}]),
+        ),
+        (
+            "payments",
+            json!([{"mechanism": "NU", "amount": 10.5, "date": null}]),
+        ),
+        ("payments", json!([{"mechanism": "NU", "amount": null}])),
+        (
+            "withholdings",
+            json!([{"kind": "IVA", "description": null, "amount": null}]),
+        ),
+        (
+            "withholdings",
+            json!([{"kind": null, "description": null, "amount": null, "document_id": null}]),
+        ),
+        ("payments", Value::Null),
+    ] {
+        let mut body = body.clone();
+        body[list] = wrong;
+        assert!(
+            read::<SaveDraft>(body.to_string().as_bytes()).is_err(),
+            "{}",
+            body[list]
+        );
+    }
     body["lines"][0]["discount_percent"] = Value::Null;
     assert!(read::<SaveDraft>(body.to_string().as_bytes()).is_err());
 }
@@ -1492,6 +1531,8 @@ fn an_invoice_in_the_place_of_another_only_changes_the_customer() {
     assert_eq!(checked["answer"]["invoice"], invoice["totals"]);
     assert_eq!(checked["answer"]["note"], note["totals"]);
     assert_ne!(note["customer"], invoice["customer"]);
+    assert_eq!(checked["answer"]["customer"], invoice["customer"]);
+    assert_eq!(checked["answer"]["wrong_customer"], note["customer"]);
     let lines = ["note", "invoice"].map(|it| {
         let mut lines = issued["answer"][it]["lines"].clone();
         for line in lines.as_array_mut().unwrap() {
@@ -1513,6 +1554,12 @@ fn whoever_was_paid_is_not_told_to_cancel_the_receipt() {
     assert!(detail.contains("Não anule um recibo"));
     assert!(detail.contains("nem credite a fatura sem passar a nova"));
     assert!(detail.ends_with("Fale com o contabilista."));
+    // Nor to do by hand what has to say which invoice it corrects.
+    let detail = FieldCode::InvoiceReceiptStays.detail(None);
+    assert!(!detail.contains("nota de crédito"));
+    // Or the payment of the new one would have the day on which it's written.
+    assert!(detail.contains("emita outra, com o dia em que recebeu."));
+    assert!(detail.ends_with("Se o original não voltou, fale com o contabilista."));
 }
 
 /// Every object in the examples that has this field, wherever it is.
@@ -1540,7 +1587,9 @@ fn the_examples_of_receipts_follow_the_rules() {
             assert!(before.is_none_or(|it| it == day(date)), "{id}");
         }
     }
-    let receipts = with_field("waives_withholding");
+    let mut receipts = with_field("waives_withholding");
+    // The draft of a sale has it too, and its lines are something else.
+    receipts.retain(|it| it.pointer("/lines/0/document_id").is_some());
     assert_eq!(receipts.len(), 4);
     for receipt in receipts {
         let date = receipt["date"].as_str().unwrap_or("2026-12-28");
@@ -1560,7 +1609,9 @@ fn the_examples_of_receipts_follow_the_rules() {
     for receipt in list["answer"]["items"].as_array().unwrap() {
         assert!(day(&receipt["date"]) >= *document);
     }
-    let totals = with_field("withheld");
+    // A document also has it, only to say how much of what settled it never came in.
+    let mut totals = with_field("withheld");
+    totals.retain(|it| it.get("received").is_some());
     assert!(totals.len() > 3);
     for it in totals {
         let settled = decimal(&it["received"]) + decimal(&it["withheld"]);

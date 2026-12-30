@@ -8,8 +8,9 @@ use crate::records::USUAL_PAGE;
 use crate::refusals::{confirmed, refused, refused_cancellation};
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
-    Access, CancelRequest, Cancellation, DocumentReference, DocumentTax, IssueError, Issued,
-    Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, Settled, ShownDocument,
+    Access, CancelRequest, Cancellation, CustomerOnPaper, DocumentReference, DocumentTax,
+    IssueError, Issued, Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, Settled,
+    ShownDocument,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -75,6 +76,18 @@ const UNKNOWN: &str = "Desconhecido";
 
 pub(crate) fn known(text: String) -> Option<String> {
     Some(text).filter(|it| it != UNKNOWN)
+}
+
+pub(crate) fn customer(it: CustomerOnPaper) -> contract::DocumentCustomer {
+    contract::DocumentCustomer {
+        id: it.id,
+        nif: it.nif,
+        name: it.name,
+        address: known(it.address),
+        city: known(it.city),
+        postal_code: known(it.postal_code),
+        country: known(it.country),
+    }
 }
 
 pub(crate) fn tax(tax: DocumentTax) -> Result<contract::Tax, Failure> {
@@ -210,6 +223,16 @@ pub(crate) async fn list_documents(issuer: &Issuer, asked: &Asked) -> Result<Ans
     Answer::json(&contract::Page { items, next })
 }
 
+pub(crate) fn payment(
+    it: open_fatura_servidor::ReceiptPayment,
+) -> Result<contract::Payment, Failure> {
+    Ok(contract::Payment {
+        mechanism: named(&it.mechanism)?,
+        amount: Decimal(it.amount),
+        date: Day(it.date),
+    })
+}
+
 pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failure> {
     let ShownDocument {
         issued: Issued {
@@ -220,6 +243,8 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
         original_printed,
         outstanding,
         to_return,
+        withheld,
+        outstanding_in_debit_notes,
         replaced_by,
     } = shown;
     // Every line of a note says the same about the invoice.
@@ -243,6 +268,14 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
     let totals_add_up = document.totals_add_up();
     let settles = document.settled();
     let taxes = document.taxes.into_iter().map(tax);
+    let payments = document.payments.into_iter().map(payment);
+    let withholdings = document.withholdings.into_iter().map(|it| {
+        Ok(contract::DocumentWithholding {
+            kind: named(&it.kind)?,
+            description: it.description,
+            amount: Decimal(it.amount),
+        })
+    });
     let kind = document.document_number.split(' ').next();
     Ok(contract::Document {
         id: document.id,
@@ -255,15 +288,15 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
         user_code: document.user_code,
         cash_vat: document.cash_vat,
         training,
-        customer: contract::DocumentCustomer {
+        customer: customer(CustomerOnPaper {
             id: document.customer_id,
             nif: document.customer_nif,
             name: document.customer_name,
-            address: known(document.customer_address),
-            city: known(document.customer_city),
-            postal_code: known(document.customer_postal_code),
-            country: known(document.customer_country),
-        },
+            address: document.customer_address,
+            city: document.customer_city,
+            postal_code: document.customer_postal_code,
+            country: document.customer_country,
+        }),
         corrects,
         replaces,
         replaced_by: replaced_by.map(reference),
@@ -282,10 +315,15 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             .zip(line_amounts)
             .map(line)
             .collect::<Result<_, _>>()?,
+        payments: payments.collect::<Result<_, Failure>>()?,
+        withholdings: withholdings.collect::<Result<_, Failure>>()?,
+        waives_withholding: document.waives_withholding.unwrap_or(false),
         cancellation: cancellation.map(cancelled),
         original_printed,
         outstanding: outstanding.map(Decimal),
         to_return: to_return.map(Decimal),
+        withheld: withheld.map(Decimal),
+        outstanding_in_debit_notes: outstanding_in_debit_notes.map(Decimal),
     })
 }
 

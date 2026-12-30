@@ -304,7 +304,7 @@ impl Issuer {
                  select d.id, d.date, d.number from documents d
                      left join credits c on c.id = d.id
                      left join receipts_of r on r.id = d.id
-                 where d.company_id = current_company() and d.document_number ~ '^(FT|ND) '
+                 where d.company_id = current_company() and d.document_number ~ '^(FT|FR|ND) '
                      and ($5::uuid is null or d.customer_id = $5)
                      and (d.date, d.number, d.id) > ($1::text::date, $2, $3)
                      and not exists (
@@ -314,6 +314,8 @@ impl Issuer {
                      and case when d.id in (select id from together)
                          then (select b.{field} > 0 from document_balance(d.id) b)
                          else d.gross {sign} coalesce(c.amount, 0) + coalesce(r.amount, 0)
+                             -- It was paid when it was issued.
+                             + case when d.document_number ~ '^FR ' then d.gross else 0 end
                      end
                  order by d.date, d.number, d.id limit $4
              )
