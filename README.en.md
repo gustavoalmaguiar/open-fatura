@@ -18,7 +18,7 @@ This already works, with made-up data:
 - **PDF:** of each invoice, note and receipt, with the ATCUD and marked as training. Here it only has text, and has in writing what the QR code would say.
 - **SAF-T:** a year or a month, with the receipts, validated with the official schema. It first checks that nothing was changed.
 - **People and companies:** each person signs in with their own password, and an administrator invites whoever works in the company. The companies share nothing. In the application, only people who work in a company and have signed in can issue, cancel or see its data.
-- **Screens:** to write, issue, correct and cancel a test invoice, see what is still to be received, issue and cancel receipts, and make the SAF-T file. The ones for replacing an invoice and for invitations are still missing.
+- **Screens:** to write, issue, correct and cancel a test invoice, see what is still to be received, issue and cancel receipts, make the SAF-T file and invite people to the company. The one for replacing an invoice is still missing.
 
 Documents are signed by a separate program, the only one that reads the key. The one in this repository, like the one that makes the PDFs, [is only for tests](docs/assinar-e-imprimir.md) (in Portuguese).
 
