@@ -539,7 +539,7 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 
 ### Dados da empresa
 
-**O email da empresa é para onde os clientes respondem**, quando recebem um documento por email. O ecrã di-lo ao pé do campo: "É para este email que os clientes respondem." Por baixo, mostra a todos quem o mudou e quando (`email_changed`), também depois de alguém o tirar: quem o mudasse ficava com as respostas, e no registo ninguém dava por isso. Só um administrador o muda, com `changeCompanyEmail`, à parte do resto: assim, um ecrã que não o mostre nunca o apaga. Leva a mesma `revision` da empresa. Sem ele, nada se envia. Não aparece em nenhum documento.
+**O email da empresa é para onde os clientes respondem**, quando recebem um documento por email. O ecrã di-lo ao pé do campo: "É para este email que os clientes respondem." Por baixo, mostra a todos quem o mudou e quando (`email_changed`), também depois de alguém o tirar: quem o mudasse ficava com as respostas, e no registo ninguém dava por isso. Com `email_is_from_a_copy`, o endereço veio de uma cópia de segurança e pode já ter sido trocado. O ecrã pergunta a um administrador: "Este email vem de uma cópia de segurança. Ainda está certo?" Se sim, grava o mesmo. Até lá, nada se envia. Só um administrador o muda, com `changeCompanyEmail`, à parte do resto: assim, um ecrã que não o mostre nunca o apaga. Leva a mesma `revision` da empresa. Sem ele, nada se envia. Não aparece em nenhum documento.
 
 `changeCompany` muda o nome, a morada e o fuso horário. **O NIF nunca muda**: outro NIF é outra empresa. O regime de IVA também não se muda aqui, porque é de cada série.
 

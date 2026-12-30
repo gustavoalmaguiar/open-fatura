@@ -141,7 +141,7 @@ export const getCompany = (entry: string, company: string, signal?: AbortSignal)
     method: 'GET',
     address: path`/app/companies/${company}`,
     statuses: [200],
-    fields: ['id', 'revision', 'nif', 'name', 'address', 'city', 'postal_code', 'email', 'email_changed', 'time_zone', 'cash_vat', 'role', 'stopped', 'training'],
+    fields: ['id', 'revision', 'nif', 'name', 'address', 'city', 'postal_code', 'email', 'email_changed', 'email_is_from_a_copy', 'time_zone', 'cash_vat', 'role', 'stopped', 'training'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
     entry, signal,
   })

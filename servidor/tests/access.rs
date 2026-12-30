@@ -1394,9 +1394,36 @@ async fn only_an_administrator_says_where_the_customers_answer() {
     let log = "audit_log where action = 'changed the email of the company' and user_code = 'chefe'
                    and details = '{}'";
     assert_eq!(it.count(log).await, 2);
+    // The address of the copy may be an old one, and only an administrator knows. Without one, there is nothing to say.
+    let put_back = format!(
+        "insert into restorations (company_id, number, done_by, series)
+             select '{company}', coalesce(max(number), 0) + 1, 'Quem instala', '[]' from restorations"
+    );
+    let mut admin = it.server.connect(common::ADMIN).await;
+    let is_old = async || {
+        let card = access.company(company, &chefe).await.unwrap();
+        card.email_is_from_a_copy
+    };
+    admin
+        .execute(sqlx::AssertSqlSafe(put_back.clone()))
+        .await
+        .unwrap();
+    assert!(!is_old().await);
+    assert_eq!(change(4, first).await.unwrap(), 5);
+    assert!(!is_old().await);
+    admin.execute(sqlx::AssertSqlSafe(put_back)).await.unwrap();
+    assert!(is_old().await);
+    // Saying that it's right changes nothing else, and says who did it. Again, there is nothing to say.
+    for _ in 0..2 {
+        assert_eq!(change(5, first).await.unwrap(), 5);
+        assert!(!is_old().await);
+        let confirmed = "audit_log where action = 'confirmed the email of the company'
+                             and user_code = 'chefe'";
+        assert_eq!(it.count(confirmed).await, 1);
+    }
+
     // Without the application in the way.
     let wrong = "update companies set email = E'a@x.example\\nBcc: b@x.example'";
-    let mut admin = it.server.connect(common::ADMIN).await;
     assert!(admin.execute(wrong).await.is_err());
 }
 

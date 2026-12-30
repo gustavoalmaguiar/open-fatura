@@ -179,6 +179,11 @@ export type Company = {
    */
   email_changed: CompanyEmailChange | null,
   /**
+   * Nothing can be sent. It came with a copy of the database that was put back, and someone may have changed it after the
+   * copy was made. An administrator says that it's still right by saving it again, also with the same address.
+   */
+  email_is_from_a_copy: boolean,
+  /**
    * Such as `Europe/Lisbon`. Documents have the local time of the company.
    */
   time_zone: string,

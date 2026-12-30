@@ -256,6 +256,9 @@ pub struct Company {
     /// Whoever changed it last, or took it away. The screen says it beside the address: whoever changes it gets the answers.
     /// `null` if nobody ever did.
     pub email_changed: Option<CompanyEmailChange>,
+    /// Nothing can be sent. It came with a copy of the database that was put back, and someone may have changed it after the
+    /// copy was made. An administrator says that it's still right by saving it again, also with the same address.
+    pub email_is_from_a_copy: bool,
     /// Such as `Europe/Lisbon`. Documents have the local time of the company.
     pub time_zone: String,
     pub cash_vat: bool,

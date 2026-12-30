@@ -38,6 +38,7 @@ pub(crate) async fn get_company(access: &Access, asked: &Asked) -> Result<Answer
         email_changed: company
             .email_changed
             .map(|(user_code, at)| contract::CompanyEmailChange { user_code, at }),
+        email_is_from_a_copy: company.email_is_from_a_copy,
         time_zone: company.time_zone,
         cash_vat: company.cash_vat,
         role: role(company.role),

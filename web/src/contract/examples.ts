@@ -176,6 +176,7 @@ export const examples = {
         "at": 1798452780,
         "user_code": "chefe"
       },
+      "email_is_from_a_copy": false,
       "id": "01980000-0000-7000-8000-000000000001",
       "name": "Empresa de Exemplo, Lda.",
       "nif": "599999993",

@@ -17,6 +17,7 @@
       "user_code": "chefe",
       "at": 1798452780
     },
+    "email_is_from_a_copy": false,
     "time_zone": "Europe/Lisbon",
     "cash_vat": false,
     "role": "admin",

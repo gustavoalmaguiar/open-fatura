@@ -2156,6 +2156,8 @@ SABOTAGES = [
     ("an old screen puts back where the customers answer", "servidor/migrations/0041_company_email.sql", "    perform refuse_old_revision(p_revision, company.revision);\n", "", ["--test", "access"]),
     ("nobody knows who changed where the customers answer", "servidor/migrations/0041_company_email.sql", "    perform log_admin('changed the email of the company', '{}');\n", "", ["--test", "access"]),
     ("nobody sees who changed where the customers answer", "servidor/src/reading.rs", "and a.action = 'changed the email of the company'", "and false and a.action = 'changed the email of the company'", ["--test", "access"]),
+    ("the email of a company in an old copy looks right", "servidor/migrations/0041_company_email.sql", "    select coalesce(\n        (select c.email is not null", "    select false and coalesce(\n        (select c.email is not null", ["--test", "access"]),
+    ("nobody can say that the email of an old copy is right", "servidor/migrations/0041_company_email.sql", "            perform log_admin('confirmed the email of the company', '{}');\n", "            null;\n", ["--test", "access"]),
     ("the email of a company can have another header", "servidor/src/access.rs", "email.is_some_and(|it| !is_address(it))", "email.is_some_and(|it| false && !is_address(it))", ["--test", "access"]),
     ("the database takes any email of a company", "servidor/migrations/0041_company_email.sql", "    and email ~ '^", "    or email ~ '^", ["--test", "access"]),
     ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"change_company_email(bigint, text)\";", "const LAST_MADE: &str = \"last_restoration()\";", ["--test", "migrating"]),
