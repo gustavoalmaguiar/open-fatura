@@ -6,6 +6,7 @@ import { useOpen, usePlaceOf } from '../company/place.tsx'
 import type { Day } from '../contract/types.ts'
 import { dayOf } from '../days.ts'
 import { Button } from '../parts/button.tsx'
+import { goToElement } from '../parts/focus.ts'
 import type { Refusal } from '../parts/problem.tsx'
 import { say } from '../parts/say.tsx'
 import { hasKeyboard, Title } from '../parts/title.tsx'
@@ -76,7 +77,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
   useLayoutEffect(() => {
     if (!wanted) return
     const element = document.getElementById(wanted.id)
-    element?.focus()
+    if (element) goToElement(element)
     if (element instanceof HTMLInputElement) element.select()
   }, [wanted])
 
