@@ -33,6 +33,11 @@ ON_REQUEST = (WORKFLOWS / "sabotage-branch.yml").read_text()
 [PARTS] = map(int, re.findall(r"\bPARTS: ([0-9]+)", WORKFLOW))
 [COMMAND, SUMMARY] = re.findall(r"^ +run: (scripts/sabotage\.py .*)$", WORKFLOW, re.MULTILINE)
 
+# In seconds. A busy computer can take long to answer, and that isn't a failure: it only takes longer to see a real one.
+LONG = 300
+# How long the program waits for something that never ends, in the tests about that. Whatever does end has to do it before.
+SHORT = 10
+
 # Takes the place of `cargo`. What it does depends on the code, which is only the text of a file.
 CARGO = """#!/bin/sh
 code=$(cat code.txt)
@@ -40,7 +45,7 @@ if [ "$code" = "does not compile" ]; then echo 'error: could not compile `exampl
 case "$*" in *--no-run*) exit 0;; esac
 case "$code" in
     good|"hangs before")
-        [ "$code" = good ] || sleep 60
+        [ "$code" = good ] || sleep 900
         # As when a filter finds no test with that name.
         case "$*" in *no_such_test*) echo "test result: ok. 0 passed; 0 failed"; exit 0;; esac
         echo "test it_works ... ok"; echo "test result: ok. 1 passed; 0 failed";;
@@ -50,8 +55,8 @@ case "$code" in
     "not noticed") echo "test it_works ... ok";;
     hangs) echo "test it_works has been running for over 60 seconds"
         echo "test it_waits has been running for over 60 seconds"
-        echo "test it_works ... ok"; sleep 60;;
-    "hangs half way through a letter") printf 'n\\303'; sleep 60;;
+        echo "test it_works ... ok"; sleep 900;;
+    "hangs half way through a letter") printf 'n\\303'; sleep 900;;
     "bad template") echo "the template is wrong"; echo "test it_works ... FAILED"; exit 101;;
     "bad migration"|"Postgres dies") echo "test it_works ... FAILED"
         echo "thread 'it_works' (42) panicked at servidor/tests/common/mod.rs:92:58:"
@@ -89,13 +94,16 @@ def make(folder, entries, code="good"):
     (folder / "code.txt").write_text(code)
 
 
-def install(folder):
-    """The programs, with a `cargo` that builds nothing and less patience. Gives the environment to run them."""
+def install(folder, first=LONG, shortest=LONG):
+    """The programs, with a `cargo` that builds nothing. They wait this long for what works, and for what is broken. Gives
+    the environment to run them."""
     for name in ["bin", "scripts"]:
         (folder / name).mkdir(parents=True)
     shutil.copy(SCRIPTS / "sabotage_branch.py", folder / "scripts")
     text = (SCRIPTS / "sabotage.py").read_text()
-    text = re.sub(r"(?m)^(SHORTEST|FIRST)_WAIT = \d+$", r"\1_WAIT = 3", text)
+    for name, wait in [("FIRST", first), ("SHORTEST", shortest)]:
+        text, count = re.subn(rf"(?m)^{name}_WAIT = \d+$", f"{name}_WAIT = {wait}", text)
+        assert count == 1, name
     (folder / "scripts" / "sabotage.py").write_text(text)
     (folder / "bin" / "cargo").write_text(CARGO)
     for file in [folder / "bin" / "cargo", folder / "scripts" / "sabotage.py"]:
@@ -128,13 +136,13 @@ class Parts(unittest.TestCase):
 class Night(unittest.TestCase):
     """The command of the workflow, as GitHub runs it, in a repository with two sabotages."""
 
-    def start(self, turn, *codes, before="good"):
+    def start(self, turn, *codes, before="good", **waits):
         """Runs it with these codes, each one in the place of the one before. All of them are in the part 0."""
         folder = Path(mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
         names = (name for name in map(str, itertools.count()) if sabotage.is_in(name, 0, PARTS))
         make(folder, [(name, "code.txt", before, code, []) for name, code in zip(names, codes)], before)
-        environment = install(folder)
+        environment = install(folder, **waits)
         runner = {"TURN": str(turn), "PARTS": str(PARTS), "RUNNER_TEMP": str(folder)}
         options = {"cwd": folder, "env": {**environment, **runner, "GITHUB_STEP_SUMMARY": str(folder / "page")}}
         command = ["bash", "-e", "-c", COMMAND]
@@ -147,7 +155,7 @@ class Night(unittest.TestCase):
     def summary(self, process):
         """What the last step says in the log, and in the page of the run."""
         command = ["bash", "-e", "-c", SUMMARY]
-        done = subprocess.run(command, **process.options, capture_output=True, text=True, check=True, timeout=60)
+        done = subprocess.run(command, **process.options, capture_output=True, text=True, check=True, timeout=2 * LONG)
         return done.stdout, (process.options["cwd"] / "page").read_text()
 
     def test_fails_unless_a_test_notices_each_one(self):
@@ -171,10 +179,13 @@ class Night(unittest.TestCase):
             "bad template": "IT DOES NOT DRAW",
         }
         # The other one is always noticed, and hides nothing.
-        started = {code: self.start(PARTS, "noticed", code) for code in expected}
+        started = {
+            code: self.start(PARTS, "noticed", code, shortest=SHORT if code.startswith("hangs") else LONG)
+            for code in expected
+        }
         for code, process in started.items():
             with self.subTest(code):
-                said, _ = process.communicate(timeout=60)
+                said, _ = process.communicate(timeout=2 * LONG)
                 self.assertIn(expected[code], said)
                 caught = code in ("noticed", "says it in its log")
                 self.assertEqual(process.returncode == 0, caught, said)
@@ -198,7 +209,7 @@ class Night(unittest.TestCase):
                 self.assertNotIn("it_waits", said + log + page)
                 if code == "hangs":
                     results = (process.options["cwd"] / "night.json").read_text()
-                    self.assertIn("HUNG for 3 s, and these didn't end: it_waits", results)
+                    self.assertRegex(results, r"HUNG for \d+ s, and these didn't end: it_waits")
 
     def test_says_how_long_they_took_and_never_which_one(self):
         kind = lambda it: "sql" if it < 20 else "rs" if it < 50 else "py"
@@ -247,7 +258,7 @@ class Night(unittest.TestCase):
             time.sleep(0.05)
         # As when the time of the step ends.
         os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=60)
+        process.wait(timeout=2 * LONG)
         log, page = self.summary(process)
         self.assertIn("with 2 sabotages. 1 ran, and 1 didn't.\n\n1 caught.", page)
         self.assertIn("The ones that didn't run wait for someone to run this night again.", page)
@@ -271,18 +282,18 @@ class Night(unittest.TestCase):
 
     def test_tests_that_already_fail_prove_nothing(self):
         process = self.start(PARTS, "good", before="noticed")
-        said, _ = process.communicate(timeout=60)
+        said, _ = process.communicate(timeout=2 * LONG)
         self.assertRegex(said, r"THE TESTS ALREADY FAIL WITHOUT IT: it_works\n\nthe reason")
         self.assertNotEqual(process.returncode, 0)
-        process = self.start(PARTS, "good", before="hangs before")
-        said, _ = process.communicate(timeout=60)
+        process = self.start(PARTS, "good", before="hangs before", first=SHORT)
+        said, _ = process.communicate(timeout=2 * LONG)
         slow = "THE TESTS ALREADY FAIL WITHOUT IT: HUNG, but no test was running for more than a minute"
         self.assertIn(slow, said)
         self.assertNotEqual(process.returncode, 0)
 
     def test_a_part_with_nothing_fails(self):
         process = self.start(PARTS + 1, "noticed")
-        said, _ = process.communicate(timeout=60)
+        said, _ = process.communicate(timeout=2 * LONG)
         self.assertIn("no sabotage is in that part", said)
         self.assertNotEqual(process.returncode, 0)
 
@@ -337,7 +348,7 @@ echo "test result: ok. 2 passed; 0 failed"
     def run_it(self, *arguments):
         command = [self.folder / "scripts" / "sabotage.py", *arguments]
         done = subprocess.run(
-            command, env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60
+            command, env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=2 * LONG
         )
         asked = self.folder / ".cache" / "sabotages" / "0" / "asked.txt"
         said = asked.read_text().splitlines() if asked.exists() else []
@@ -572,7 +583,7 @@ class OnRequest(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            timeout=60,
+            timeout=2 * LONG,
         )
         return done.returncode, done.stdout
 
@@ -875,18 +886,39 @@ class OnRequest(unittest.TestCase):
         # The code of the branch, which doesn't have the programs.
         entries = [(name, "code.txt", "good", "not noticed", ["--lib"]) for name in ["old 1", "old 10"]]
         make(work / "code", [*entries, self.new])
-        code, said = self.step("sabotage_branch.py run", work, JOB=json.dumps(jobs[0]), NUMBER="1", COMMIT=self.wanted)
-        # One isn't caught, and that is for the last job to say: this one has nothing to repeat.
+        code, said = self.own(jobs[0], work)
+        # One waits for the other tests, and that isn't a reason to repeat this job.
         self.assertEqual(code, 0, said)
-        self.assertIn("old 1: *** NOT CAUGHT ***", said)
+        # Nor for anyone to think that it escaped.
+        self.assertNotIn("old 1", said)
+        self.assertIn("1 wait for all the tests", said)
         self.assertFalse(list(self.folder.glob("**/hacked")))
         # Not the other one, whose name starts in the same way.
         [file] = (work / "results").iterdir()
         self.assertEqual(set(json.loads(file.read_text())), set(jobs[0]["names"]))
-        # Where the other action puts it, in the job that says what happened.
-        shutil.copytree(work / "results", self.repository / "results" / "results-1-1")
+        # Where the other action puts it, for the jobs after this one.
+        self.artifact(work, "results-1-1")
         # A job that stopped before its first result.
         jobs.append({"number": 2, "names": ["the last"]})
+        numbers, said, page = self.first(jobs)
+        self.assertEqual(numbers, [1])
+        self.assertEqual(said, page)
+        self.assertIn(f"**1 of 3 caught so far, in {self.wanted}**", page)
+        self.assertIn("\n1 not yet: their own tests didn't notice them", page)
+        # A machine that failed says nothing, neither that it's caught nor that it isn't.
+        self.assertIn("\n1 have to run again: the machine failed", page)
+        for name in ["old 1", "touch hacked", "the last"]:
+            self.assertNotIn(name, page)
+        # Whoever looks before the end still has no answer about that one.
+        code, said = self.report(jobs)
+        self.assertNotEqual(code, 0)
+        self.assertIn("old 1: NO ANSWER YET", said)
+        self.assertIn("1 of 3 caught", said)
+        self.assertIn("2 have to run again", said)
+        code, said = self.rest(1, work)
+        self.assertEqual(code, 0, said)
+        self.assertIn("old 1: *** NOT CAUGHT ***", said)
+        self.artifact(work, "results-all-1-1")
         code, said = self.report(jobs)
         self.assertNotEqual(code, 0)
         self.assertIn(f"1 of 3 caught, in {self.wanted}. 1 have to run again. To repeat only", said)
@@ -908,12 +940,119 @@ class OnRequest(unittest.TestCase):
             self.assertIn(f"1 of 1 caught, in {self.wanted}. Could not read {name}", said)
             other.unlink()
 
+    def own(self, job, work):
+        """The first job of each one, where the other actions put the programs and the code of the branch."""
+        return self.step("sabotage_branch.py own", work, JOB=json.dumps(job), NUMBER="1", COMMIT=self.wanted)
+
+    def artifact(self, work, name):
+        """Moves the results of a job to where the ones after it find them."""
+        shutil.move(work / "results", self.repository / "results" / name)
+
+    def first(self, jobs):
+        """Which jobs come next, and what this one says in the log and in the page of the run."""
+        code, said = self.step("sabotage_branch.py first", self.repository, JOBS=json.dumps(jobs), COMMIT=self.wanted)
+        self.assertEqual(code, 0, said)
+        [line] = (self.folder / "GITHUB_OUTPUT").read_text().splitlines()
+        return json.loads(line.partition("rest=")[2]), said, (self.folder / "GITHUB_STEP_SUMMARY").read_text()
+
+    def rest(self, number, work):
+        """One of the jobs that run all the tests, with what it takes from the others."""
+        for folder in ["before", "waiting"]:
+            shutil.rmtree(work / folder, ignore_errors=True)
+        shutil.copytree(self.repository / "results", work / "before")
+        (work / "waiting").mkdir()
+        shutil.copy(self.repository / "waiting.json", work / "waiting")
+        return self.step("sabotage_branch.py rest", work, NUMBER=str(number), COMMIT=self.wanted)
+
+    def test_only_the_ones_that_wait_run_all_the_tests(self):
+        work = self.folder / "work"
+        shutil.copytree(self.repository, work / "tools")
+        # The tests of the first two aren't the ones that notice them, and nothing notices the third.
+        entries = [(name, "code.txt", "good", "noticed", ["another_test"]) for name in ["one", "two"]]
+        entries += [("three", "code.txt", "good", "not noticed", ["--lib"]), ("four", "code.txt", "good", "noticed", ["--lib"])]
+        make(work / "code", [*entries, ("five", "code.txt", "good", "no Postgres", ["--lib"])])
+        jobs = [{"number": 1, "names": ["one", "two", "three", "four", "five"]}]
+        code, said = self.own(jobs[0], work)
+        self.assertNotEqual(code, 0)
+        self.assertIn("1 of 5 have to run again", said)
+        self.artifact(work, "results-1-1")
+        # One machine for each, so that none waits for another.
+        numbers, _, page = self.first(jobs)
+        self.assertEqual(numbers, [1, 2, 3])
+        self.assertIn("**1 of 5 caught so far", page)
+        self.assertIn("\n3 not yet", page)
+        self.assertIn("\n1 have to run again", page)
+        code, said = self.rest(2, work)
+        self.assertEqual(code, 0, said)
+        self.assertIn("two: caught by it_works. But it isn't noticed by what the entry says", said)
+        self.assertNotIn("one:", said)
+        self.artifact(work, "results-all-2-1")
+        # The first one still has its own, whatever ended in the meantime.
+        code, said = self.rest(1, work)
+        self.assertIn("one: caught by", said)
+        self.artifact(work, "results-all-1-1")
+        # Someone repeats it, and there is nothing to do.
+        code, said = self.rest(1, work)
+        self.assertEqual((code, said), (0, ""))
+        # The machine of the third one stopped.
+        code, said = self.report(jobs)
+        self.assertIn("3 of 5 caught", said)
+        self.assertIn("three: NO ANSWER YET, with all the tests: their job stopped before", said)
+        self.assertIn("2 have to run again", said)
+        # Or something was already wrong before breaking anything, and repeating it doesn't help.
+        fails = "THE TESTS ALREADY FAIL WITHOUT IT: it_waits\nthe reason"
+        self.keep("results-all-3-1", self.wanted, {"three": {"result": fails, "seconds": 1}}, "all-3")
+        code, said = self.report(jobs)
+        self.assertIn("three: NO ANSWER YET, with all the tests: THE TESTS ALREADY FAIL WITHOUT IT: it_waits\n", said)
+        self.assertIn("3 of 5 caught", said)
+        self.assertIn("2 have to run again", said)
+        # In the next attempt, only what has no answer comes back.
+        self.keep("results-1-2", self.wanted, {"five": {"result": "caught by it_works", "seconds": 1}})
+        numbers, _, page = self.first(jobs)
+        self.assertEqual(numbers, [1])
+        self.assertIn("**4 of 5 caught so far", page)
+        shutil.rmtree(work / "results", ignore_errors=True)
+        code, said = self.rest(1, work)
+        self.assertIn("three: *** NOT CAUGHT ***", said)
+        self.artifact(work, "results-all-1-2")
+        code, said = self.report(jobs)
+        self.assertNotEqual(code, 0)
+        self.assertIn("4 of 5 caught", said)
+        self.assertNotIn("run again", said)
+
+    def test_one_without_tests_of_its_own_waits(self):
+        """Its own tests are all of them, and those are for the other jobs."""
+        work = self.folder / "work"
+        shutil.copytree(self.repository, work / "tools")
+        make(work / "code", [("it", "code.txt", "good", "noticed", [])])
+        code, said = self.own({"names": ["it"]}, work)
+        self.assertEqual(code, 0, said)
+        self.assertIn("1 wait for all the tests", said)
+
+    def test_when_nothing_waits_there_is_only_the_table(self):
+        caught = {"result": "caught by it", "seconds": 1}
+        self.keep("results-1-1", self.wanted, {"it": caught})
+        numbers, said, page = self.first([{"number": 1, "names": ["it"]}])
+        self.assertEqual((numbers, page), ([], ""))
+        self.assertIn("1 of 1 caught", said)
+        # And then no machine starts.
+        conditions = re.findall(r"^    if: (.*)$", ON_REQUEST, re.MULTILINE)
+        rest = "needs.first.result == 'success' && needs.first.outputs.rest != '[]'"
+        # One that failed in the first jobs doesn't leave these without running, and the last one always says something.
+        # GitHub lets a job with `always()` go on after someone cancels the run, so only that one has it.
+        self.assertEqual(conditions, [
+            "${{ !cancelled() && needs.plan.result == 'success' }}",
+            f"${{{{ !cancelled() && {rest} }}}}",
+            "always() && needs.plan.result == 'success'",
+        ])
+        self.assertIn("    needs: [plan, run, first, rest]\n", ON_REQUEST)
+
     def report(self, jobs, left=""):
         asked = {"JOBS": json.dumps(jobs), "COMMIT": self.wanted, "LEFT": left, "GITHUB_RUN_ID": "123"}
         return self.step("sabotage_branch.py report", self.repository, **asked)
 
     def test_joins_the_attempts_without_forgetting_one_that_escaped(self):
-        missed, busy = "*** NOT CAUGHT ***", "POSTGRES DID NOT START, try fewer workers"
+        missed, busy, waits = sabotage.NOT_CAUGHT, "POSTGRES DID NOT START, try fewer workers", sabotage.WAITS
         cases = [
             (["caught by it"], "1 of 1 caught", True),
             ([missed, "caught by it"], "0 of 1 caught", False),
@@ -926,6 +1065,12 @@ class OnRequest(unittest.TestCase):
             ([busy, "caught by it"], "1 of 1 caught", True),
             (["caught by it", busy], "1 of 1 caught", True),
             ([busy], "1 have to run again", False),
+            # What its own tests didn't notice isn't an answer, until all of them run.
+            ([waits], "NO ANSWER YET", False),
+            ([waits, busy], "1 have to run again", False),
+            ([waits, "caught by it"], "1 of 1 caught", True),
+            ([waits, missed], "NOT CAUGHT", False),
+            ([waits, "HUNG for 300 s"], "HUNG", False),
         ]
         jobs = [{"number": 1, "names": ["it"]}]
         for attempts, expected, passes in cases:
@@ -938,11 +1083,11 @@ class OnRequest(unittest.TestCase):
                 self.assertIn(expected, said)
                 self.assertEqual(code == 0, passes, said)
 
-    def keep(self, artifact, commit, results):
+    def keep(self, artifact, commit, results, number=1):
         """Writes the results of a job where the other action puts them."""
         folder = self.repository / "results" / artifact
         folder.mkdir(parents=True)
-        (folder / f"{commit}-1.json").write_text(json.dumps(results))
+        (folder / f"{commit}-{number}.json").write_text(json.dumps(results))
 
     def test_what_was_found_in_another_commit_does_not_count(self):
         """Someone repeats everything, and the branch isn't where it was."""
@@ -955,9 +1100,11 @@ class OnRequest(unittest.TestCase):
         self.assertIn("other: NO RESULT", said)
         self.assertIn(f"1 of 2 caught, in {self.wanted}. 1 have to run again", said)
         # The names come from the workflow.
-        self.assertIn('run "results/$COMMIT-$NUMBER.json"', ON_REQUEST)
-        self.assertEqual(ON_REQUEST.count("COMMIT: ${{ needs.plan.outputs.commit }}"), 2)
+        self.assertIn('own "results/$COMMIT-$NUMBER.json"', ON_REQUEST)
+        self.assertIn('"results/$COMMIT-all-$NUMBER.json"', ON_REQUEST)
+        self.assertEqual(ON_REQUEST.count("COMMIT: ${{ needs.plan.outputs.commit }}"), 4)
         self.assertIn("name: results-${{ matrix.job.number }}-${{ github.run_attempt }}\n", ON_REQUEST)
+        self.assertIn("name: results-all-${{ matrix.number }}-${{ github.run_attempt }}\n", ON_REQUEST)
 
     def test_a_job_fails_when_it_has_to_be_repeated(self):
         work = self.folder / "work"
@@ -966,7 +1113,7 @@ class OnRequest(unittest.TestCase):
         entries = [("old 1", "code.txt", "good", "noticed", []), ("old 2", "code.txt", "nowhere", "noticed", [])]
         make(work / "code", entries)
         job = json.dumps({"names": ["old 1", "old 2"]})
-        code, said = self.step("sabotage_branch.py run", work, JOB=job, NUMBER="1", COMMIT=self.wanted)
+        code, said = self.step("sabotage_branch.py own", work, JOB=job, NUMBER="1", COMMIT=self.wanted)
         self.assertNotEqual(code, 0)
         self.assertIn("2 of 2 have to run again", said)
         # What the other program says when the machine was the problem, or when it was the protection.
@@ -984,8 +1131,11 @@ class OnRequest(unittest.TestCase):
         file = self.folder / "work" / "code" / "servidor" / "sabotages.py"
         file.write_text(file.read_text().replace("PACKAGES = []\n", ""))
         shutil.copytree(self.repository, self.folder / "work" / "tools")
-        job = json.dumps({"names": [entry[0] for entry in entries]})
-        code, said = self.step("sabotage_branch.py run", self.folder / "work", JOB=job, NUMBER="1", COMMIT=self.wanted)
+        names = [entry[0] for entry in entries]
+        command = ["tools/scripts/sabotage.py", "--workers", "1", "--exactly", *names]
+        root = {**self.environment, "SABOTAGE_ROOT": str(self.folder / "work" / "code")}
+        done = subprocess.run(command, cwd=self.folder / "work", env=root, stdout=subprocess.PIPE, text=True, timeout=2 * LONG)
+        code, said = done.returncode, done.stdout
         self.assertEqual(code, 0, said)
         self.assertIn("no_such_test: caught by it_works. But there is no such test as what the entry says", said)
         self.assertIn("another_test: caught by it_works. But it isn't noticed by what the entry says", said)
