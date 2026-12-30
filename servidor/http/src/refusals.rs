@@ -281,7 +281,12 @@ fn field(problem: FieldProblem) -> contract::FieldProblem {
         value,
     } = problem;
     let (code, field) = (field_code(code), field.unwrap_or_default());
+    let list = field.split_once('.');
+    let list = list.filter(|(list, _)| matches!(*list, "payments" | "withholdings"));
     let problem = match line {
+        Some(line) if let Some((list, field)) = list => {
+            contract::FieldProblem::in_item(list, line.into(), field, code)
+        }
         Some(line) => contract::FieldProblem::in_line(line.into(), field, code),
         None => contract::FieldProblem::in_field(field, code),
     };
@@ -356,6 +361,18 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::UnusualVatRate => FieldCode::UnusualVatRate,
         ProblemCode::FromACopy => FieldCode::FromACopy,
         ProblemCode::FreeLine => FieldCode::FreeLine,
+        ProblemCode::OnlyInInvoiceReceipts => FieldCode::OnlyInInvoiceReceipts,
+        ProblemCode::Zero => FieldCode::Zero,
+        ProblemCode::NotAnItem => FieldCode::NotAnItem,
+        ProblemCode::PaidTooLittle => FieldCode::PaidTooLittle,
+        ProblemCode::PaidTooMuch => FieldCode::PaidTooMuch,
+        ProblemCode::NothingToPay => FieldCode::NothingToPay,
+        ProblemCode::SoldBefore => FieldCode::SoldBefore,
+        ProblemCode::PaidBeforeSale => FieldCode::PaidBeforeSale,
+        ProblemCode::PaymentInFuture => FieldCode::PaymentInFuture,
+        ProblemCode::PaymentAfterDocument => FieldCode::PaymentAfterDocument,
+        ProblemCode::PaidEarlier => FieldCode::PaidEarlier,
+        ProblemCode::CashVatReceipt => FieldCode::CashVatReceipt,
         ProblemCode::Correction(why) => match why {
             Why::NotAnInvoice => FieldCode::NotAnInvoice,
             Why::Cancelled => FieldCode::InvoiceCancelled,
@@ -508,6 +525,18 @@ mod tests {
             Is::UnusualVatRate,
             Is::FromACopy,
             Is::FreeLine,
+            Is::OnlyInInvoiceReceipts,
+            Is::Zero,
+            Is::NotAnItem,
+            Is::PaidTooLittle,
+            Is::PaidTooMuch,
+            Is::NothingToPay,
+            Is::SoldBefore,
+            Is::PaidBeforeSale,
+            Is::PaymentInFuture,
+            Is::PaymentAfterDocument,
+            Is::PaidEarlier,
+            Is::CashVatReceipt,
         ];
         for code in others.into_iter().chain(notes.map(Is::Correction)) {
             assert_eq!(json!(field_code(code)), json!(code.code()));

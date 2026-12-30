@@ -568,6 +568,12 @@ export type Draft = {
    */
   corrects: DraftCorrection | null,
   lines: Array<DraftLine>,
+  /**
+   * What was already received, as in `SaveDraft`. Whoever saves the draft sends it back, even if it doesn't show it.
+   */
+  payments: Array<DraftPayment>,
+  withholdings: Array<DraftWithholding>,
+  waives_withholding: boolean,
 };
 
 /**
@@ -603,6 +609,12 @@ export type DraftCheck = {
    * `null` while they can't be calculated, and in a note with a line that asks for more than what is left.
    */
   totals: Totals | null,
+  /**
+   * Only in an invoice-receipt: what the payments have to add up to, already without what the customer withheld. It's
+   * how much a payment with a `null` amount is, so the screen shows it. `null` while nobody can tell, and if there is
+   * nothing left to receive.
+   */
+  to_receive: Decimal | null,
   /**
    * Only in a note. `null` in an invoice, without `totals`, and while there is a problem that can change it: in the
    * lines, in the series or in what the note corrects.
@@ -690,6 +702,21 @@ export type DraftLine = {
   vat_correction: VatCorrection | null,
 };
 
+export type DraftPayment = {
+  /**
+   * One of `PaymentMechanism`, unless something other than the screens wrote it.
+   */
+  mechanism: string | null,
+  /**
+   * `null` for all that is left to pay.
+   */
+  amount: Decimal | null,
+  /**
+   * `null` for the date of the document.
+   */
+  date: Day | null,
+};
+
 export type DraftSummary = {
   id: string,
   revision: number,
@@ -717,6 +744,15 @@ export type DraftSummary = {
    * How many.
    */
   lines: number,
+};
+
+export type DraftWithholding = {
+  /**
+   * One of `WithholdingKind`, unless something other than the screens wrote it.
+   */
+  kind: string | null,
+  description: string | null,
+  amount: Decimal | null,
 };
 
 /**
@@ -836,6 +872,15 @@ export type FieldCode = "required"
   | "payment_after_receipt"
   | "payment_in_future"
   | "before_document"
+  | "only_in_invoice_receipts"
+  | "paid_too_little"
+  | "paid_too_much"
+  | "nothing_to_pay"
+  | "sold_before"
+  | "paid_before_sale"
+  | "payment_after_document"
+  | "paid_earlier"
+  | "cash_vat_receipt"
   | "has_receipts"
   | "original_not_recovered"
   | "original_was_printed"
@@ -889,7 +934,7 @@ export type FieldProblem = {
    */
   pointer: string,
   /**
-   * As people count them, from 1. In a receipt it can also be of the payments or of the withholdings,
+   * As people count them, from 1. In a receipt and in the draft of a sale it can also be of the payments or of the withholdings,
    * and `field` says which. `null` outside these lists.
    */
   line: number | null,
@@ -903,7 +948,7 @@ export type FieldProblem = {
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
    * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, how much in `base_moves`,
-   * `vat_does_not_fit`, `cents_differ` and `less_than_invoice`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
+   * `vat_does_not_fit`, `cents_differ`, `less_than_invoice`, `paid_too_little` and `paid_too_much`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
    * numbers of the notes in `debit_notes_stay` and `debit_notes_of_other`, what would go in the field in
    * `unusual_vat_rate` and the date of the document in `before_document` and `note_in_future`. In `locked_nif` and `locked_name`, the
    * characters that the PDF can't write, if any: the text doesn't say them.
@@ -2065,6 +2110,18 @@ export type SaveDraft = {
   date: Day | null,
   customer: CustomerChoice,
   lines: Array<SaveDraftLine>,
+  /**
+   * What was already received. An invoice-receipt (`FR`) needs all of it, and nothing else can be issued with it. The
+   * draft of an invoice also keeps it, because whether everything was paid is the last thing that the screen asks,
+   * and then only `series_id` changes. Before issuing an invoice, the screen takes it out of the draft, and starts the
+   * receipt with it afterwards.
+   */
+  payments: Array<SaveDraftPayment>,
+  withholdings: Array<SaveDraftWithholding>,
+  /**
+   * As in `ReceiptContent`.
+   */
+  waives_withholding: boolean,
 };
 
 export type SaveDraftLine = {
@@ -2093,6 +2150,30 @@ export type SaveDraftLine = {
    * `null` for the date of the document.
    */
   tax_point_date: Day | null,
+};
+
+export type SaveDraftPayment = {
+  /**
+   * `null` while nobody chose.
+   */
+  mechanism: PaymentMechanism | null,
+  /**
+   * `null` for all that is left to pay, without what the customer withheld, and only if it's the only payment.
+   */
+  amount: Decimal | null,
+  /**
+   * When it was paid, which has to be the day of the sale in every line. `null` for the date of the document.
+   */
+  date: Day | null,
+};
+
+/**
+ * As [`Withholding`], but it's always of this document.
+ */
+export type SaveDraftWithholding = {
+  kind: WithholdingKind | null,
+  description: string | null,
+  amount: Decimal | null,
 };
 
 /**

@@ -12,7 +12,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
 | `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
 | `customers`, `products` | Fichas, com a revisão. A de um artigo tem também o preço e o IVA habituais | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
-| `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu | Sim, e apagam-se |
+| `drafts`, `draft_lines`, `draft_payments`, `draft_withholdings` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu. Os de uma venda também têm o que já se recebeu e o que o cliente reteve | Sim, e apagam-se |
 | `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
@@ -475,6 +475,15 @@ Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acab
 **Repetir um pedido.** Quem cria um rascunho escolhe o identificador. Se a resposta se perder e o pedido for repetido, devolve-se o que já existe. Se o conteúdo for outro, é recusado. Ao gravar é igual: a mesma pessoa pode repetir o mesmo conteúdo com a revisão que tinha.
 
 **Uma nota não passa a fatura.** Gravar uma fatura por cima do rascunho de uma nota apagava o que ela corrige, e por isso é recusado.
+
+**O que já se recebeu.** O rascunho de uma venda pode ter pagamentos e retenções, seja a série de faturas ou de faturas-recibo. Se está tudo pago é a última coisa que se pergunta, e assim o rascunho passa de uma para a outra sem se reescrever nada. As regras estão em `servidor/src/paid.rs`:
+
+- **Só uma fatura-recibo (`FR`) os leva.** Emitir uma fatura com eles é recusado, para não desaparecerem sem ninguém dar por isso. Uma nota nunca os tem, nem no rascunho.
+- **Pagamentos e retenções dão o total, ao cêntimo**, e tem de haver pelo menos um pagamento ([dúvida 5.24](duvidas-at.md)). Um só pagamento pode não dizer o valor, e então é tudo o que falta.
+- **A venda e o pagamento são do mesmo dia.** É o que a AT diz ([perguntas 5813 e 5855](fontes-da-lei.md)): se não coincidirem, passa-se uma fatura e depois um recibo. O dia da venda é o de cada linha. Um adiantamento tem na linha o dia em que se recebeu.
+- **Um documento de um dia posterior aos dois só avisa** (`paid_earlier`). Devia ter saído no dia em que se recebeu (Código do IVA, artigo 36.º, n.º 1, alínea c)). Está atrasado, ou vai no lugar de um que se anulou, e o programa não sabe qual ([dúvida 5.25](duvidas-at.md)).
+
+Por agora só se escrevem e validam. **O programa ainda não emite faturas-recibo.** Um rascunho sem nada disto fica com a impressão digital que sempre teve.
 
 **Até 2000 linhas.** O [limite de um documento](#imprimir-um-documento-1) vale já ao gravar, com a mesma exceção.
 

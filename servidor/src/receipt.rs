@@ -38,15 +38,15 @@ use uuid::Uuid;
 /// `PaymentType` in SAF-T for receipts outside the cash accounting scheme.
 pub(crate) const RECEIPT: &str = "RG";
 /// `PaymentMechanism` (Portaria n.º 302/2016, annex I, 4.4.4.10.1).
-const MECHANISMS: [&str; 14] = [
+pub(crate) const MECHANISMS: [&str; 14] = [
     "CC", "CD", "CH", "CI", "CO", "CS", "DE", "LC", "MB", "NU", "OU", "PR", "TB", "TR",
 ];
 /// `WithholdingTaxType` (4.4.4.16.1).
-const WITHHOLDINGS: [&str; 3] = ["IRS", "IRC", STAMP_DUTY];
+pub(crate) const WITHHOLDINGS: [&str; 3] = ["IRS", "IRC", STAMP_DUTY];
 
 const STAMP_DUTY: &str = "IS";
 /// As in the documents (docs/base-de-dados.md).
-const LONGEST: usize = 2000;
+pub(crate) const LONGEST: usize = 2000;
 /// How many receipts each query reads. Only one is in memory at a time.
 const PAGE: i64 = 1000;
 
@@ -864,7 +864,7 @@ fn sum<'a>(amounts: impl Iterator<Item = &'a String>) -> Option<Decimal> {
 }
 
 /// An amount in euros and cents, always written in the same way.
-fn cents(text: &str) -> Result<Decimal, ReceiptProblemCode> {
+pub(crate) fn cents(text: &str) -> Result<Decimal, ReceiptProblemCode> {
     match cents_or_none(text) {
         Ok(amount) if amount.is_zero() => Err(ReceiptProblemCode::Zero),
         result => result,
@@ -901,8 +901,27 @@ pub(crate) fn is_item(text: &str) -> bool {
     text.split('.').count() <= 4 && text.split('.').all(is_part)
 }
 
+/// What is wrong with the law that something was withheld by, and what has to be mentioned.
+pub(crate) fn wrong_law(kind: &str, text: &str) -> Option<(ReceiptProblemCode, Option<String>)> {
+    use ReceiptProblemCode as Code;
+    let missing = missing_from_font(text);
+    if text.is_empty() || is_blank(text) {
+        Some((Code::Required, None))
+    } else if text.chars().any(char::is_control) {
+        Some((Code::InvalidCharacters, None))
+    } else if !missing.is_empty() {
+        Some((Code::CannotPrint, Some(missing)))
+    } else if text.chars().count() > 60 {
+        Some((Code::TooLong, None))
+    } else if kind == STAMP_DUTY && !is_item(text) {
+        Some((Code::NotAnItem, None))
+    } else {
+        None
+    }
+}
+
 /// What is wrong with a date, by itself.
-fn wrong_date(text: &str) -> Option<ReceiptProblemCode> {
+pub(crate) fn wrong_date(text: &str) -> Option<ReceiptProblemCode> {
     if !is_date(text) {
         Some(ReceiptProblemCode::Invalid)
     } else if text < "2000-01-01" {
@@ -1168,19 +1187,8 @@ impl Found {
             if !WITHHOLDINGS.contains(&&*withheld.kind) {
                 self.add(Code::Invalid, "withholdings.kind", Some(number));
             }
-            let field = "withholdings.description";
-            let text = &withheld.description;
-            let missing = missing_from_font(text);
-            if text.is_empty() || is_blank(text) {
-                self.add(Code::Required, field, Some(number));
-            } else if text.chars().any(char::is_control) {
-                self.add(Code::InvalidCharacters, field, Some(number));
-            } else if !missing.is_empty() {
-                self.with(Code::CannotPrint, field, Some(number), Some(missing));
-            } else if text.chars().count() > 60 {
-                self.add(Code::TooLong, field, Some(number));
-            } else if withheld.kind == STAMP_DUTY && !is_item(text) {
-                self.add(Code::NotAnItem, field, Some(number));
+            if let Some((code, value)) = wrong_law(&withheld.kind, &withheld.description) {
+                self.with(code, "withholdings.description", Some(number), value);
             }
             withheld_amounts.extend(self.amount(&withheld.amount, "withholdings.amount", number));
         }

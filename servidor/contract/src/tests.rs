@@ -932,6 +932,45 @@ fn null_is_taken_where_a_draft_can_be_incomplete() {
         body["lines"][0][name] = Value::Null;
     }
     assert!(read::<SaveDraft>(body.to_string().as_bytes()).is_ok());
+    // The same in what was already received.
+    let nothing = |names: &[&str]| -> Value {
+        names
+            .iter()
+            .map(|name| (name.to_string(), Value::Null))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    body["payments"] = json!([nothing(&["mechanism", "amount", "date"])]);
+    body["withholdings"] = json!([nothing(&["kind", "description", "amount"])]);
+    assert!(read::<SaveDraft>(body.to_string().as_bytes()).is_ok());
+    for (list, wrong) in [
+        (
+            "payments",
+            json!([{"mechanism": "XX", "amount": null, "date": null}]),
+        ),
+        (
+            "payments",
+            json!([{"mechanism": "NU", "amount": 10.5, "date": null}]),
+        ),
+        ("payments", json!([{"mechanism": "NU", "amount": null}])),
+        (
+            "withholdings",
+            json!([{"kind": "IVA", "description": null, "amount": null}]),
+        ),
+        (
+            "withholdings",
+            json!([{"kind": null, "description": null, "amount": null, "document_id": null}]),
+        ),
+        ("payments", Value::Null),
+    ] {
+        let mut body = body.clone();
+        body[list] = wrong;
+        assert!(
+            read::<SaveDraft>(body.to_string().as_bytes()).is_err(),
+            "{}",
+            body[list]
+        );
+    }
     body["lines"][0]["discount_percent"] = Value::Null;
     assert!(read::<SaveDraft>(body.to_string().as_bytes()).is_err());
 }
@@ -1542,7 +1581,9 @@ fn the_examples_of_receipts_follow_the_rules() {
             assert!(before.is_none_or(|it| it == day(date)), "{id}");
         }
     }
-    let receipts = with_field("waives_withholding");
+    let mut receipts = with_field("waives_withholding");
+    // The draft of a sale has it too, and its lines are something else.
+    receipts.retain(|it| it.pointer("/lines/0/document_id").is_some());
     assert_eq!(receipts.len(), 4);
     for receipt in receipts {
         let date = receipt["date"].as_str().unwrap_or("2026-12-28");

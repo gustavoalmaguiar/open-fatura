@@ -848,6 +848,7 @@ async fn whoever_already_credited_everything_only_needs_the_invoice() {
 #[tokio::test]
 async fn says_what_keeps_it_from_being_issued() {
     let mut it = wrong().await;
+    let receipts = it.it.company.add_series(&mut it.it.app, "FR", "R").await;
     let good = it.content();
     let series = |note| {
         ReplacementNote::New(NewNote {
@@ -874,6 +875,11 @@ async fn says_what_keeps_it_from_being_issued() {
         ),
         (
             of(|it, id| it.series = id, it.credit),
+            ("wrong_series", "series_id"),
+        ),
+        // The new one would say that it was paid, and nobody said how.
+        (
+            of(|it, id| it.series = id, receipts),
             ("wrong_series", "series_id"),
         ),
         (
@@ -924,6 +930,10 @@ async fn says_what_keeps_it_from_being_issued() {
             "{expected:?}: {result:?}"
         );
     }
+    // And nothing about payments, which aren't in what the screen sent.
+    let of_receipts = of(|it, id| it.series = id, receipts);
+    let check = it.check(&of_receipts).await;
+    assert_eq!(told(&check), [("wrong_series", "series_id", "")]);
     let mut blank = good.clone();
     if let ReplacementNote::New(note) = &mut blank.note {
         note.reason = "  ".into();

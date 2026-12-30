@@ -51,6 +51,9 @@ export async function close(): Promise<void> {
 type Size = 'desk' | 'phone'
 type Look = 'light' | 'dark'
 
+/** Every draft of a sale says what was already received. */
+export const NOT_PAID = { payments: [], withholdings: [], waives_withholding: false }
+
 /** Someone with their own browser. Any error in the page, or anything that the policy refuses, ends the test. */
 export class Someone {
   readonly page: Page
@@ -181,7 +184,9 @@ export class Someone {
       discount_percent: '0', tax_region: 'PT', vat_category: 'NOR', vat_percent: '23', exemption_code: null, tax_point_date: null,
     }
     const id = randomUUID()
-    const body = { series_id: await this.series('FT'), date: null, customer: 'final_consumer', lines: [line], ...change }
+    const body = {
+      series_id: await this.series('FT'), date: null, customer: 'final_consumer', lines: [line], ...NOT_PAID, ...change,
+    }
     const saved = await this.ask('PUT', `${this.company}/drafts/${id}`, body, { 'If-None-Match': '*' })
     assert.equal(saved.status, 201, JSON.stringify(saved.body))
     return id

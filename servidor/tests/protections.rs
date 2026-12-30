@@ -34,6 +34,8 @@ const COMPANY: &str = "
     insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
             vat_category, vat_percent)
         values ('{C}1', '{C}7', 1, '{C}6', 1, 10, 'NOR', 23);
+    insert into draft_payments (company_id, draft_id, line_number) values ('{C}1', '{C}7', 1);
+    insert into draft_withholdings (company_id, draft_id, line_number) values ('{C}1', '{C}7', 1);
     insert into drafts (company_id, id, series_id) values ('{C}1', '{C}a', '{C}3');
     delete from drafts where id = '{C}a';
     insert into audit_log (company_id, user_code, action) values ('{C}1', 'u1', 'exported SAF-T');
@@ -108,7 +110,7 @@ fn next_receipt() -> String {
 }
 
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 21] = [
+const TABLES: [&str; 23] = [
     "companies",
     "users",
     "memberships",
@@ -118,6 +120,8 @@ const TABLES: [&str; 21] = [
     "given_codes",
     "drafts",
     "draft_lines",
+    "draft_payments",
+    "draft_withholdings",
     "deleted_drafts",
     "documents",
     "document_lines",
@@ -786,6 +790,10 @@ async fn a_company_never_writes_in_another() {
         "update products set unit = 'd' where company_id = '{C}1'",
         "update given_codes set last = 2 where company_id = '{C}1'",
         "update drafts set date = null where company_id = '{C}1'",
+        "update draft_payments set mechanism = 'NU' where company_id = '{C}1'",
+        "update draft_withholdings set kind = 'IRS' where company_id = '{C}1'",
+        "delete from draft_payments where company_id = '{C}1'",
+        "delete from draft_withholdings where company_id = '{C}1'",
         "delete from draft_lines where company_id = '{C}1'",
         "delete from drafts where company_id = '{C}1'",
     ] {
@@ -1513,7 +1521,11 @@ async fn drafts_can_be_incomplete() {
         values ('{C}1', '{C}7', 2)";
     accepted(&mut app, line).await;
     // This isn't a day, but Postgres would take it.
-    for (table, column) in [("drafts", "date"), ("draft_lines", "tax_point_date")] {
+    for (table, column) in [
+        ("drafts", "date"),
+        ("draft_lines", "tax_point_date"),
+        ("draft_payments", "date"),
+    ] {
         let change = format!("update {table} set {column} = 'infinity'");
         let check = format!("{table}_{column}_check");
         refused(&mut app, &change, &check).await;
@@ -1532,6 +1544,14 @@ async fn amounts_in_drafts_are_numbers() {
         }
         // Issuing refuses it, but it's a number, and someone may be about to correct it.
         let change = format!("update draft_lines set {column} = -1");
+        accepted(&mut app, &change).await;
+    }
+    for table in ["draft_payments", "draft_withholdings"] {
+        for value in ["NaN", "infinity", "-infinity"] {
+            let change = format!("update {table} set amount = '{value}'");
+            refused(&mut app, &change, &format!("{table}_amount_check")).await;
+        }
+        let change = format!("update {table} set amount = -1");
         accepted(&mut app, &change).await;
     }
     let nothing = "update draft_lines set quantity = null, unit_price = null, vat_percent = null";

@@ -283,9 +283,26 @@ field_codes! {
     /// Our choice: a receipt is of what was already received.
     PaymentAfterReceipt "O pagamento tem uma data posterior à do recibo. Corrija uma das datas.",
     /// Our choice, even if someone confirms a receipt with a date in the future.
-    PaymentInFuture "O pagamento tem uma data que ainda não chegou. Se a data está errada, corrija-a. Se ainda não recebeu, passe o recibo nesse dia.",
+    PaymentInFuture "O pagamento tem uma data que ainda não chegou. Se a data está errada, corrija-a. Se ainda não recebeu, espere por esse dia.",
     /// Our choice. `value` is the date of the document.
     BeforeDocument "Este documento é de {}, e o recibo não pode ser anterior. Mude a data do recibo.",
+    // Only in the draft of a sale, in what was already received.
+    /// The type of the document is the last thing to choose, so the draft keeps it. Our choice.
+    OnlyInInvoiceReceipts "Uma fatura não diz o que já recebeu. Se recebeu tudo, escolha uma série de faturas-recibo. Se recebeu só uma parte, emita a fatura e passe depois um recibo.",
+    /// `value` is how much. That an invoice-receipt is of all of it is our choice (docs/duvidas-at.md, 5.24).
+    PaidTooLittle "Faltam {} €. Se recebeu só uma parte, passe uma fatura e registe já o que recebeu num recibo. Se o cliente lhe reteve imposto, escreva-o.",
+    /// `value` is how much.
+    PaidTooMuch "Os pagamentos e a retenção somam mais {} € do que o total. Corrija os valores, ou o preço.",
+    NothingToPay "O total é zero, e por isso não há nada para receber. Passe uma fatura.",
+    /// AT, frequently asked questions 5813 and 5855.
+    SoldBefore "Vendeu num dia e recebeu noutro. Passe uma fatura e, do que recebeu, um recibo. Se foi no mesmo dia, corrija as datas.",
+    /// An advance payment needs an invoice on the day it comes in (Código do IVA, article 36(1)(c)).
+    PaidBeforeSale "Recebeu antes do dia da venda. Se foi no mesmo dia, corrija as datas. Se é um adiantamento que recebeu hoje, ponha na linha o dia de hoje e escreva na descrição que é um adiantamento. Se o recebeu noutro dia, já devia ter passado um documento: fale com o contabilista.",
+    PaymentAfterDocument "O pagamento tem uma data posterior à do documento. Corrija uma das datas.",
+    /// Only a warning, in each payment. It was due on the day in which it was paid (Código do IVA, article 36(1)(c)).
+    PaidEarlier "Vendeu e recebeu antes da data deste documento. Confirme as datas. A fatura devia ter saído no dia em que recebeu. Se só está atrasada, emita-a na mesma. Se está a passar outra no lugar de uma que anulou, ficam as datas verdadeiras.",
+    /// It would have to separate what the law asks for (Decreto-Lei n.º 71/2013, annex, article 6(3)).
+    CashVatReceipt "O programa ainda não passa faturas-recibo no regime de IVA de caixa. Passe uma fatura e fale com o contabilista: o recibo ainda não se faz aqui.",
     // Only when cancelling.
     /// Of an invoice or a debit note. The receipts have to be cancelled first.
     HasReceipts "Este documento tem recibos. Anule primeiro os recibos. Se foi uma devolução ou um desconto, não o anule: faça uma nota de crédito.",
@@ -388,6 +405,8 @@ impl FieldCode {
                 | Self::BaseMoves
                 | Self::VatDoesNotFit
                 | Self::UnusualVatRate
+                | Self::PaidTooLittle
+                | Self::PaidTooMuch
         )
     }
 
@@ -405,7 +424,9 @@ impl FieldCode {
             | Self::CentsDiffer
             | Self::LessThanInvoice
             | Self::BaseMoves
-            | Self::VatDoesNotFit => self.text().replace("{}", &value.replace('.', ",")),
+            | Self::VatDoesNotFit
+            | Self::PaidTooLittle
+            | Self::PaidTooMuch => self.text().replace("{}", &value.replace('.', ",")),
             Self::UnusualVatRate => self.text().replace("{}", &usual(value)),
             Self::VatCorrectedSince => self.text().replace("{}", &corrected(value)),
             _ => self.text().replace("{}", value),
@@ -474,7 +495,7 @@ pub struct FieldProblem {
     /// Where it is, as in RFC 6901: `/lines/1/quantity`. In RFC 9457 it starts with `#`. Here it
     /// doesn't. What comes from a record has the name of the record first: `/lines/1/product/unit`.
     pub pointer: String,
-    /// As people count them, from 1. In a receipt it can also be of the payments or of the withholdings,
+    /// As people count them, from 1. In a receipt and in the draft of a sale it can also be of the payments or of the withholdings,
     /// and `field` says which. `null` outside these lists.
     pub line: Option<u32>,
     /// Such as `quantity` or `product.unit`, and in a note `change.less.by`. Outside the lines, it starts with
@@ -484,7 +505,7 @@ pub struct FieldProblem {
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
     /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, how much in `base_moves`,
-    /// `vat_does_not_fit`, `cents_differ` and `less_than_invoice`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
+    /// `vat_does_not_fit`, `cents_differ`, `less_than_invoice`, `paid_too_little` and `paid_too_much`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
     /// numbers of the notes in `debit_notes_stay` and `debit_notes_of_other`, what would go in the field in
     /// `unusual_vat_rate` and the date of the document in `before_document` and `note_in_future`. In `locked_nif` and `locked_name`, the
     /// characters that the PDF can't write, if any: the text doesn't say them.

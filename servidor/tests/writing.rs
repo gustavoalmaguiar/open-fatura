@@ -7,7 +7,7 @@ mod common;
 use common::{ADMIN, APP, Company, Setup, message, producer, setup};
 use open_fatura_servidor::{
     Actor, CorrectionContent, CustomerChoice, DraftContent, DraftError, IssueError, Issuer, Keys,
-    LineContent, OpenDraft, SaveDraft, SavedDraft,
+    LineContent, OpenDraft, Paid, SaveDraft, SavedDraft,
 };
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Executor};
@@ -38,6 +38,7 @@ fn content(company: &Company) -> DraftContent {
         series_id: company.series[0],
         date: None,
         customer: CustomerChoice::Record(company.customer),
+        paid: Paid::default(),
         corrects: None,
         lines: vec![
             line.clone(),
@@ -289,6 +290,7 @@ async fn saves_a_longer_note_only_if_it_can_be_issued() {
         series_id: series,
         date: None,
         customer: CustomerChoice::Missing,
+        paid: Paid::default(),
         corrects: Some(CorrectionContent {
             invoice_id: invoice,
             reason: None,
@@ -470,11 +472,21 @@ async fn an_account_that_reads_no_documents_writes_drafts() {
     let mut it = setup().await;
     let mut admin = it.server.connect(ADMIN).await;
     let grants = "create role writer login;
-        grant select on series, customers, products, drafts, draft_lines to writer;
-        grant insert, update, delete on drafts, draft_lines to writer;
+        grant select on series, customers, products, drafts, draft_lines, draft_payments,
+            draft_withholdings to writer;
+        grant insert, update, delete on drafts, draft_lines, draft_payments, draft_withholdings
+            to writer;
         grant execute on function draft_fate, current_session to writer";
     admin.execute(grants).await.unwrap();
-    for table in ["series", "customers", "products", "drafts", "draft_lines"] {
+    for table in [
+        "series",
+        "customers",
+        "products",
+        "drafts",
+        "draft_lines",
+        "draft_payments",
+        "draft_withholdings",
+    ] {
         let rules = format!(
             "create policy writer_needs_a_session on {table} as restrictive to writer
                  using ((select session_code()) is not null);
@@ -703,6 +715,7 @@ async fn saves_the_draft_of_a_note() {
         series_id: series,
         date: None,
         customer: CustomerChoice::Missing,
+        paid: Paid::default(),
         corrects: Some(CorrectionContent {
             invoice_id: invoice.id,
             reason: text("Devolução"),
