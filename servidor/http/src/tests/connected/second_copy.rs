@@ -4,6 +4,7 @@
 use super::companies::{add_company, cookie};
 use super::drafting::sale;
 use super::drafting::since;
+use super::receiving::{self, Receiving};
 use super::*;
 use common::made_up_nif;
 
@@ -361,16 +362,29 @@ async fn a_command_that_waits_for_another_connection_says_so() {
 /// connections until it comes back, and there is still one for whoever looks.
 #[tokio::test]
 async fn many_papers_leave_a_connection_for_whoever_looks() {
+    for request in [Request::PrintDocument, Request::PrintReceipt] {
+        many_papers(request).await;
+    }
+}
+
+async fn many_papers(request: Request) {
     let server = alone().await;
     let postgres = &server.place.postgres;
     let receiver = common::Receiver::start(postgres).await;
     wait_for(postgres, "other").await;
     let mut ana = Browser::with(&server, &server.company.ana);
-    let mut issuing = Issuing::new(&server).await;
+    let mut receiving = Receiving::new(&server).await;
     // As many as there are connections.
-    let mut invoices = Vec::new();
+    let mut papers = Vec::new();
     for _ in 0..4 {
-        invoices.push(issuing.issue().await.id);
+        let id = receiving.it.issue().await.id;
+        if request == Request::PrintReceipt {
+            // With the identifier of its invoice.
+            let body = receiving.body(&[(id, "10.00")], "10.00");
+            let issued = receiving::issue(&mut ana, id, body).await;
+            issued.did(Request::IssueReceipt);
+        }
+        papers.push(id);
     }
     let folder = postgres.folder();
     let (drawing, go) = (folder.join("drawing"), folder.join("go"));
@@ -385,9 +399,9 @@ async fn many_papers_leave_a_connection_for_whoever_looks() {
     fs::write(folder.join("print"), slow).unwrap();
     fs::set_permissions(folder.join("print"), fs::Permissions::from_mode(0o700)).unwrap();
     let mut printing = Vec::new();
-    for id in invoices {
+    for id in papers {
         let mut connection = server.connect().await;
-        let ask = ana.asking(Request::PrintDocument, id, &Value::Null);
+        let ask = ana.asking(request, id, &Value::Null);
         connection.write_all(&ask.bytes()).await.unwrap();
         printing.push(connection);
     }
