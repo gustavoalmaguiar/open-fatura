@@ -527,7 +527,9 @@ fn guardian() {
     let _ = io::stdin().read_to_end(&mut Vec::new());
     // With the last `-`, or 984 would also take what is of 98444.
     let folders = format!("/tmp/ofs-{maker}-");
+    // What signs is this program or the other one, which has the folder in its command too.
     let itself = std::env::current_exe().unwrap().display().to_string();
+    let signing = std::env::var(OTHER_PROGRAM).unwrap_or(itself);
     let left = |programs: &[&str]| -> Vec<String> {
         let all = output("ps", &["-axww", "-o", "pid=,command="]);
         let lines = all.lines().filter_map(|it| it.trim().split_once(' '));
@@ -536,15 +538,20 @@ fn guardian() {
         });
         of_it.map(|(id, _)| id.into()).collect()
     };
-    signal("-KILL", left(&["pg_receivewal ", &itself]));
+    let gone = |program: &str| {
+        let start = Instant::now();
+        while !left(&[program]).is_empty() && start.elapsed().as_secs() < 20 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // It ends by itself. Without its folder it would fail, and leave the memory of the server that it uses.
+    gone("initdb ");
+    signal("-KILL", left(&["pg_receivewal ", &signing]));
     // As `quit` does, so that they give back their memory. One that was stopped only hears it after going on.
     let servers = left(&["postgres -D "]);
     signal("-QUIT", &servers);
     signal("-CONT", &servers);
-    let start = Instant::now();
-    while !left(&["postgres -D "]).is_empty() && start.elapsed().as_secs() < 20 {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    gone("postgres -D ");
     for folder in fs::read_dir("/tmp").unwrap().flatten() {
         let path = folder.path().to_string_lossy().into_owned();
         let number = path.strip_prefix(&folders);

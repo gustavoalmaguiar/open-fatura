@@ -875,46 +875,102 @@ async fn starts_everything_and_waits() {
     sleep(Duration::from_secs(100)).await;
 }
 
+/// These tests in another process, to kill it. It's also killed if the test fails before.
+struct Others(std::process::Child);
+
+impl Others {
+    fn start(output: std::process::Stdio) -> Self {
+        let mut tests = std::process::Command::new(std::env::current_exe().unwrap());
+        tests.args(["--ignored", "--exact", "starts_everything_and_waits"]);
+        tests.arg("--nocapture").env(WAITS, "1");
+        Self(tests.stdout(output).spawn().unwrap())
+    }
+
+    /// The one of its first server.
+    fn folder(&self) -> std::path::PathBuf {
+        format!("/tmp/ofs-{}-0", self.0.id()).into()
+    }
+}
+
+impl Drop for Others {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The number and the command of whatever has this in its command.
+fn running(what: &str) -> Vec<(String, String)> {
+    let mut all = std::process::Command::new("ps");
+    let all = all.args(["-axww", "-o", "pid=,command="]).output().unwrap();
+    let all = String::from_utf8_lossy(&all.stdout).into_owned();
+    let lines = all.lines().filter_map(|line| line.trim().split_once(' '));
+    let of_it = lines.filter(|(_, command)| command.contains(what));
+    of_it.map(|(id, it)| (id.into(), it.into())).collect()
+}
+
+/// Waits until nothing of these tests is there, not even the folder.
+async fn nothing_left(folder: &std::path::Path) {
+    let start = Instant::now();
+    loop {
+        let left = running(folder.to_str().unwrap());
+        if left.is_empty() && !folder.exists() {
+            return;
+        }
+        if start.elapsed().as_secs() >= 20 {
+            // Or this one would leave them.
+            signal("-QUIT", left.iter().map(|(id, _)| id));
+            sleep(Duration::from_secs(2)).await;
+            let _ = std::fs::remove_dir_all(folder);
+            panic!("still there: {left:#?}");
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// As when someone stops a run half way. The program has no time to end what it started.
 #[tokio::test]
 async fn tests_that_are_killed_leave_nothing_running() {
     // Of other tests, that go on.
     let other = Server::empty().await;
-    let mut tests = std::process::Command::new(std::env::current_exe().unwrap());
-    tests.args(["--ignored", "--exact", "starts_everything_and_waits"]);
-    tests.arg("--nocapture").env(WAITS, "1");
-    let mut tests = tests.stdout(std::process::Stdio::piped()).spawn().unwrap();
-    let mut lines = BufReader::new(tests.stdout.take().unwrap()).lines();
+    let mut tests = Others::start(std::process::Stdio::piped());
+    let mut lines = BufReader::new(tests.0.stdout.take().unwrap()).lines();
     assert!(lines.any(|line| line.unwrap().contains("everything started")));
-    let folder = format!("/tmp/ofs-{}-0", tests.id());
-    let left = || {
-        let mut all = std::process::Command::new("ps");
-        let all = all.args(["-axww", "-o", "pid=,command="]).output().unwrap();
-        let all = String::from_utf8_lossy(&all.stdout).into_owned();
-        let of_it = all.lines().filter(|line| line.contains(&folder));
-        of_it.map(str::to_owned).collect::<Vec<_>>()
-    };
-    for program in ["postgres -D ", "pg_receivewal ", "signing_program "] {
-        assert!(left().iter().any(|it| it.contains(program)), "{program}");
+    let folder = tests.folder();
+    let there = running(folder.to_str().unwrap());
+    // The last one is the signing program, whichever it is.
+    for part in ["postgres -D ", "pg_receivewal ", "/signing1"] {
+        assert!(there.iter().any(|(_, it)| it.contains(part)), "{part}");
     }
-    tests.kill().unwrap();
-    tests.wait().unwrap();
-    let start = Instant::now();
-    while !left().is_empty() || std::path::Path::new(&folder).exists() {
-        let left = left();
-        if start.elapsed().as_secs() >= 20 {
-            // Or this one would leave them.
-            let ids = left.iter().filter_map(|it| it.split_whitespace().next());
-            signal("-QUIT", ids);
-            sleep(Duration::from_secs(2)).await;
-            let _ = std::fs::remove_dir_all(&folder);
-            panic!("still there: {left:#?}");
-        }
-        sleep(Duration::from_millis(50)).await;
-    }
+    drop(tests);
+    nothing_left(&folder).await;
     let mut admin = other.connect(ADMIN).await;
     admin.execute("select 1").await.unwrap();
     assert!(other.folder().join("data/PG_VERSION").exists());
+}
+
+/// While `initdb` makes the database, it uses servers of its own. If its folder went away before it ended, the memory of
+/// the last one would stay in the computer.
+#[tokio::test]
+async fn tests_that_are_killed_at_the_start_wait_for_what_makes_the_database() {
+    let tests = Others::start(std::process::Stdio::null());
+    let folder = tests.folder();
+    let start = Instant::now();
+    let making = format!("--pgdata {}", folder.display());
+    let making = loop {
+        if let Some((id, _)) = running(&making).pop() {
+            break id;
+        }
+        assert!(start.elapsed().as_secs() < 20, "it never started");
+    };
+    // It stays in the middle, for as long as this test wants.
+    signal("-STOP", [&making]);
+    drop(tests);
+    sleep(Duration::from_secs(2)).await;
+    let waited = folder.join("data").exists();
+    signal("-CONT", [&making]);
+    nothing_left(&folder).await;
+    assert!(waited, "its folder went away before it ended");
 }
 
 /// It deletes folders in a place that everyone shares. The number of a process can be the start of another one.
