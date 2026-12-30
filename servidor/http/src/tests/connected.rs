@@ -12,6 +12,7 @@ mod receiving;
 mod replacing;
 mod restoring;
 mod second_copy;
+mod sending;
 
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, DETAILS, IssueAsSeen, OWNER, PERSON_NIF};

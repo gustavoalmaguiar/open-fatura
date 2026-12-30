@@ -260,6 +260,10 @@ async fn every_number_is_read_as_text() {
         ("receipt_cancellations", "has a hash of its own"),
         ("document_sheets", "is text, and the document has its hash"),
         ("receipt_sheets", "is text, and the receipt has its hash"),
+        (
+            "sent_emails",
+            "happens after it was issued, which stays as it was",
+        ),
     ];
     let mut admin = it.server.connect(ADMIN).await;
     // Also what only has something of one of their lines.

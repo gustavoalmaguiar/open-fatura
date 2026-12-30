@@ -164,6 +164,14 @@ impl Issuer {
         {
             return Err(IssueError::HasLaterNotes);
         }
+        // Until the mail server answers, nobody can say who has the original.
+        if sqlx::query_scalar("select is_document_being_sent($1)")
+            .bind(document)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(IssueError::BeingSent);
+        }
         let was_printed = sqlx::query_scalar("select is_document_printed($1)")
             .bind(document)
             .fetch_one(&mut *tx)

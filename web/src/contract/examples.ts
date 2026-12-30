@@ -1771,8 +1771,8 @@ export const examples = {
         "is_test": true,
         "reply_to": "geral@empresa.example",
         "revision": 2,
-        "subject": "Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
-        "text": "Bom dia,\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
+        "subject": "[Teste] Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
+        "text": "Bom dia,\n\nIsto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
         "to": "geral@empresa.example"
       },
       "problems": [],
@@ -1811,8 +1811,8 @@ export const examples = {
         "is_test": true,
         "reply_to": "geral@empresa.example",
         "revision": 2,
-        "subject": "Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
-        "text": "Bom dia,\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
+        "subject": "[Teste] Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
+        "text": "Bom dia,\n\nIsto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda. É uma 2.ª via. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
         "to": "geral@empresa.example"
       },
       "problems": [],
@@ -2267,8 +2267,8 @@ export const examples = {
         "is_test": true,
         "reply_to": "geral@empresa.example",
         "revision": 2,
-        "subject": "Recibo RG FORMACAO/2, de Empresa de Exemplo, Lda.",
-        "text": "Bom dia,\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
+        "subject": "[Teste] Recibo RG FORMACAO/2, de Empresa de Exemplo, Lda.",
+        "text": "Bom dia,\n\nIsto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda. É uma 2.ª via. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
         "to": "geral@empresa.example"
       },
       "problems": [],

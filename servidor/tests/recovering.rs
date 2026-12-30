@@ -7,10 +7,11 @@ mod common;
 use common::made_up::made_up;
 use common::{ADMIN, APP, NAMELESS, OWNER, PERSON_NIF, Setup, assert_intact, made_up_nif, setup};
 use open_fatura_servidor::{
-    Access, CustomerChoice, Document, DocumentTax, DocumentWarning, ExportRequest, Invitation,
-    IssueError, IssueReplacement, IssueRequest, NewNote, NewSeries, Original, OriginalError,
-    Period, PrintRequest, PrintingProgram, RecoverRequest, ReplacementContent, ReplacementNote,
-    RestoredCopy, Role, SeriesError, Session, SessionLimits, create_series, use_restored_copy,
+    Access, CustomerChoice, Document, DocumentTax, DocumentWarning, EmailProblem, ExportRequest,
+    Invitation, IssueError, IssueReplacement, IssueRequest, NewNote, NewSeries, Original,
+    OriginalError, Period, PrintRequest, PrintingProgram, RecoverRequest, ReplacementContent,
+    ReplacementNote, RestoredCopy, Role, SeriesError, Session, SessionLimits, create_series,
+    use_restored_copy,
 };
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Executor};
@@ -1115,6 +1116,9 @@ async fn an_invoice_in_the_place_of_a_recovered_one() {
         Err(IssueError::Original(OriginalError::CannotPrint))
     );
     assert!(why, "{refused:?}");
+    // Nor by email, and the person hears why before trying.
+    let emails = issuer.document_emails(None, print).await.unwrap();
+    assert!(emails.problems.contains(&EmailProblem::Recovered));
     // They have the wrong number for the paper, so none is kept: it would be wrong for good.
     let mut admin = lost.it.server.connect(ADMIN).await;
     let without: Vec<String> = sqlx::query_scalar(

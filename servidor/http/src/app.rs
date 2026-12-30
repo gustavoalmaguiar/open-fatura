@@ -18,6 +18,7 @@ use crate::receipts;
 use crate::records;
 use crate::replacements;
 use crate::screens::Screens;
+use crate::sending;
 use crate::serve::Limits;
 use crate::services::Services;
 use crate::work::{NoResult, Work};
@@ -382,6 +383,7 @@ async fn answer(
         printing,
         ..
     } = &**services;
+    let mailer = companies.mailer();
     let doing = async {
         match request {
             Request::GetInstallation
@@ -428,6 +430,14 @@ async fn answer(
             Request::ListDocuments => documents::list_documents(issuer, &asked).await,
             Request::GetDocument => documents::get_document(issuer, &asked).await,
             Request::PrintDocument => documents::print_document(issuer, printing, &asked).await,
+            Request::GetDocumentEmails => {
+                sending::get_document_emails(issuer, mailer, &asked).await
+            }
+            Request::SendDocument => sending::send_document(issuer, printing, mailer, &asked).await,
+            Request::MarkEmailMistake => sending::mark_email_mistake(issuer, &asked).await,
+            Request::EraseSentAddress => sending::erase_sent_address(issuer, &asked).await,
+            Request::GetReceiptEmails => sending::get_receipt_emails(issuer, mailer, &asked).await,
+            Request::SendReceipt => sending::send_receipt(issuer, printing, mailer, &asked).await,
             Request::GetCorrectable => documents::get_correctable(issuer, &asked).await,
             Request::CancelDocument => documents::cancel_document(issuer, &asked).await,
             Request::ExportSaft => {
@@ -448,8 +458,14 @@ async fn answer(
     match request.spec().effect {
         Effect::Reads => doing.await,
         Effect::Writes | Effect::Issues => {
-            let draws = [Request::PrintDocument, Request::PrintReceipt].contains(&request);
-            services.save(!draws, doing).await
+            // These hold no connection while the paper is drawn, or while the mail server answers.
+            let waits = [
+                Request::PrintDocument,
+                Request::PrintReceipt,
+                Request::SendDocument,
+                Request::SendReceipt,
+            ];
+            services.save(!waits.contains(&request), doing).await
         }
     }
 }

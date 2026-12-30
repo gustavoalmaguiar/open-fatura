@@ -19,8 +19,8 @@
       "from_name": "Empresa de Exemplo, Lda.",
       "from": "faturas@alojamento.example",
       "reply_to": "geral@empresa.example",
-      "subject": "Recibo RG FORMACAO/2, de Empresa de Exemplo, Lda.",
-      "text": "Bom dia,\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n"
+      "subject": "[Teste] Recibo RG FORMACAO/2, de Empresa de Exemplo, Lda.",
+      "text": "Bom dia,\n\nIsto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda. É uma 2.ª via. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n"
     },
     "problems": [],
     "sent": [

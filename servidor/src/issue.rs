@@ -14,6 +14,7 @@ use crate::records::lacks_name;
 use crate::recover::{Original, OriginalError, has_recovered, log_original};
 use crate::rows::Rows;
 use crate::saft::{is_generated, product, with_invoice};
+use crate::sending::EmailProblem;
 use crate::sheet::{Facts, KeptSheet};
 use crate::signer::{SignerError, SigningProgram};
 use crate::warning::{DocumentWarning, unusual_rates};
@@ -75,6 +76,18 @@ pub enum IssueError {
     HasReceipts,
     /// Later notes over the same invoice count with this one. They have to be cancelled first.
     HasLaterNotes,
+    /// Someone is sending it by email, so nobody knows yet if the customer has the original.
+    BeingSent,
+    /// It can't go by email, for all of these.
+    CannotEmail(Vec<EmailProblem>),
+    /// What would go by email, or what already went, isn't what the person saw. Nothing was sent.
+    EmailChanged,
+    /// Nothing ever went to this address, and nobody said that it's the right one.
+    AddressNotConfirmed,
+    /// Nobody said that it went to the wrong person, so its address stays.
+    NotAMistake,
+    /// The address is kept until this day.
+    TooSoonToErase(String),
     /// The invoice with this number came after this credit note, in the place of the one that was wrong. The sale
     /// would have two invoices without the note.
     HasReplacement(String),
@@ -272,6 +285,12 @@ impl fmt::Display for IssueError {
             Self::NotAllowed => f.write_str("the role of the person doesn't allow this"),
             Self::OriginalNotRecovered => f.write_str("the customer may still have the original"),
             Self::OriginalWasPrinted => f.write_str("someone took the original in the meantime"),
+            Self::BeingSent => f.write_str("someone is sending it by email"),
+            Self::CannotEmail(why) => write!(f, "it can't go by email: {why:?}"),
+            Self::EmailChanged => f.write_str("what would go by email isn't what the person saw"),
+            Self::AddressNotConfirmed => f.write_str("nobody said that the address is right"),
+            Self::NotAMistake => f.write_str("nobody said that it went to the wrong person"),
+            Self::TooSoonToErase(day) => write!(f, "the address is kept until {day}"),
             Self::DraftDeleted => f.write_str("the draft was deleted"),
             Self::CustomerMissing => f.write_str("nobody chose the customer"),
             Self::SeriesClosed => f.write_str("the series is closed"),
@@ -328,6 +347,12 @@ impl From<sqlx::Error> for IssueError {
             Some("needs_a_membership") => return Self::UnknownUser,
             Some("needs_to_write") => return Self::NotAllowed,
             Some("restored_copy") => return Self::RestoredCopy,
+            Some("needs_an_administrator") => return Self::NotAllowed,
+            Some("being_sent") => return Self::BeingSent,
+            Some("email_changed") => return Self::EmailChanged,
+            Some("not_a_mistake") => return Self::NotAMistake,
+            // Someone sent another document with the same identifier right now.
+            Some("sent_emails_pkey") => return Self::Busy,
             Some("key_is_the_same") => return Self::KeyReused,
             Some("key_is_proved") => return Self::KeyNotProved,
             _ => {}

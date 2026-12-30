@@ -163,12 +163,12 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 
 **O texto da mensagem** faz-se no servidor, e vem em `text`. Leva sempre estas partes, por esta ordem:
 
-1. "Em anexo, a fatura FT A/7, de Empresa de Exemplo, Lda."
-2. O valor, e se está pago: "Total: 123,00 €, por pagar.", "Total: 123,00 €, já paga." ou, num recibo, "Recebemos 123,00 €."
+1. "Em anexo, a fatura FT A/7, de Empresa de Exemplo, Lda." Uma 2.ª via diz que o é.
+2. O valor, e o que falta pagar: "Total: 123,00 €, por pagar.", "Total: 123,00 €. Falta pagar 50,00 €." ou "Total: 123,00 €. Não falta pagar nada.", que também serve se foi creditada. Uma fatura-recibo diz "já pago", e um recibo "Recebemos 123,00 €."
 3. "Se tiver alguma dúvida, responda a esta mensagem."
 4. "Se não era para si, avise-nos, respondendo, e apague-a."
 
-Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mensagem com estas palavras: Confirmamos a receção da nota de crédito NC A/2." Uma 2.ª via diz que o é.
+Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mensagem com estas palavras: Confirmamos a receção da nota de crédito NC A/2." Num documento de formação, a mensagem começa por dizer que é um teste.
 
 **Um documento de formação nunca vai para o cliente.** Vai para o email da própria empresa, com `is_test`. É o servidor que o decide, e nenhum pedido o muda. O botão diz que envia um teste, e para que endereço. O resto pede-se como se fosse para o cliente, para quem experimenta ver o caminho inteiro.
 

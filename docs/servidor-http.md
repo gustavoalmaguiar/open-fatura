@@ -441,6 +441,7 @@ O comando mostra a empresa e o último número de cada série, e só depois de e
 | Todas as séries estão fechadas | O Despacho não distingue. Incluir as de recibos, as de formação e as que pareciam por usar é leitura nossa: a cópia não sabe quais se usaram |
 | Nenhuma palavra-passe serve. Um administrador recebe um código, e dá os dos outros | A cópia traz as antigas, e traz de volta quem saiu |
 | Os emails dos clientes estão por confirmar, e não se envia nada para eles | Alguém pode ter mudado de ideias depois da cópia. Confirma-se em cada ficha, quando for preciso |
+| Cada documento diz que pode já ter seguido por email | O que se enviou depois da cópia perdeu-se. Nada se envia outra vez sozinho |
 | **Os endereços que se apagaram depois da cópia voltam** | A cópia não sabe que se apagaram. Quando apagares um, aponta fora do programa o dia e o código do cliente, sem o endereço, e apaga-o outra vez se repuseres uma cópia de antes desse dia |
 | Cada rascunho pede confirmação antes de sair | Pode ter sido emitido depois da cópia |
 | Os documentos imprimem-se como segunda via | O original pode já estar com o cliente |

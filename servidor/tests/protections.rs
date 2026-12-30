@@ -132,7 +132,7 @@ fn next_receipt() -> String {
 }
 
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 29] = [
+const TABLES: [&str; 30] = [
     "companies",
     "users",
     "memberships",
@@ -159,6 +159,7 @@ const TABLES: [&str; 29] = [
     "receipt_sheets",
     "series_before_sheets",
     "receipt_cancellations",
+    "sent_emails",
     "audit_log",
     "integrity_failures",
     "restorations",
@@ -252,9 +253,12 @@ async fn two_companies() -> Server {
         run(&mut owner, Some(company), &of(company, &rows))
             .await
             .unwrap();
-        // Only the migration writes there.
+        // Only the migration writes in the first one. Nobody sends a document that was cancelled.
         let before = "set session_replication_role = replica;
             insert into series_before_sheets values ('{C}1', '{C}4', 1);
+            insert into sent_emails (company_id, id, document_id, customer_id, revision, email, is_test,
+                    is_original, user_code, at, outcome)
+                values ('{C}1', '{C}0', '{C}8', '{C}5', 1, 'a@exemplo.pt', true, true, 'u1', now(), 'accepted');
             set session_replication_role = origin";
         admin
             .execute(sqlx::raw_sql(AssertSqlSafe(of(company, before))))

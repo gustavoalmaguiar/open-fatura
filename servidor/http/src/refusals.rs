@@ -5,8 +5,8 @@
 use crate::answer::{Failure, busy, invalid, invalid_fields, not_done};
 use crate::log;
 use open_fatura_servidor::{
-    CorrectionError, DocumentWarning, DraftError, FieldProblem, IssueError, PrintingError,
-    ProblemCode, RecordError, SignerError, check_reason,
+    CorrectionError, DocumentWarning, DraftError, EmailProblem, FieldProblem, IssueError,
+    PrintingError, ProblemCode, RecordError, SignerError, check_reason,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, FieldCode, Problem};
@@ -95,6 +95,7 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::OriginalWasPrinted => {
             invalid_field("original_printed", FieldCode::OriginalWasPrinted)
         }
+        IssueError::BeingSent => invalid_field("", FieldCode::BeingSent),
         IssueError::HasCorrections => invalid_field("", FieldCode::HasNotes),
         IssueError::HasReceipts => invalid_field("", FieldCode::HasReceipts),
         IssueError::HasLaterNotes => invalid_field("", FieldCode::HasLaterNotes),
@@ -102,11 +103,42 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
             let problem = contract::FieldProblem::in_field("", FieldCode::HasReplacement);
             invalid_fields(vec![problem.with_value(&number)])
         }
+        // Only sending by email gives these.
+        IssueError::EmailChanged => Code::EmailChanged.into(),
+        IssueError::CannotEmail(why) => invalid_fields(cannot_email(&why)),
+        IssueError::AddressNotConfirmed => {
+            invalid_field("address_confirmed", FieldCode::AddressNotConfirmed)
+        }
+        IssueError::NotAMistake => invalid_field("", FieldCode::NotAMistake),
+        IssueError::TooSoonToErase(day) => {
+            let problem =
+                contract::FieldProblem::in_field("before_the_day", FieldCode::TooSoonToErase);
+            invalid_fields(vec![problem.with_value(&day)])
+        }
         // Only exporting gives these.
         IssueError::InvalidPeriod => Code::InvalidPeriod.into(),
         IssueError::NothingToExport => Code::NothingToExport.into(),
         IssueError::File(error) => no_file(&error),
     }
+}
+
+/// Why something can't go by email. None of it is in what was asked.
+pub(crate) fn cannot_email(why: &[EmailProblem]) -> Vec<contract::FieldProblem> {
+    let code = |it: &EmailProblem| match it {
+        EmailProblem::NoMailServer => FieldCode::NoMailServer,
+        EmailProblem::CompanyWithoutEmail => FieldCode::CompanyWithoutEmail,
+        EmailProblem::CompanyEmailFromACopy => FieldCode::CompanyEmailFromACopy,
+        EmailProblem::NoCustomerRecord => FieldCode::NoCustomerRecord,
+        EmailProblem::CustomerWithoutEmail => FieldCode::CustomerWithoutEmail,
+        EmailProblem::CustomerNotAsked => FieldCode::CustomerNotAsked,
+        EmailProblem::CustomerRefused => FieldCode::CustomerRefused,
+        EmailProblem::EmailFromACopy => FieldCode::EmailFromACopy,
+        EmailProblem::Cancelled => FieldCode::CancelledIsNotSent,
+        EmailProblem::Recovered => FieldCode::RecoveredIsNotSent,
+        EmailProblem::StillSending => FieldCode::StillSending,
+    };
+    let problem = |it| contract::FieldProblem::in_field("", code(it));
+    why.iter().map(problem).collect()
 }
 
 /// Asking again changes nothing until someone makes room, so whoever looks after the program has to know which

@@ -179,7 +179,10 @@ impl CustomerEmail {
     }
 
     /// `None` if there is no such customer.
-    async fn read(tx: &mut PgConnection, customer: Uuid) -> Result<Option<Self>, sqlx::Error> {
+    pub(crate) async fn read(
+        tx: &mut PgConnection,
+        customer: Uuid,
+    ) -> Result<Option<Self>, sqlx::Error> {
         let read = sqlx::AssertSqlSafe(format!(
             "select e.change, coalesce(e.restoration < last_restoration(), false)
              from customers c left join lateral (

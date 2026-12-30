@@ -30,6 +30,7 @@ mod replace;
 mod restored;
 mod rows;
 mod saft;
+mod sending;
 mod sheet;
 mod signer;
 mod similar;
@@ -99,6 +100,10 @@ pub use restored::{
     restorations, series_in_use, use_restored_copy,
 };
 pub use saft::{Export, ExportRequest, Period};
+pub use sending::{
+    EmailMistake, EmailOutcome, EmailProblem, Emails, Handed, Mailer, Message, NextEmail, Refusal,
+    RefusedBecause, SendRequest, SentEmail, file_name,
+};
 pub use signer::{SignerError, SigningProgram};
 pub use similar::finds_mistakes;
 pub use warning::DocumentWarning;
@@ -111,7 +116,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 46] = [
+const MIGRATIONS: [(i64, &str, &str); 47] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -282,11 +287,16 @@ const MIGRATIONS: [(i64, &str, &str); 46] = [
         "originals",
         include_str!("../migrations/0046_originals.sql"),
     ),
+    (
+        47,
+        "sent emails",
+        include_str!("../migrations/0047_sent_emails.sql"),
+    ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "is_document_printed(uuid)";
+const LAST_MADE: &str = "erase_sent_address(uuid, boolean)";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.
