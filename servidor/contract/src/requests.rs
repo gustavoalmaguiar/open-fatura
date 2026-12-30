@@ -400,6 +400,39 @@ requests! {
             PreconditionRequired, ChangedMeanwhile
         ],
     }
+    /// Where the customer receives documents by email. Without any, everything is `null`, and it isn't an error. Whoever
+    /// only reads sees it too.
+    GetCustomerEmail: Get "/app/companies/{company}/customers/{id}/email" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] CustomerEmail,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
+    }
+    /// Writes down the address, and whether the customer accepted. The two always go together, so nobody can change one and
+    /// leave the acceptance of the other. As with the record, saving the same content twice gives the same answer. It
+    /// doesn't move the revision of the record.
+    SaveCustomerEmail: Put "/app/companies/{company}/customers/{id}/email" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: SaveCustomerEmail,
+        answer: [200, 201] CustomerEmail,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
+    }
+    /// All that was ever written, the last one first.
+    ListCustomerEmails: Get "/app/companies/{company}/customers/{id}/email/changes" {
+        effect: Reads,
+        needs_revision: false,
+        query: List,
+        body: (),
+        answer: [200] Page<CustomerEmailChange>,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
+    }
     /// By description.
     ListProducts: Get "/app/companies/{company}/products" {
         effect: Reads,

@@ -8,6 +8,7 @@ use crate::company;
 use crate::config::Origin;
 use crate::documents;
 use crate::drafts;
+use crate::emails;
 use crate::exports::{self, Exports};
 use crate::log::Entry;
 use crate::people::{self, Places};
@@ -381,6 +382,9 @@ async fn answer(
             Request::ListCustomers => records::list_customers(issuer, &asked).await,
             Request::GetCustomer => records::get_customer(issuer, &asked).await,
             Request::SaveCustomer => records::save_customer(issuer, &asked).await,
+            Request::GetCustomerEmail => emails::get_customer_email(issuer, &asked).await,
+            Request::SaveCustomerEmail => emails::save_customer_email(issuer, &asked).await,
+            Request::ListCustomerEmails => emails::list_customer_emails(issuer, &asked).await,
             Request::ListProducts => records::list_products(issuer, &asked).await,
             Request::GetProduct => records::get_product(issuer, &asked).await,
             Request::SaveProduct => records::save_product(issuer, &asked).await,

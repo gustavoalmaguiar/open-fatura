@@ -12,6 +12,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
 | `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
 | `customers`, `products` | Fichas, com a revisão. A de um artigo tem também o preço e o IVA habituais | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
+| `customer_emails` | O email de cada cliente, e se ele aceitou receber lá os documentos | Nunca. Cada mudança é uma linha nova, e conta a última |
 | `drafts`, `draft_lines`, `draft_payments`, `draft_withholdings` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu. Os de uma venda também têm o que já se recebeu e o que o cliente reteve | Sim, e apagam-se |
 | `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
@@ -600,6 +601,19 @@ A ficha de um cliente pode dizer se ele é sujeito passivo de IVA: sim, não, ou
 A revisão conta o que as pessoas mudam. Não sobe quando o primeiro documento bloqueia a ficha, nem quando se grava o que já lá está. Quem a conta é a base de dados, e a aplicação não a pode escrever. Uma coluna nova conta sozinha.
 
 **Repetir um pedido.** Com uma revisão antiga, mas o mesmo conteúdo que lá está, é um sucesso: ou a resposta se perdeu, ou outra pessoa gravou o mesmo, e nenhum trabalho se perde. Ao criar é igual. As fichas de antes desta migração começam na revisão 1.
+
+### O email do cliente
+
+Uma fatura só pode ir por via eletrónica se o cliente aceitar (Código do IVA, artigo 36.º, n.º 10, e Decreto-Lei n.º 28/2019, artigo 12.º, n.º 1). `Issuer::save_customer_email` guarda o endereço e a forma como ele aceitou: disse-o, escreveu-o ou está no contrato. A lei não diz qual tem de ser.
+
+- **Nada se apaga.** A AT pode pedir para ver o que se combinou com cada cliente, e isso tem de estar em dia (artigo 14.º do mesmo decreto-lei). Cada mudança é uma linha nova, e é a base de dados que escreve quem a fez e quando. Guardar também o que já não vale é escolha nossa.
+- **O endereço e a aceitação gravam-se sempre juntos.** Com outro endereço, alguém tem de dizer outra vez que o cliente aceitou. Retirar a aceitação também fica registado.
+- **Não está em `customers`**, porque os rascunhos copiam essa linha inteira. Assim, um endereço nunca chega a um documento nem ao resumo dele, e gravá-lo não sobe a revisão da ficha.
+- **Só um endereço**, sem nome à volta, espaços, vírgulas ou quebras de linha. Com uma quebra de linha, alguém podia juntar outro destinatário à mensagem. As letras com acentos também se recusam, porque nem todos os servidores as aceitam. A base de dados volta a conferi-lo.
+- **Depois de se repor uma cópia, não se pode enviar nada** até alguém gravar o email outra vez, mesmo igual (`is_from_a_copy`). O cliente pode ter mudado de ideias depois de a cópia ser feita, e ninguém o saberia.
+- **A pesquisa não procura nele**, e as listas não o mostram.
+
+`CustomerEmail::to_send` diz para onde pode ir um documento, ou porque é que não pode: falta o email, falta a aceitação, ou veio de uma cópia.
 
 **Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice.
 

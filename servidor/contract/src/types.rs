@@ -451,6 +451,74 @@ pub struct SavedCustomer {
     pub warnings: Vec<FieldProblem>,
 }
 
+/// How a customer said that they accept documents by email. The law asks for it (Código do IVA, article 36(10), and
+/// Decreto-Lei n.º 28/2019, article 12(1)), and doesn't say in which way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum AcceptedBy {
+    /// They said it, in person or on the phone.
+    Word,
+    /// In an email or a message.
+    Writing,
+    Contract,
+}
+
+/// Where a customer receives documents by email, and whether they accepted it. It's never in a document, in a list or in
+/// the logs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CustomerEmail {
+    /// To send when saving it. It isn't the one of the record. `null` while nobody ever wrote one, and then whoever saves
+    /// it sends `If-None-Match: *`.
+    pub revision: Option<i64>,
+    pub email: Option<String>,
+    /// `null` if they didn't accept, or took it back. Only for this address: with another one, someone has to ask again.
+    pub acceptance: Option<EmailAcceptance>,
+    /// Nothing can be sent, even with an acceptance. This came with a copy of the database that was put back, and the
+    /// customer may have changed the address or taken it back after the copy was made. Saving it again, also with the same
+    /// content, says that it's still right.
+    pub is_from_a_copy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EmailAcceptance {
+    pub by: AcceptedBy,
+    /// Of whoever wrote it down.
+    pub user_code: String,
+    /// When they wrote it down, in seconds since 1970 (UTC). The customer may have accepted before.
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveCustomerEmail {
+    /// Only one. `null` to take it away, and then `accepted_by` is `null` too.
+    #[serde(deserialize_with = "nullable")]
+    pub email: Option<String>,
+    /// `null` if they didn't accept, or take it back. The screen never fills it in by itself: with another address, it
+    /// goes back to nothing chosen.
+    #[serde(deserialize_with = "nullable")]
+    pub accepted_by: Option<AcceptedBy>,
+}
+
+/// What someone saved once. None of them ever changes or goes away: the agreements have to be available to the AT
+/// (Decreto-Lei n.º 28/2019, article 14), and keeping also the ones that ended is our choice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CustomerEmailChange {
+    pub revision: i64,
+    /// `null` if they took it away.
+    pub email: Option<String>,
+    /// `null` if there was no acceptance from then on.
+    pub accepted_by: Option<AcceptedBy>,
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Product {

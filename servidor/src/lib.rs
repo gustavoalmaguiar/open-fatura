@@ -7,6 +7,7 @@ mod cancel;
 mod check;
 mod document;
 mod draft;
+mod emails;
 mod installing;
 mod integrity;
 mod issue;
@@ -47,6 +48,7 @@ pub use draft::{
     CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, Replaced,
     VatCorrection,
 };
+pub use emails::{AcceptedBy, CannotSend, CustomerEmail, EmailChange, EmailContent};
 pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
     check_series, create_company_once, create_series, is_likely_company, open_failures,
@@ -101,7 +103,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 37] = [
+const MIGRATIONS: [(i64, &str, &str); 38] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -231,11 +233,16 @@ const MIGRATIONS: [(i64, &str, &str); 37] = [
         "nameless",
         include_str!("../migrations/0092_nameless.sql"),
     ),
+    (
+        96,
+        "customer emails",
+        include_str!("../migrations/0096_customer_emails.sql"),
+    ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "known_name(text)";
+const LAST_MADE: &str = "last_restoration()";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

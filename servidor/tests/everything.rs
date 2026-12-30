@@ -18,10 +18,12 @@ const EXTRA: &str = "00000000-0000-0000-0000-0000000000ff";
 const NOWHERE: &str = "00000000-0000-0000-0000-0000000000aa";
 const NOBODY: &str = "00000000-0000-0000-0000-000000000000";
 
-/// Everything that a company issues, and what says that it did. Nothing in them ever goes away.
-const TABLES: [&str; 14] = [
+/// Everything that a company issues, what says that it did, and what its customers agreed to. Nothing in them ever goes
+/// away.
+const TABLES: [&str; 15] = [
     "audit_log",
     "cancellations",
+    "customer_emails",
     "document_lines",
     "document_payments",
     "document_withholdings",

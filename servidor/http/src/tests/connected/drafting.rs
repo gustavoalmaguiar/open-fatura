@@ -457,6 +457,77 @@ async fn two_tabs_with_the_same_record() {
     }
 }
 
+/// The address and the acceptance go together, and what is wrong never comes back in the answer.
+#[tokio::test]
+async fn a_customer_says_where_they_receive_documents() {
+    let server = Connected::usual().await;
+    let ana = Browser::with(&server, &server.company.ana);
+    let (get, save) = (Request::GetCustomerEmail, Request::SaveCustomerEmail);
+    let id = server.company.customer;
+    let read = async |request, id| {
+        let asking = ana.asking(request, id, &Value::Null);
+        server.send(&asking).await
+    };
+    let nothing =
+        json!({"revision": null, "email": null, "acceptance": null, "is_from_a_copy": false});
+    assert_eq!(read(get, id).await.answers(get), nothing);
+    let agreed = json!({"email": "faturas@cliente.example", "accepted_by": "word"});
+    // Twice, as whoever doesn't get the answer.
+    for _ in 0..2 {
+        let got = ana.save_as(save, id, None, &agreed).await;
+        assert_eq!(got.status, 201);
+        let saved = got.answers(save);
+        assert_eq!(
+            (&saved["revision"], &saved["email"]),
+            (&json!(1), &agreed["email"])
+        );
+        assert_eq!(saved["acceptance"]["by"], "word");
+        assert_eq!(saved["acceptance"]["user_code"], "ana");
+    }
+    let moved = json!({"email": "outro@cliente.example", "accepted_by": null});
+    let got = ana.save_as(save, id, None, &moved).await;
+    got.refuses(save, Code::ChangedMeanwhile);
+    let got = ana.save_as(save, id, Some(1), &moved).await;
+    assert_eq!(got.answers(save)["acceptance"], Value::Null);
+    for (body, code) in [
+        (
+            json!({"email": "a@x.example\r\nBcc: b@x.example", "accepted_by": null}),
+            "invalid_email",
+        ),
+        (
+            json!({"email": "a@x.example, b@x.example", "accepted_by": null}),
+            "invalid_email",
+        ),
+        (
+            json!({"email": null, "accepted_by": "contract"}),
+            "required",
+        ),
+    ] {
+        let got = ana.save_as(save, id, Some(2), &body).await;
+        let problem = got.refuses(save, Code::InvalidFields);
+        assert_eq!(told(&json!(problem.errors)), [(code, "/email")]);
+        assert!(!String::from_utf8_lossy(&got.body).contains("x.example"));
+    }
+    let list = Request::ListCustomerEmails;
+    let page = read(list, id).await.answers(list);
+    let changes = page["items"].as_array().unwrap();
+    let emails: Vec<_> = changes
+        .iter()
+        .map(|it| (&it["email"], &it["accepted_by"]))
+        .collect();
+    let before = (&agreed["email"], &agreed["accepted_by"]);
+    assert_eq!(emails, [(&moved["email"], &Value::Null), before]);
+    assert_eq!(page["next"], Value::Null);
+    // The record doesn't have it, and stays as it was.
+    let record = read(Request::GetCustomer, id).await;
+    assert_eq!(record.answers(Request::GetCustomer)["revision"], json!(1));
+    assert!(!String::from_utf8_lossy(&record.body).contains("cliente.example"));
+    for request in [get, list] {
+        let got = read(request, Uuid::now_v7()).await;
+        got.refuses(request, Code::NotFound);
+    }
+}
+
 /// `null` is something that a person says, and not a field that was left out.
 #[tokio::test]
 async fn a_record_keeps_only_what_was_said() {

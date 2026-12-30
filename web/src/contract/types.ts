@@ -9,6 +9,14 @@ export type AboutCode = {
 };
 
 /**
+ * How a customer said that they accept documents by email. The law asks for it (Código do IVA, article 36(10), and
+ * Decreto-Lei n.º 28/2019, article 12(1)), and doesn't say in which way.
+ */
+export type AcceptedBy = "word"
+  | "writing"
+  | "contract";
+
+/**
  * Who wrote a draft.
  */
 export type Actor = {
@@ -314,6 +322,50 @@ export type CustomerChoice = "missing"
   | "final_consumer"
   | {
   "record": string
+};
+
+/**
+ * Where a customer receives documents by email, and whether they accepted it. It's never in a document, in a list or in
+ * the logs.
+ */
+export type CustomerEmail = {
+  /**
+   * To send when saving it. It isn't the one of the record. `null` while nobody ever wrote one, and then whoever saves
+   * it sends `If-None-Match: *`.
+   */
+  revision: number | null,
+  email: string | null,
+  /**
+   * `null` if they didn't accept, or took it back. Only for this address: with another one, someone has to ask again.
+   */
+  acceptance: EmailAcceptance | null,
+  /**
+   * Nothing can be sent, even with an acceptance. This came with a copy of the database that was put back, and the
+   * customer may have changed the address or taken it back after the copy was made. Saving it again, also with the same
+   * content, says that it's still right.
+   */
+  is_from_a_copy: boolean,
+};
+
+/**
+ * What someone saved once. None of them ever changes or goes away: the agreements have to be available to the AT
+ * (Decreto-Lei n.º 28/2019, article 14), and keeping also the ones that ended is our choice.
+ */
+export type CustomerEmailChange = {
+  revision: number,
+  /**
+   * `null` if they took it away.
+   */
+  email: string | null,
+  /**
+   * `null` if there was no acceptance from then on.
+   */
+  accepted_by: AcceptedBy | null,
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
 };
 
 /**
@@ -825,6 +877,18 @@ export type EarlierNote = {
   returned: Array<ReturnedUnits>,
 };
 
+export type EmailAcceptance = {
+  by: AcceptedBy,
+  /**
+   * Of whoever wrote it down.
+   */
+  user_code: string,
+  /**
+   * When they wrote it down, in seconds since 1970 (UTC). The customer may have accepted before.
+   */
+  at: number,
+};
+
 /**
  * A whole year, or one of its months. Nobody can leave out anything else (Portaria n.º 302/2016, annex I, 1(c)
  * and 1(i), and Despacho n.º 8632/2014, 2.6.4). A period that isn't over yet goes until today.
@@ -903,6 +967,7 @@ export type FieldCode = "required"
   | "password_is_login"
   | "invalid_user_code"
   | "invalid_company_nif"
+  | "invalid_email"
   | "invalid_login"
   | "does_not_add_up"
   | "not_in_receipt"
@@ -2163,6 +2228,18 @@ export type SaveCustomer = {
    * the screen didn't show: that would erase it.
    */
   is_taxable_person: boolean | null,
+};
+
+export type SaveCustomerEmail = {
+  /**
+   * Only one. `null` to take it away, and then `accepted_by` is `null` too.
+   */
+  email: string | null,
+  /**
+   * `null` if they didn't accept, or take it back. The screen never fills it in by itself: with another address, it
+   * goes back to nothing chosen.
+   */
+  accepted_by: AcceptedBy | null,
 };
 
 /**

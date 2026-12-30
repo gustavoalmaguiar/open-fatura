@@ -73,6 +73,8 @@ pub enum ProblemCode {
     OnlyInNotes,
     /// SAF-T has another customer with this code.
     Reserved,
+    /// Not a single email address.
+    InvalidEmail,
     /// Another record of the company has this code.
     Taken,
     /// It was in a document, so it can't change any more (Despacho n.º 8632/2014, 3.3.3 to 3.3.5).
@@ -234,6 +236,7 @@ impl ProblemCode {
             Self::ComesFromInvoice => "comes_from_invoice",
             Self::OnlyInNotes => "only_in_notes",
             Self::Reserved => "reserved",
+            Self::InvalidEmail => "invalid_email",
             Self::Taken => "taken",
             Self::HasDocuments => "has_documents",
             Self::LockedNif => "locked_nif",
@@ -322,6 +325,7 @@ impl fmt::Display for ProblemCode {
             Self::ComesFromInvoice => "a note takes it from the invoice",
             Self::OnlyInNotes => "only credit and debit notes have it",
             Self::Reserved => "no customer can have this code",
+            Self::InvalidEmail => "it isn't a single email address",
             Self::Taken => "another record has this code",
             Self::HasDocuments => "it was in a document, so it can't change any more",
             Self::LockedNif => "no invoice can have this NIF, and it can't change any more",

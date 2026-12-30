@@ -1,0 +1,29 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001/email/changes",
+  "revision": null,
+  "query": {
+    "after": null,
+    "limit": null
+  },
+  "body": null,
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "revision": 2,
+        "email": "faturas@cliente.example",
+        "accepted_by": "writing",
+        "user_code": "ana",
+        "at": 1798452900
+      },
+      {
+        "revision": 1,
+        "email": "geral@cliente.example",
+        "accepted_by": null,
+        "user_code": "ana",
+        "at": 1798366500
+      }
+    ],
+    "next": null
+  }
+}

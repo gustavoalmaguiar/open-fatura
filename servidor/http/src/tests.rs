@@ -574,6 +574,9 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::ExportSaft => "not_allowed",
             Request::GetCustomer
             | Request::SaveCustomer
+            | Request::GetCustomerEmail
+            | Request::SaveCustomerEmail
+            | Request::ListCustomerEmails
             | Request::GetProduct
             | Request::SaveProduct
             | Request::ProposeLine

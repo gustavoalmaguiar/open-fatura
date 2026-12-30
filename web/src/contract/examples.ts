@@ -455,6 +455,72 @@ export const examples = {
     "revision": 1,
     "status": 200
   } satisfies Example<null, T.SaveCustomer, T.SavedCustomer>,
+  getCustomerEmail: {
+    "answer": {
+      "acceptance": {
+        "at": 1798452900,
+        "by": "writing",
+        "user_code": "ana"
+      },
+      "email": "faturas@cliente.example",
+      "is_from_a_copy": false,
+      "revision": 2
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001/email",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.CustomerEmail>,
+  saveCustomerEmail: {
+    "answer": {
+      "acceptance": {
+        "at": 1798452900,
+        "by": "writing",
+        "user_code": "ana"
+      },
+      "email": "faturas@cliente.example",
+      "is_from_a_copy": false,
+      "revision": 2
+    },
+    "body": {
+      "accepted_by": "writing",
+      "email": "faturas@cliente.example"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001/email",
+    "query": null,
+    "revision": 1,
+    "status": 200
+  } satisfies Example<null, T.SaveCustomerEmail, T.CustomerEmail>,
+  listCustomerEmails: {
+    "answer": {
+      "items": [
+        {
+          "accepted_by": "writing",
+          "at": 1798452900,
+          "email": "faturas@cliente.example",
+          "revision": 2,
+          "user_code": "ana"
+        },
+        {
+          "accepted_by": null,
+          "at": 1798366500,
+          "email": "geral@cliente.example",
+          "revision": 1,
+          "user_code": "ana"
+        }
+      ],
+      "next": null
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001/email/changes",
+    "query": {
+      "after": null,
+      "limit": null
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.List, null, T.Page<T.CustomerEmailChange>>,
   listProducts: {
     "answer": {
       "approximate": false,

@@ -12,6 +12,7 @@ mod config;
 mod databases;
 mod documents;
 mod drafts;
+mod emails;
 mod exports;
 mod keys;
 mod listed;

@@ -122,6 +122,16 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 
 **Limite conhecido:** com um erro numa palavra, alguns números certos também não se encontram. Acontece quando o nome tem vários e, por acaso, os pedaços de dois somam 9 algarismos, como num telefone: em `Hospedaria 101 912 345 678`, lê-se 101912345. O mesmo se passa com `2026 - 12345` e `2026/123`, e ao escrever na pesquisa um código antes de um NIF com espaços. Sem erros nas palavras, encontram-se todos, desde que cada número esteja escrito como na ficha. Guardar também cada pedaço sozinho resolvia isto, mas um telefone a que faltasse um pedaço passava a encontrar alguém. Experimente só o nome, ou só o número.
 
+### O email de um cliente
+
+`getCustomerEmail` diz onde o cliente recebe documentos, e se aceitou. Não vem na ficha nem nas listas.
+
+- **O ecrã nunca escolhe `accepted_by` sozinho.** Pergunta: "O cliente aceitou receber as faturas por email?", com "Disse que sim", "Escreveu-o" e "Está no contrato". Quando alguém muda o endereço, a resposta volta a ficar por escolher.
+- **`revision` é a do email, e não a da ficha.** Enquanto for `null`, o primeiro pedido leva `If-None-Match: *`.
+- **Gravar o mesmo não regista nada.** Carregar no botão sem mudar nada não é outro acordo, e não fica em nome de quem carregou.
+- **Com `is_from_a_copy`, não se envia nada.** O ecrã pergunta: "Reposta a cópia de segurança, este email ainda está certo, e o cliente ainda o aceita?" Se sim, grava o mesmo. É o único caso em que isso fica registado.
+- **`listCustomerEmails` mostra tudo o que já se gravou**, com quem e quando. Também para quem só lê, porque é um contabilista quem o mostra à AT.
+
 ### Um cliente que só dá o NIF
 
 Um particular pode pedir o NIF na fatura e não dizer mais nada. O NIF tem então de lá estar ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), artigo 36.º, n.º 16), e o nome e a morada só são obrigatórios para um sujeito passivo (n.º 5, alínea a)). O número não diz qual dos dois é: quem trabalha por conta própria usa o NIF de pessoa.

@@ -304,6 +304,48 @@ export const saveCustomer = (entry: string, company: string, id: string, revisio
   })
 
 /**
+ * Where the customer receives documents by email. Without any, everything is `null`, and it isn't an error. Whoever
+ * only reads sees it too.
+ */
+export const getCustomerEmail = (entry: string, company: string, id: string, signal?: AbortSignal) =>
+  call<T.CustomerEmail>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/customers/${id}/email`,
+    statuses: [200],
+    fields: ['revision', 'email', 'acceptance', 'is_from_a_copy'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
+    entry, signal,
+  })
+
+/**
+ * Writes down the address, and whether the customer accepted. The two always go together, so nobody can change one and
+ * leave the acceptance of the other. As with the record, saving the same content twice gives the same answer. It
+ * doesn't move the revision of the record.
+ */
+export const saveCustomerEmail = (entry: string, company: string, id: string, revision: number | null, body: T.SaveCustomerEmail, signal?: AbortSignal) =>
+  call<T.CustomerEmail>()({
+    method: 'PUT',
+    address: path`/app/companies/${company}/customers/${id}/email`,
+    statuses: [200, 201],
+    fields: ['revision', 'email', 'acceptance', 'is_from_a_copy'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    entry, revision, body, signal,
+  })
+
+/**
+ * All that was ever written, the last one first.
+ */
+export const listCustomerEmails = (entry: string, company: string, id: string, query: T.List, signal?: AbortSignal) =>
+  call<T.Page<T.CustomerEmailChange>>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/customers/${id}/email/changes`,
+    statuses: [200],
+    fields: ['items', 'next'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
+    entry, query, signal,
+  })
+
+/**
  * By description.
  */
 export const listProducts = (entry: string, company: string, query: T.Search, signal?: AbortSignal) =>
