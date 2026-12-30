@@ -122,6 +122,8 @@ pub(crate) fn is_address(text: &str) -> bool {
     text.len() <= LONGEST
         && local.len() <= 64
         && local.split('.').all(is_atom)
+        // It's right, but a program that gets it in its command line would take it for an option.
+        && !local.starts_with('-')
         && labels.len() > 1
         && labels.iter().all(|it| is_label(it))
         // Nobody has a number for a last name. It would be the address of a machine.
@@ -361,6 +363,7 @@ mod tests {
             "o'neil@exemplo.pt",
             "a@b.c",
             "1@2.pt",
+            "a-b-@exemplo.pt",
             "x@xn--caf-dma.example",
             &format!("{}@exemplo.pt", "a".repeat(64)),
             &longest,
@@ -398,6 +401,8 @@ mod tests {
             ".a@exemplo.pt",
             "a.@exemplo.pt",
             "a..b@exemplo.pt",
+            "-oQ@exemplo.pt",
+            "-@exemplo.pt",
             "a@.pt",
             "a@exemplo..pt",
             "a@exemplo.pt.",

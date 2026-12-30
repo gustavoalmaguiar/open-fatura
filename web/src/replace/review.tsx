@@ -146,6 +146,8 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
   const nameOf = (it: DocumentCustomer | null) => (it === null ? '' : it.id === null ? t.draft.customer.final : whoIs(it))
   const { customer = null, wrong_customer = null } = check ?? {}
   const right = nameOf(customer)
+  /** Nobody confirms it, so it only shows below who the invoice is for, as in any other one. */
+  const nameless = check?.warnings.find((it) => it.code === 'customer_without_name')?.detail ?? null
   const lines = (check?.lines ?? []).map((it): PaperLine => ({
     ...it,
     exemption: exemptionReasons.find(({ code }) => code === it.exemption_code)?.mention ?? it.exemption_code,
@@ -209,7 +211,8 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
           <Paper
             label={text.newOne}
             name={right}
-            details={customer && customer.id !== null ? customerDetails(customer) : null}
+            details={customer && customer.id !== null && !nameless ? customerDetails(customer) : null}
+            underDetails={nameless && <p className="soft">{nameless}</p>}
             lines={lines}
             totals={check.invoice}
             day={check.date}

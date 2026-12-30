@@ -2250,3 +2250,44 @@ async fn whoever_only_reads_issues_nothing() {
         assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
     }
 }
+
+/// Each line of a note looks for what the others took of it. It read all of the lines of all of them, so a note of 1000 lines
+/// took seconds with the series held.
+#[tokio::test]
+async fn a_long_note_reads_each_line_only_for_itself() {
+    let mut it = setup().await;
+    let credits = it.company.add_series(&mut it.app, "NC", "N").await;
+    let mut read = Vec::new();
+    for count in [50, 200] {
+        let (company, invoice) = (it.company.clone(), Uuid::now_v7());
+        let sale = format!(
+            "insert into drafts (company_id, id, series_id, customer_id)
+                 values ('{0}', '{invoice}', '{1}', '{2}');
+             insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
+                     vat_category, vat_percent)
+                 select '{0}', '{invoice}', n, '{3}', 10, 10, 'NOR', 23 from generate_series(1, {count}) n",
+            company.id, company.series[0], company.customer, company.product
+        );
+        company.run(&mut it.app, &sale).await.unwrap();
+        it.try_issue(invoice).await.unwrap();
+        let lines: Vec<(u16, &str, &str)> = (1..=count).map(|line| (line, "1", "10")).collect();
+        for _ in 0..3 {
+            let note = company.note(&mut it.app, credits, invoice, &lines).await;
+            it.try_issue(note).await.unwrap();
+        }
+        let note = company.note(&mut it.app, credits, invoice, &lines).await;
+        let mut admin = it.server.connect(ADMIN).await;
+        admin.execute("vacuum analyze").await.unwrap();
+        admin.execute(TELL_WHAT_IT_READ).await.unwrap();
+        let pool = it.server.pool_of(APP, 1).await;
+        let keys = Keys::from([(1, it.signing.key())]);
+        let issuer = Issuer::new(pool.clone(), keys, it.signing.program(), producer());
+        let issuer = issuer.await.unwrap();
+        let before = it.rows_read_by(&pool).await;
+        let check = issuer.check_draft(company.id, &company.ana, note).await;
+        assert_eq!(check.unwrap().problems, []);
+        read.push(it.rows_read_by(&pool).await - before);
+    }
+    // Four times the lines, and not sixteen times the rows.
+    assert!(read[1] < read[0] * 6, "{read:?}");
+}
