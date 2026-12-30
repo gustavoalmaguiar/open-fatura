@@ -217,6 +217,109 @@ section.invite {
   font-size: 1.25rem;
   line-height: 1.75rem;
 }
+/* What the company says of itself, one card for each thing */
+.facts {
+  display: grid;
+  /* A long word doesn't make it wider than the phone. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px 20px 18px;
+  overflow-wrap: anywhere;
+}
+.facts h2 {
+  flex: 1;
+  margin: 0;
+}
+.facts .head {
+  display: flex;
+  column-gap: 16px;
+  align-items: baseline;
+}
+.facts dl {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+/* Each one beside its name, or below it where there is no room for both. */
+.facts dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+.facts dt {
+  flex: 0 0 11rem;
+  color: var(--soft);
+}
+.facts dd {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+.facts .missing {
+  color: var(--warning);
+}
+form.facts,
+.facts .origin {
+  gap: 20px;
+}
+.facts .field {
+  max-width: 24rem;
+}
+.facts .field.third {
+  max-width: 12rem;
+}
+/* What it says is longer than what goes in it. */
+.facts .field.third > :is(label, .note) {
+  width: min(24rem, 70vw);
+}
+.facts .origin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.facts .origin legend {
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+.sure .notice > div {
+  display: grid;
+  gap: 8px;
+}
+.facts.inside-notice {
+  padding: 0;
+  gap: 8px;
+}
+.registrations {
+  display: grid;
+}
+.registrations > li {
+  padding-block: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+.registrations > li > div:first-child {
+  flex: 1 1 14rem;
+}
+.registrations > li + li {
+  border-top: 1px solid var(--divider);
+}
+.registrations .notice {
+  flex: 1 0 100%;
+}
+/* One of them takes something out, so a finger that misses the other doesn't find it. */
+.actions.apart {
+  gap: 8px 28px;
+  margin-inline: -8px;
+}
+.on-paper {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
 section.sending {
   gap: 16px;
 }
@@ -286,8 +389,13 @@ section.sending {
     padding-block: 4px;
   }
   .row,
-  .empty.panel {
+  .empty.panel,
+  .facts:not(.inside-notice) {
     padding-inline: 16px;
+  }
+  .actions.apart {
+    flex: 1 0 100%;
+    justify-content: space-between;
   }
 }
 

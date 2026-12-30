@@ -24,7 +24,8 @@ export type Place = Member & {
   allSeries: Series[]
   canWrite: boolean
   shelf: Shelf
-  reload: () => void
+  /** It ends once there is an answer. */
+  reload: () => Promise<void>
 }
 
 const PlaceContext = createContext<Place | null>(null)
