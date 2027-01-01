@@ -56,8 +56,8 @@ pub use document::{
     Document, DocumentLine, DocumentTax, DocumentWithholding, Issued, LineAmounts, Settled,
 };
 pub use draft::{
-    CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, Replaced,
-    VatCorrection,
+    CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, ProposedValues,
+    Replaced, VatCorrection,
 };
 pub use emails::{
     CannotSend, CustomerEmail, EmailAnswer, EmailChange, EmailContent, ErasedBecause, Erasure,
@@ -82,7 +82,8 @@ pub use particulars::{COMPANY_KINDS, Equity, Origin, Particulars, Registration, 
 pub use print::{PrintError, PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
 pub use proposal::{
-    LastSale, LineProposal, ProposalRequest, ProposalSource, ProposedPrice, ProposedVat, UsualTerms,
+    LastSale, LineProposal, LineToPropose, ProposalRequest, ProposalSource, ProposalsRequest,
+    ProposedPrice, ProposedVat, UsualTerms,
 };
 pub use reading::{CompanyCard, InvoiceAfter, OpenSeries, ShownDocument};
 pub use receipt::{
@@ -124,7 +125,7 @@ use sqlx::migrate::{Migrate, MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{AssertSqlSafe, PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 51] = [
+const MIGRATIONS: [(i64, &str, &str); 52] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -319,6 +320,11 @@ const MIGRATIONS: [(i64, &str, &str); 51] = [
         52,
         "tables version",
         include_str!("../migrations/0052_tables_version.sql"),
+    ),
+    (
+        54,
+        "proposed values",
+        include_str!("../migrations/0054_proposed_values.sql"),
     ),
 ];
 

@@ -84,6 +84,7 @@ async fn agree(it: &Setup, draft: Uuid) -> (DraftCheck, Option<Document>) {
             | IssueError::CannotPrint(_)
             | IssueError::CannotCorrect(_)
             | IssueError::CustomerMissing
+            | IssueError::ProposedToAnother
             | IssueError::SeriesClosed
             | IssueError::UnsupportedType(_)
             | IssueError::Numbering(_)
@@ -521,6 +522,127 @@ async fn says_that_the_customer_has_no_name() {
         assert_eq!(checked.problems[0].field, Some("customer.name"), "{wrong}");
         assert!(issued.is_none(), "{wrong}");
     }
+}
+
+/// The program can fill in what a customer usually pays, and then the draft gets another customer.
+#[tokio::test]
+async fn a_value_proposed_for_another_customer_is_not_issued() {
+    let mut it = setup().await;
+    let receipts = it.company.add_series(&mut it.app, "FR", "R").await;
+    let theirs = it.company.customer;
+    let add =
+        "insert into customers (company_id, code, nif, name, address, city, postal_code, country)
+         select company_id, 'OUTRO', '599999985', 'Outro', address, city, postal_code, country
+         from customers";
+    run(&mut it, add).await;
+    let other = "select id from customers where code = 'OUTRO'";
+    let other: Uuid = it.company.get(&mut it.app, other).await;
+    let (final_consumer, nobody) = ("customer_id = null, final_consumer = true", "null");
+    let same = format!("customer_id = '{theirs}'");
+    let (theirs, other) = (format!("'{theirs}'"), format!("'{other}'"));
+    let price = ("proposed_to_another", 2, "unit_price");
+    let vat = ("proposed_to_another", 2, "vat_category");
+    let discount = ("proposed_to_another", 2, "discount_percent");
+    for (customer, proposed, line, expected) in [
+        (&*same, format!("{theirs}, true, true, true"), "", vec![]),
+        (
+            final_consumer,
+            format!("{nobody}, true, true, true"),
+            "",
+            vec![],
+        ),
+        // Nothing that the program filled in is still there.
+        (&*same, format!("{other}, false, false, false"), "", vec![]),
+        (
+            &*same,
+            format!("{other}, true, false, false"),
+            "",
+            vec![price],
+        ),
+        (
+            &*same,
+            format!("{other}, false, true, false"),
+            "",
+            vec![vat],
+        ),
+        (
+            &*same,
+            format!("{other}, false, false, true"),
+            "",
+            vec![discount],
+        ),
+        // It was for nobody in particular, and now it's for someone, or the other way around.
+        (
+            &*same,
+            format!("{nobody}, true, true, true"),
+            "",
+            vec![price, vat, discount],
+        ),
+        (
+            final_consumer,
+            format!("{theirs}, true, false, false"),
+            "",
+            vec![price],
+        ),
+        // Someone still has to choose between two, and that is all that there is to say.
+        (
+            &*same,
+            format!("{other}, true, true, false"),
+            ", unit_price = null, vat_category = null",
+            vec![
+                ("required", 2, "vat_category"),
+                ("required", 2, "unit_price"),
+            ],
+        ),
+        (
+            "customer_id = null, final_consumer = false",
+            format!("{nobody}, true, true, true"),
+            "",
+            vec![("required", 0, "customer")],
+        ),
+    ] {
+        for series in [it.company.series[0], receipts] {
+            let draft = it.company.draft(&mut it.app).await;
+            let paid = "insert into draft_payments (company_id, draft_id, line_number, mechanism)
+                 select company_id, id, 1, 'NU' from drafts";
+            let change = format!(
+                "update drafts set series_id = '{series}', {customer};
+                 update draft_lines set proposed = it, proposed_customer_id = (it).customer_id{line}
+                     from (select row({proposed})::proposed_values as it) v where line_number = 3"
+            );
+            run(&mut it, &change).await;
+            if series == receipts {
+                run(&mut it, paid).await;
+            }
+            let (checked, _) = agree(&it, draft).await;
+            assert_eq!(told(&checked.problems), expected, "{customer}: {proposed}");
+            run(&mut it, "delete from drafts").await;
+        }
+    }
+}
+
+/// Someone saves the draft again between seeing it and issuing it. The document is the same, so what they saw is too.
+#[tokio::test]
+async fn issuing_also_looks_at_who_a_value_was_proposed_for() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let checked = check(&it, draft).await;
+    assert_eq!(checked.problems, []);
+    let proposed = "update draft_lines set proposed = row(null, true, false, false)";
+    run(&mut it, proposed).await;
+    let now = check(&it, draft).await;
+    let shown = |it: &DraftCheck| it.draft.shown.fingerprint();
+    assert_eq!(shown(&checked), shown(&now));
+    let refused = issue(&it, &checked).await;
+    assert!(
+        matches!(refused, Err(IssueError::ProposedToAnother)),
+        "{refused:?}"
+    );
+    let documents = "select count(*) from documents";
+    assert_eq!(it.company.get::<i64>(&mut it.app, documents).await, 0);
+    // Someone wrote it, or chose it again.
+    run(&mut it, "update draft_lines set proposed = null").await;
+    issue(&it, &checked).await.unwrap();
 }
 
 /// Código do IVA, article 18. It's never a refusal, because our list may be missing a regional budget.

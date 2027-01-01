@@ -7,8 +7,8 @@ mod common;
 use common::{ADMIN, APP, Company, Setup, producer, setup};
 use open_fatura_motor::{TaxRegion, VatCategory, vat_rate};
 use open_fatura_servidor::{
-    Document, IssueError, Issuer, Keys, LineProposal, ProductContent, ProposalRequest,
-    ProposalSource, RecordError, SavedProduct, UsualTerms,
+    Document, DraftError, IssueError, Issuer, Keys, LineProposal, LineToPropose, ProductContent,
+    ProposalRequest, ProposalSource, ProposalsRequest, RecordError, SavedProduct, UsualTerms,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::Arc;
@@ -955,6 +955,144 @@ async fn nothing_comes_from_another_company() {
     let count = format!("select count(*) from last_sale('{product}', '{customer}', false, '{{}}')");
     assert_eq!(other.get::<i64>(&mut app, &count).await, 0);
     assert_eq!(it.company.get::<i64>(&mut app, &count).await, 1);
+}
+
+fn all_of<'a>(company: &'a Company, lines: &'a [LineToPropose]) -> ProposalsRequest<'a> {
+    ProposalsRequest {
+        company: company.id,
+        session: &company.ana,
+        customer: Some(company.customer),
+        date: Some(DAY),
+        lines,
+    }
+}
+
+/// Someone changes the customer of a draft, and every line needs another proposal.
+#[tokio::test]
+async fn several_lines_have_the_same_as_one_by_one() {
+    let mut it = setup().await;
+    // The customer bought the first, the second has a record and nobody knows anything about the third.
+    sell(&mut it, "unit_price = 40").await;
+    let [sold, recorded, unknown] = [it.company.product, Uuid::now_v7(), Uuid::now_v7()];
+    let company = it.company.id;
+    for (id, price, category) in [(recorded, "70", "'NOR'"), (unknown, "null", "null")] {
+        let add = format!(
+            "insert into products (company_id, id, code, kind, description, unit, usual_price,
+                     usual_vat_category)
+                 values ('{company}', '{id}', '{id}', 'S', 'Outro', 'h', {price}, {category})"
+        );
+        it.company.run(&mut it.app, &add).await.unwrap();
+    }
+    let other = another_customer(&mut it).await;
+    // The same one can be there again, on another day, with another rate.
+    let lines = [
+        (unknown, None),
+        (sold, None),
+        (recorded, Some("2020-08-01")),
+        (sold, Some("2010-12-01")),
+        (sold, None),
+    ];
+    let asked = lines.map(|(product, day)| LineToPropose {
+        product,
+        tax_point_date: day.map(String::from),
+    });
+    for customer in [Some(it.company.customer), Some(other), None] {
+        for date in [Some(DAY), None] {
+            let request = ProposalsRequest {
+                customer,
+                date,
+                ..all_of(&it.company, &asked)
+            };
+            let all = it.issuer.propose_lines(request).await.unwrap();
+            let mut one_by_one = Vec::new();
+            for (product, tax_point_date) in lines {
+                let request = ProposalRequest {
+                    product,
+                    customer,
+                    date,
+                    tax_point_date,
+                    ..asking(&it.company)
+                };
+                one_by_one.push(it.issuer.propose_line(request).await.unwrap());
+            }
+            assert_eq!(all, one_by_one);
+            if customer == Some(it.company.customer) {
+                assert_eq!(price(&all[1]), Some(("40", LastSale)));
+                assert_ne!(vat(&all[1]), vat(&all[3]));
+            }
+            assert_eq!(price(&all[2]), Some(("70", Record)));
+        }
+    }
+    let nothing = it.issuer.propose_lines(all_of(&it.company, &[])).await;
+    assert_eq!(nothing.unwrap(), []);
+}
+
+#[tokio::test]
+async fn several_lines_say_which_one_is_wrong() {
+    let mut it = setup().await;
+    let other = Company::another(&it.server, 1).await;
+    let line = |product, day: &str| LineToPropose {
+        product,
+        tax_point_date: Some(day.into()),
+    };
+    let ours = it.company.product;
+    let told = |result: Result<Vec<LineProposal>, DraftError>| match result {
+        Err(DraftError::Invalid(problems)) => problems
+            .iter()
+            .map(|it| (it.code.code(), it.line, it.field.unwrap()))
+            .collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    let lines = [
+        line(ours, DAY),
+        line(other.product, DAY),
+        line(ours, DAY),
+        line(Uuid::now_v7(), DAY),
+    ];
+    let refused = told(it.issuer.propose_lines(all_of(&it.company, &lines)).await);
+    let missing = |line| ("not_found", Some(line), "product_id");
+    assert_eq!(refused, [missing(2), missing(4)]);
+    let request = ProposalsRequest {
+        customer: Some(other.customer),
+        ..all_of(&it.company, &lines)
+    };
+    let refused = told(it.issuer.propose_lines(request).await);
+    assert_eq!(refused, [("not_found", None, "customer_id")]);
+    let wrong = [line(ours, DAY), line(ours, "2026-02-30")];
+    let request = ProposalsRequest {
+        date: Some("ontem"),
+        ..all_of(&it.company, &wrong)
+    };
+    let refused = told(it.issuer.propose_lines(request).await);
+    let expected = [
+        ("invalid", None, "date"),
+        ("invalid", Some(2), "tax_point_date"),
+    ];
+    assert_eq!(refused, expected);
+
+    let mut long = vec![line(ours, DAY); 200];
+    let all = it.issuer.propose_lines(all_of(&it.company, &long)).await;
+    assert_eq!(all.unwrap().len(), 200);
+    long.push(line(ours, DAY));
+    let refused = told(it.issuer.propose_lines(all_of(&it.company, &long)).await);
+    assert_eq!(refused, [("too_many_at_once", None, "lines")]);
+
+    let reader = it.company.invite(&mut it.app, "rui", "reader").await;
+    for (session, company) in [(&reader, it.company.id), (&it.company.ana, other.id)] {
+        let request = ProposalsRequest {
+            session,
+            company,
+            ..all_of(&it.company, &long[..1])
+        };
+        let refused = it.issuer.propose_lines(request).await;
+        let is_right = matches!(
+            refused,
+            Err(DraftError::Other(
+                IssueError::NotAllowed | IssueError::UnknownUser
+            ))
+        );
+        assert!(is_right, "{refused:?}");
+    }
 }
 
 /// Copies the last document of the customer, without its lines, each one a second after the other.

@@ -468,6 +468,20 @@ export const proposeLine = (entry: string, company: string, id: string, query: T
   })
 
 /**
+ * The same for several lines at once, as when the customer of a draft changes. If the customer or a product
+ * doesn't exist, it's `invalid_fields` with its place, and nothing is proposed.
+ */
+export const proposeLines = (entry: string, company: string, body: T.ProposeLines, signal?: AbortSignal) =>
+  call<T.LineProposals>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/proposals`,
+    statuses: [200],
+    fields: ['lines'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
+    entry, body, signal,
+  })
+
+/**
  * The same as with customers.
  */
 export const saveProduct = (entry: string, company: string, id: string, revision: number | null, body: T.SaveProduct, signal?: AbortSignal) =>

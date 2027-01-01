@@ -7,7 +7,7 @@ mod common;
 use common::{ADMIN, APP, Company, Setup, message, producer, setup};
 use open_fatura_servidor::{
     Actor, CorrectionContent, CustomerChoice, DraftContent, DraftError, IssueError, Issuer, Keys,
-    LineContent, OpenDraft, Paid, SaveDraft, SavedDraft,
+    LineContent, OpenDraft, Paid, ProposedValues, SaveDraft, SavedDraft,
 };
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Executor};
@@ -276,6 +276,103 @@ async fn saving_the_same_twice_is_a_success() {
     // Neither did they have a revision that doesn't exist yet.
     let result = save(&it, draft, Some(4), &content).await;
     assert!(matches!(result, Err(DraftError::Changed(_))));
+}
+
+fn proposed(customer_id: Option<Uuid>) -> ProposedValues {
+    ProposedValues {
+        customer_id,
+        price: true,
+        vat: false,
+        discount: true,
+    }
+}
+
+/// Which values the program filled in, and for whom, comes back as it was, and it's part of what someone saves.
+#[tokio::test]
+async fn keeps_what_was_proposed() {
+    let mut it = setup().await;
+    let draft = Uuid::now_v7();
+    let mut content = content(&it.company);
+    let first = save(&it, draft, None, &content).await.unwrap();
+    assert_eq!(first.content.lines[0].proposed, None);
+    let theirs = proposed(Some(it.company.customer));
+    let nothing = ProposedValues {
+        customer_id: None,
+        price: false,
+        vat: false,
+        discount: false,
+    };
+    let only_vat = ProposedValues {
+        vat: true,
+        ..nothing
+    };
+    let mut revision = 1;
+    // One of each, and also when nothing else in the draft changes.
+    for lines in [
+        [Some(theirs), None],
+        [None, Some(proposed(None))],
+        [Some(nothing), Some(only_vat)],
+        [None, None],
+    ] {
+        for (line, proposed) in content.lines.iter_mut().zip(lines) {
+            line.proposed = proposed;
+        }
+        let saved = save(&it, draft, Some(revision), &content).await.unwrap();
+        // The answer may have been lost.
+        let again = save(&it, draft, Some(revision), &content).await.unwrap();
+        assert_eq!(saved, again);
+        revision += 1;
+        assert_eq!(saved.revision, revision);
+        let opened = open(&it, draft).await.unwrap();
+        let of = |content: &DraftContent| {
+            content
+                .lines
+                .iter()
+                .map(|it| it.proposed)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(&opened.saved.content), lines);
+        let shown: Vec<_> = opened.shown.lines.iter().map(|it| it.proposed).collect();
+        assert_eq!(shown, lines);
+    }
+
+    // Only a customer of this company, and it says in which line.
+    let other = Company::another(&it.server, 1).await;
+    for unknown in [other.customer, draft] {
+        content.lines[1].proposed = Some(proposed(Some(unknown)));
+        let refused = problems(save(&it, draft, Some(revision), &content).await);
+        assert_eq!(refused, [("not_found", 2, "proposed.customer_id")]);
+    }
+    // The table knows it too, and never keeps half of one.
+    let set = |value: &str| format!("update draft_lines set proposed = {value}");
+    let run = async |it: &mut Setup, sql: &str| it.company.run(&mut it.app, sql).await;
+    let theirs = format!("row('{0}', true, true, true)", other.customer);
+    // Written apart, it has to be the same one.
+    let refused = run(&mut it, &set(&theirs)).await.unwrap_err();
+    let refused = message(refused);
+    assert!(
+        refused.contains("proposed_to_the_same_customer"),
+        "{refused}"
+    );
+    let foreign = set(&format!(
+        "{theirs}, proposed_customer_id = '{}'",
+        other.customer
+    ));
+    let refused = run(&mut it, &foreign).await.unwrap_err();
+    let refused = message(refused);
+    assert!(refused.contains("proposed_to_a_customer"), "{refused}");
+    for half in [
+        "row(null, null, null, null)",
+        "row(null, true, null, true)",
+        "row(null, null, true, true)",
+        "row(null, true, true, null)",
+    ] {
+        let refused = run(&mut it, &set(half)).await.unwrap_err();
+        let refused = message(refused);
+        assert!(refused.contains("proposed_is_whole"), "{refused}");
+    }
+    let whole = set("row(null, true, false, true)");
+    assert_eq!(run(&mut it, &whole).await.unwrap(), 2);
 }
 
 /// The same limit as when it's issued. An invoice from before it may have more lines.
@@ -743,6 +840,7 @@ async fn saves_the_draft_of_a_note() {
         vat_category: text("NOR"),
         vat_percent: text("23"),
         exemption_code: text("M07"),
+        proposed: Some(proposed(None)),
         ..line.clone()
     };
     own.lines.push(LineContent {
@@ -760,6 +858,7 @@ async fn saves_the_draft_of_a_note() {
         problems(save(&it, draft, Some(2), &own).await),
         [
             (from_invoice, 0, "customer"),
+            (from_invoice, 1, "proposed"),
             (from_invoice, 1, "product_id"),
             (from_invoice, 1, "tax_region"),
             (from_invoice, 1, "vat_category"),
@@ -935,6 +1034,7 @@ fn drafts_in_json_are_strict() {
         json!({ "series_id": series, "customer": null }),
         json!({ "series_id": series, "lines": [{ "quantity": 1.5 }] }),
         json!({ "series_id": series, "lines": [{ "quantidade": "1" }] }),
+        json!({ "series_id": series, "lines": [{ "proposed": { "price": true } }] }),
         json!({ "series_id": series, "corrects": { "invoice_id": series, "why": "" } }),
     ] {
         assert!(read(wrong.clone()).is_err(), "{wrong}");

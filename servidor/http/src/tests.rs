@@ -652,6 +652,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::GetCorrectable
             | Request::CancelDocument
             | Request::GetReceipt => "not_found",
+            // It says which customer or line isn't there.
+            Request::ProposeLines => "invalid_fields",
             // What the person saw comes before what is wrong with it.
             Request::IssueReceipt => "receipt_changed",
             // The content comes before what the person saw.

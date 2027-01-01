@@ -529,6 +529,16 @@ requests! {
         answer: [200] LineProposal,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound],
     }
+    /// The same for several lines at once, as when the customer of a draft changes. If the customer or a product
+    /// doesn't exist, it's `invalid_fields` with its place, and nothing is proposed.
+    ProposeLines: Post "/app/companies/{company}/proposals" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: ProposeLines,
+        answer: [200] LineProposals,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+    }
     /// The same as with customers.
     SaveProduct: Put "/app/companies/{company}/products/{id}" {
         effect: Writes,

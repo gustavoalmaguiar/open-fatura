@@ -19,7 +19,8 @@
         "vat_category": "NOR",
         "vat_percent": "23",
         "exemption_code": null,
-        "tax_point_date": null
+        "tax_point_date": null,
+        "proposed": null
       },
       {
         "product_id": "01980000-0000-7000-c000-000000000002",
@@ -31,7 +32,8 @@
         "vat_category": "RED",
         "vat_percent": "6",
         "exemption_code": null,
-        "tax_point_date": "2026-12-20"
+        "tax_point_date": "2026-12-20",
+        "proposed": null
       }
     ],
     "payments": [],

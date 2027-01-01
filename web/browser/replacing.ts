@@ -27,7 +27,7 @@ async function invoice(someone: Someone, to: Customer | null, lines: Line[] = [{
   const { items } = (await someone.ask<{ items: { id: string }[] }>('GET', `${app}/products?q=consultoria`)).body
   const id = await someone.makes({
     customer: to ? { record: to.id } : 'final_consumer',
-    lines: lines.map((it) => ({ product_id: items[0]?.id, description: 'Livros', quantity: '2', unit_price: '50.00', discount_percent: '0', tax_region: 'PT', vat_category: 'NOR', vat_percent: '23', exemption_code: null, tax_point_date: null, ...it })),
+    lines: lines.map((it) => ({ product_id: items[0]?.id, description: 'Livros', quantity: '2', unit_price: '50.00', discount_percent: '0', tax_region: 'PT', vat_category: 'NOR', vat_percent: '23', exemption_code: null, tax_point_date: null, proposed: null, ...it })),
   })
   return issue(someone, id)
 }

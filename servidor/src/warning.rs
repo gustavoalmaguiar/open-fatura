@@ -215,6 +215,7 @@ mod tests {
             units_returned: None,
             corrects: None,
             vat_correction: None,
+            proposed: None,
         }
     }
 

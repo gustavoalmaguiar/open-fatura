@@ -36,7 +36,7 @@ async function sale(someone: Someone, unit_price: string, who: unknown = 'final_
     customer: who,
     lines: [{
       product_id, description: 'Encomenda', quantity: '1', unit_price, discount_percent: '0', tax_region: 'PT', vat_category: 'NOR', vat_percent: '23',
-      exemption_code: null, tax_point_date: null,
+      exemption_code: null, tax_point_date: null, proposed: null,
     }],
   })
   await someone.goes(`${home(bakery)}/rascunhos/${id}`)
@@ -721,8 +721,8 @@ test('two answers without any payment say which series each one is in, also when
   const before = await draftOf(someone, id)
   const { status, body } = await someone.ask('PUT', `${someone.company}/drafts/${id}`, {
     series_id: before.series_id, date: before.date, customer: 'final_consumer', ...NOT_PAID,
-    lines: before.lines.map(({ product, description, quantity, unit_price, discount_percent, tax_region, vat_category, vat_percent, exemption_code, tax_point_date }) => ({
-      product_id: product?.id ?? null, description, quantity, unit_price, discount_percent, tax_region, vat_category, vat_percent, exemption_code, tax_point_date,
+    lines: before.lines.map(({ product, description, quantity, unit_price, discount_percent, tax_region, vat_category, vat_percent, exemption_code, tax_point_date, proposed }) => ({
+      product_id: product?.id ?? null, description, quantity, unit_price, discount_percent, tax_region, vat_category, vat_percent, exemption_code, tax_point_date, proposed,
     })),
   }, { 'If-Match': `"${before.revision}"` })
   assert.equal(status, 200, JSON.stringify(body))

@@ -986,6 +986,10 @@ export type DraftLine = {
    * Only in lines that correct just the VAT.
    */
   vat_correction: VatCorrection | null,
+  /**
+   * As in `SaveDraftLine`. Always `null` in a note.
+   */
+  proposed: ProposedValues | null,
 };
 
 export type DraftPayment = {
@@ -1219,6 +1223,8 @@ export type FieldCode = "required"
   | "not_valid_on_date"
   | "margin_scheme"
   | "depends_on_customer"
+  | "proposed_to_another"
+  | "too_many_at_once"
   | "too_many_regions"
   | "too_large"
   | "cannot_print"
@@ -1567,6 +1573,21 @@ export type LineProposal = {
    */
   ended_exemption: string | null,
   usual: UsualTerms,
+};
+
+/**
+ * One for each line that was asked for, in the same order.
+ */
+export type LineProposals = {
+  lines: Array<LineProposal>,
+};
+
+export type LineToPropose = {
+  product_id: string,
+  /**
+   * The one of the line, which decides the rate. `null` for the date of the document.
+   */
+  tax_point_date: Day | null,
 };
 
 /**
@@ -2178,6 +2199,24 @@ export type ProposeLine = {
   tax_point_date: Day | null,
 };
 
+/**
+ * Asks for the proposals of several lines of the same draft.
+ */
+export type ProposeLines = {
+  /**
+   * `null` for a final consumer, or if nobody chose one yet.
+   */
+  customer_id: string | null,
+  /**
+   * The one of the draft. `null` for today, where the company is.
+   */
+  date: Day | null,
+  /**
+   * Up to 200: with more, ask again for the rest. A product can be there more than once.
+   */
+  lines: Array<LineToPropose>,
+};
+
 export type ProposedPrice = {
   source: ProposalSource,
   /**
@@ -2193,6 +2232,29 @@ export type ProposedPrice = {
    * when it was first filled in, and `null` if it's from a sale.
    */
   changed_on: Day | null,
+};
+
+/**
+ * The values of a line that the program filled in, and nobody wrote, for the check to refuse them if the draft is for
+ * someone else. They can be `true` before there is a value, while someone still has to choose between two.
+ */
+export type ProposedValues = {
+  /**
+   * Who they were proposed for. `null` for nobody in particular, as with a final consumer or before someone chooses.
+   */
+  customer_id: string | null,
+  /**
+   * `unit_price`.
+   */
+  price: boolean,
+  /**
+   * `tax_region`, `vat_category`, `vat_percent` and `exemption_code`.
+   */
+  vat: boolean,
+  /**
+   * `discount_percent`.
+   */
+  discount: boolean,
 };
 
 export type ProposedVat = {
@@ -2735,6 +2797,11 @@ export type SaveDraftLine = {
    * `null` for the date of the document.
    */
   tax_point_date: Day | null,
+  /**
+   * The values that the program filled in, and for whom. `null` if a person wrote them, or if nobody knows. Saving
+   * writes over the whole draft: whoever reads one and saves it with `null` here erases what it had.
+   */
+  proposed: ProposedValues | null,
 };
 
 export type SaveDraftPayment = {

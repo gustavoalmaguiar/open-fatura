@@ -54,7 +54,8 @@
         "tax_point_date": null,
         "corrects": null,
         "units_returned": null,
-        "vat_correction": null
+        "vat_correction": null,
+        "proposed": null
       },
       {
         "product": {
@@ -75,7 +76,8 @@
         "tax_point_date": "2026-12-20",
         "corrects": null,
         "units_returned": null,
-        "vat_correction": null
+        "vat_correction": null,
+        "proposed": null
       }
     ],
     "payments": [],
