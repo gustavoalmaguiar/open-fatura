@@ -149,6 +149,8 @@ pub struct SentEmail {
     /// Only with [`EmailOutcome::Refused`].
     pub refused: Option<Refusal>,
     pub mistake: Option<EmailMistake>,
+    /// Everything that someone said about it, the first one first.
+    pub marks: Vec<EmailMark>,
     /// From this day on, an administrator can erase the address. Of a mistake, also before.
     pub erase_from: String,
     /// Who erased it, and when.
@@ -169,6 +171,16 @@ pub enum EmailOutcome {
 /// It went to the wrong person.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmailMistake {
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+}
+
+/// What someone said about where it went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailMark {
+    /// If not, that it was right.
+    pub is_mistake: bool,
     pub user_code: String,
     /// Seconds since 1970 (UTC).
     pub at: i64,
@@ -271,6 +283,13 @@ const JSON: &str = "jsonb_build_object(
         jsonb_build_object('because', e.because, 'detail', e.detail) end,
     'mistake', case when e.mistake_at is not null then jsonb_build_object(
         'user_code', e.mistake_by, 'at', epoch(e.mistake_at)) end,
+    'marks', (
+        select coalesce(jsonb_agg(jsonb_build_object(
+            'is_mistake', l.action = 'marked an email as a mistake', 'user_code', l.user_code, 'at', epoch(l.at)
+        ) order by l.at, l.id), '[]')
+        from audit_log l where l.company_id = e.company_id and l.details ->> 'email_id' = e.id::text
+            and l.action in ('marked an email as a mistake', 'said that an email was right')
+    ),
     'erase_from', address_kept_until(e),
     'erased', case when e.erased_at is not null then jsonb_build_array(e.erased_by, epoch(e.erased_at)) end)";
 
@@ -452,19 +471,51 @@ impl Issuer {
         self.emails(Some(ready.mailer), request, ready.kind).await
     }
 
-    /// An administrator says that it went to the wrong person. The first time is what counts.
+    /// An administrator says that it went to the wrong person. `marks` is how many [`SentEmail::marks`] they saw. While it's a
+    /// mistake, asking again gives the same.
     pub async fn mark_email_mistake(
         &self,
         company: Uuid,
         session: &Session,
         id: Uuid,
+        marks: i64,
+    ) -> Result<SentEmail, IssueError> {
+        let say = "select mark_email_mistake($1, $2)";
+        self.say_of_an_email(company, session, (id, marks), say)
+            .await
+    }
+
+    /// Takes the mark away, with the revision of [`Self::mark_email_mistake`].
+    pub async fn take_back_email_mistake(
+        &self,
+        company: Uuid,
+        session: &Session,
+        id: Uuid,
+        marks: i64,
+    ) -> Result<SentEmail, IssueError> {
+        let say = "select take_back_email_mistake($1, $2)";
+        self.say_of_an_email(company, session, (id, marks), say)
+            .await
+    }
+
+    async fn say_of_an_email(
+        &self,
+        company: Uuid,
+        session: &Session,
+        (id, marks): (Uuid, i64),
+        say: &'static str,
     ) -> Result<SentEmail, IssueError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
         refuse_newer(&mut tx).await?;
-        sqlx::query("select mark_email_mistake($1)")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        let said = sqlx::query(say).bind(id).bind(marks).execute(&mut *tx);
+        if let Err(error) = said.await {
+            let rule = error.as_database_error().and_then(|it| it.constraint());
+            return Err(match rule {
+                Some("address_erased") => IssueError::AddressErased,
+                Some("access_of_the_last_revision") => IssueError::MarkedMeanwhile,
+                _ => error.into(),
+            });
+        }
         let sent = one_sent(&mut tx, id).await?.ok_or(IssueError::NotFound)?;
         tx.commit().await?;
         Ok(sent)
@@ -480,7 +531,6 @@ impl Issuer {
     ) -> Result<SentEmail, IssueError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
         refuse_newer(&mut tx).await?;
-        let day = one_sent(&mut tx, id).await?.map(|it| it.erase_from);
         let erased = sqlx::query("select erase_sent_address($1, $2)")
             .bind(id)
             .bind(before_the_day)
@@ -488,6 +538,10 @@ impl Issuer {
             .await;
         if let Err(error) = erased {
             let rule = error.as_database_error().and_then(|it| it.constraint());
+            // As it is by now: someone may have said meanwhile that it was right.
+            tx.rollback().await?;
+            let mut tx = begin_for(&self.pool, company, session).await?;
+            let day = one_sent(&mut tx, id).await?.map(|it| it.erase_from);
             return Err(match (rule, day) {
                 (Some("too_soon_to_erase"), Some(day)) => IssueError::TooSoonToErase(day),
                 (Some("not_a_mistake"), Some(day)) => IssueError::NotAMistake(day),

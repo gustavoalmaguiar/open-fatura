@@ -964,7 +964,7 @@ async fn an_address_that_was_a_mistake_is_not_known() {
     it.send(document.id).await;
     let wrong = it.send(document.id).await;
     assert!(!it.emails(document.id).await.next.unwrap().is_new_address);
-    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id);
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id, 0);
     marked.await.unwrap();
     let emails = it.emails(document.id).await;
     assert!(emails.next.unwrap().is_new_address);
@@ -991,7 +991,7 @@ async fn a_mistake_without_its_address_still_counts() {
     let document = it.it.issue().await;
     it.send(document.id).await;
     let wrong = it.send(document.id).await;
-    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id);
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id, 0);
     marked.await.unwrap();
     let erased = issuer.erase_sent_address(company.id, &company.chefe, wrong.id, true);
     assert_eq!(erased.await.unwrap().to, None);
@@ -1031,7 +1031,7 @@ async fn an_address_marked_while_it_is_drawn_has_to_be_confirmed() {
         while !drawing.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id);
+        let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
         marked.await.unwrap();
         fs::remove_file(&drawing).unwrap();
     };
@@ -1426,7 +1426,7 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     let issuer = Arc::clone(&it.it.issuer);
     let document = it.it.issue().await;
     let sent = it.send(document.id).await;
-    let mark = |session| issuer.mark_email_mistake(company.id, session, sent.id);
+    let mark = |session| issuer.mark_email_mistake(company.id, session, sent.id, 0);
     let erase = |session, early| issuer.erase_sent_address(company.id, session, sent.id, early);
     // Only administrators, also when there is nothing.
     for error in [
@@ -1435,7 +1435,7 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     ] {
         assert!(matches!(error, IssueError::NotAllowed), "{error:?}");
     }
-    let nothing = issuer.mark_email_mistake(company.id, &company.chefe, Uuid::new_v4());
+    let nothing = issuer.mark_email_mistake(company.id, &company.chefe, Uuid::new_v4(), 0);
     assert!(matches!(nothing.await.unwrap_err(), IssueError::NotFound));
     let nothing = issuer.erase_sent_address(company.id, &company.chefe, Uuid::new_v4(), true);
     assert!(matches!(nothing.await.unwrap_err(), IssueError::NotFound));
@@ -1490,7 +1490,7 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     assert!(!it.prints_the_original(document.id).await);
     // Before its day, if they say that they know it.
     let sent = it.send(document.id).await;
-    let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id);
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
     marked.await.unwrap();
     let erased = issuer.erase_sent_address(company.id, &company.chefe, sent.id, true);
     assert_eq!(erased.await.unwrap().to, None);
@@ -1499,6 +1499,143 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     assert_eq!(it.count(log).await, 4);
     let addresses = format!("audit_log where details::text like '%{COMPANY}%'");
     assert_eq!(it.count(&addresses).await, 0);
+}
+
+#[tokio::test]
+async fn whoever_marked_the_wrong_one_can_say_that_it_was_right() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let document = it.it.issue().await;
+    let sent = it.send(document.id).await;
+    assert_eq!(sent.marks, []);
+    let mark = |seen| issuer.mark_email_mistake(company.id, &company.chefe, sent.id, seen);
+    let take_back =
+        |session, seen| issuer.take_back_email_mistake(company.id, session, sent.id, seen);
+    let erase = |early| issuer.erase_sent_address(company.id, &company.chefe, sent.id, early);
+    // With nothing to take back, nothing changes.
+    assert_eq!(take_back(&company.chefe, 0).await.unwrap(), sent);
+    let marked = mark(0).await.unwrap();
+    assert!(it.emails(document.id).await.next.unwrap().is_new_address);
+    let error = take_back(&company.ana, 1).await.unwrap_err();
+    assert!(matches!(error, IssueError::NotAllowed), "{error:?}");
+    let nothing = issuer.take_back_email_mistake(company.id, &company.chefe, Uuid::new_v4(), 0);
+    assert!(matches!(nothing.await.unwrap_err(), IssueError::NotFound));
+
+    let right = take_back(&company.chefe, 1).await.unwrap();
+    let said = |it: &SentEmail| {
+        let marks = it.marks.iter();
+        marks
+            .map(|it| (it.is_mistake, it.user_code.clone()))
+            .collect::<Vec<_>>()
+    };
+    let chefe = |is_mistake| (is_mistake, "chefe".to_string());
+    assert_eq!(said(&marked), [chefe(true)]);
+    assert_eq!(said(&right), [chefe(true), chefe(false)]);
+    let as_before = SentEmail {
+        marks: Vec::new(),
+        ..right.clone()
+    };
+    assert_eq!(as_before, sent);
+    assert!(!it.emails(document.id).await.next.unwrap().is_new_address);
+    let error = erase(true).await.unwrap_err();
+    assert!(
+        matches!(&error, IssueError::NotAMistake(until) if *until == sent.erase_from),
+        "{error:?}"
+    );
+    // Asking again, because the answer got lost.
+    assert_eq!(take_back(&company.chefe, 1).await.unwrap(), right);
+
+    // Marked again, with a date of its own.
+    let error = mark(0).await.unwrap_err();
+    assert!(matches!(error, IssueError::MarkedMeanwhile), "{error:?}");
+    let again = mark(2).await.unwrap();
+    assert_eq!(said(&again), [chefe(true), chefe(false), chefe(true)]);
+    assert_eq!(again.erase_from, marked.erase_from);
+    // That lost answer doesn't undo what someone said since then.
+    let error = take_back(&company.chefe, 1).await.unwrap_err();
+    assert!(matches!(error, IssueError::MarkedMeanwhile), "{error:?}");
+    assert_eq!(it.emails(document.id).await.sent, [again]);
+    // Nobody does it without a word, nor changes anything else with it.
+    let quietly = "update sent_emails set mistake_by = null, mistake_at = null, marks = marks + 1";
+    let refused = company.run(&mut it.it.app, quietly).await.unwrap_err();
+    assert!(common::message(refused).contains("permission denied"));
+    let mut owner = it.it.server.connect(OWNER).await;
+    for more in [
+        format!("{quietly}, is_original = false"),
+        "update sent_emails set mistake_by = null, mistake_at = null, marks = 1".into(),
+        "update sent_emails set marks = marks + 2".into(),
+    ] {
+        let refused = company.run(&mut owner, &more).await.unwrap_err();
+        assert!(
+            common::message(refused).contains("doesn't change"),
+            "{more}"
+        );
+    }
+    // Without the address, nobody knows any longer.
+    let erased = erase(true).await.unwrap();
+    let error = take_back(&company.chefe, 3).await.unwrap_err();
+    assert!(matches!(error, IssueError::AddressErased), "{error:?}");
+    let refused = company.run(&mut owner, quietly).await.unwrap_err();
+    assert!(common::message(refused).contains("doesn't change"));
+    assert_eq!(it.emails(document.id).await.sent, [erased]);
+}
+
+#[tokio::test]
+async fn an_address_is_not_erased_while_someone_says_that_it_was_right() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let document = it.it.issue().await;
+    let sent = it.send(document.id).await;
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
+    marked.await.unwrap();
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let right = "begin; update sent_emails set mistake_by = null, mistake_at = null, marks = 2";
+    admin.execute(right).await.unwrap();
+    let erasing = tokio::spawn({
+        let (company, issuer) = (company.clone(), Arc::clone(&issuer));
+        async move {
+            let erasing = issuer.erase_sent_address(company.id, &company.chefe, sent.id, true);
+            erasing.await
+        }
+    });
+    let waits = "select exists (
+        select from pg_stat_activity where pg_backend_pid() = any(pg_blocking_pids(pid)))";
+    for tries in 0.. {
+        let again = "select pg_stat_clear_snapshot()";
+        admin.execute(again).await.unwrap();
+        let waits = sqlx::query_scalar(waits).fetch_one(&mut admin);
+        if waits.await.unwrap() {
+            break;
+        }
+        assert!(tries < 1000, "nobody waits");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    admin.execute("commit").await.unwrap();
+    let error = erasing.await.unwrap().unwrap_err();
+    assert!(
+        matches!(&error, IssueError::NotAMistake(until) if *until == sent.erase_from),
+        "{error:?}"
+    );
+
+    // At the same time, neither has to ask again.
+    for _ in 0..8 {
+        let sent = it.send(document.id).await;
+        let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
+        marked.await.unwrap();
+        let (erased, right) = tokio::join!(
+            issuer.erase_sent_address(company.id, &company.chefe, sent.id, true),
+            issuer.take_back_email_mistake(company.id, &company.chefe, sent.id, 1),
+        );
+        assert!(
+            matches!(
+                (&erased, &right),
+                (Ok(_), Err(IssueError::AddressErased)) | (Err(IssueError::NotAMistake(_)), Ok(_))
+            ),
+            "{erased:?} {right:?}"
+        );
+    }
 }
 
 /// Decreto-Lei n.º 28/2019, article 19(1), and RGPD, articles 5(1)(e) and 17(3). The address goes with the document that went
@@ -1575,7 +1712,7 @@ async fn nobody_rewrites_what_was_sent() {
         "user_code = 'chefe'",
         "revision = 2",
         "document_date = '2000-01-01'",
-        "mistake_by = 'chefe', mistake_at = now(), user_code = 'chefe'",
+        "mistake_by = 'chefe', mistake_at = now(), marks = 1, user_code = 'chefe'",
     ] {
         let change = format!("update sent_emails set {change} where id = '{}'", sent.id);
         let refused = company.run(&mut owner, &change).await.unwrap_err();
@@ -1675,6 +1812,13 @@ async fn an_email_does_not_read_all_the_others() {
         .await
         .unwrap();
     company.run(&mut admin, &many).await.unwrap();
+    // A long log, and only some mistakes in it.
+    let marks = "insert into audit_log (company_id, user_code, action, details)
+        select company_id, 'chefe', case when n <= 20 then 'marked an email as a mistake' else 'changed' end,
+            jsonb_build_object('email_id', id)
+        from (select *, row_number() over (order by id = $id$ID$id$ desc) as n from sent_emails) e";
+    let marks = marks.replace("ID", &sent.id.to_string());
+    company.run(&mut admin, &marks).await.unwrap();
     admin.execute("vacuum analyze").await.unwrap();
     admin.execute(common::TELL_WHAT_IT_READ).await.unwrap();
     let pool = it.it.server.pool_of(APP, 1).await;
@@ -1688,7 +1832,8 @@ async fn an_email_does_not_read_all_the_others() {
     );
     let issuer = issuer.await.unwrap();
     let emails = issuer.document_emails(Some(&*it.post), it.of(document.id));
-    assert_eq!(emails.await.unwrap().sent.len(), 1);
+    let emails = emails.await.unwrap();
+    assert_eq!((emails.sent.len(), emails.sent[0].marks.len()), (1, 1));
     let rows = it.it.rows_read_by(&pool).await - before;
     assert!((1..1000).contains(&rows), "{rows} rows");
 }

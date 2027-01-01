@@ -894,8 +894,10 @@ pub struct SentEmail {
     pub outcome: EmailOutcome,
     /// Only with `refused`.
     pub refused: Option<EmailRefusal>,
-    /// Someone said that it went to the wrong person.
+    /// Someone said that it went to the wrong person, and nobody took it back since then.
     pub mistake: Option<EmailMistake>,
+    /// Everything that someone said about it, the first one first. `mistake` is the last one, if it was one.
+    pub marks: Vec<EmailMark>,
     /// From this day on, nothing asks for the address any longer, and an administrator can erase it: ten whole years after the
     /// one of the document, or three years after someone said that it was a mistake (docs/base-de-dados.md).
     pub erase_from: Day,
@@ -944,6 +946,17 @@ pub enum RefusedBecause {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EmailMistake {
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+}
+
+/// What someone said about where an email went. It never goes away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EmailMark {
+    /// If not, that it was right.
+    pub is_mistake: bool,
     pub user_code: String,
     /// Seconds since 1970 (UTC).
     pub at: i64,

@@ -210,6 +210,8 @@ Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mens
 
 > "Já não é possível fazer voltar a mensagem. Contacte quem a recebeu e peça que a apague. Se isto puder prejudicar alguém, tem 72 horas para avisar a CNPD, contadas desde que o soube. Se o risco para o seu cliente for elevado, avise-o também, sem demora. Aponte o que se passou e o que fez."
 
+**`takeBackEmailMistake` tira a marca**, e é só de administradores. `mistake` volta a `null`, e `marks` ganha mais uma linha. **A revisão deste pedido e a de `markEmailMistake` é o número de linhas de `marks`.** Com outra, a resposta é `changed_meanwhile`. Sem endereço, é `address_erased`.
+
 **Cada envio guarda o endereço até `erase_from`:** dez anos completos depois do ano do documento ou, num engano, três anos depois de alguém o marcar. A partir desse dia, um administrador pode apagá-lo (`eraseSentAddress`), e o ecrã propõe-lho. O de um engano também se apaga antes, com `before_the_day` a `true`. Sem isso, responde `too_soon_to_erase`. O dos outros, antes do dia, responde sempre `not_a_mistake`, com a data. O resto do registo fica.
 
 ### Um cliente que só dá o NIF

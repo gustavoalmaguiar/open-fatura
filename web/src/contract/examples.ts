@@ -1827,6 +1827,7 @@ export const examples = {
           "erased": null,
           "id": "01980000-0000-7000-f000-000000000001",
           "is_original": true,
+          "marks": [],
           "mistake": null,
           "outcome": "refused",
           "refused": {
@@ -1869,6 +1870,7 @@ export const examples = {
           "erased": null,
           "id": "01980000-0000-7000-f000-000000000001",
           "is_original": true,
+          "marks": [],
           "mistake": null,
           "outcome": "refused",
           "refused": {
@@ -1885,6 +1887,7 @@ export const examples = {
           "erased": null,
           "id": "01980000-0000-7000-f000-000000000002",
           "is_original": true,
+          "marks": [],
           "mistake": null,
           "outcome": "accepted",
           "refused": null,
@@ -1911,6 +1914,13 @@ export const examples = {
       "erased": null,
       "id": "01980000-0000-7000-f000-000000000002",
       "is_original": true,
+      "marks": [
+        {
+          "at": 1798456560,
+          "is_mistake": true,
+          "user_code": "chefe"
+        }
+      ],
       "mistake": {
         "at": 1798456560,
         "user_code": "chefe"
@@ -1924,7 +1934,39 @@ export const examples = {
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/emails/01980000-0000-7000-f000-000000000002/mistake",
     "query": null,
-    "revision": null,
+    "revision": 0,
+    "status": 200
+  } satisfies Example<null, null, T.SentEmail>,
+  takeBackEmailMistake: {
+    "answer": {
+      "at": 1798453020,
+      "erase_from": "2037-01-01",
+      "erased": null,
+      "id": "01980000-0000-7000-f000-000000000002",
+      "is_original": true,
+      "marks": [
+        {
+          "at": 1798456560,
+          "is_mistake": true,
+          "user_code": "chefe"
+        },
+        {
+          "at": 1798460160,
+          "is_mistake": false,
+          "user_code": "chefe"
+        }
+      ],
+      "mistake": null,
+      "outcome": "accepted",
+      "refused": null,
+      "revision": 2,
+      "to": "geral@empresa.example",
+      "user_code": "ana"
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/emails/01980000-0000-7000-f000-000000000002/not-a-mistake",
+    "query": null,
+    "revision": 1,
     "status": 200
   } satisfies Example<null, null, T.SentEmail>,
   eraseSentAddress: {
@@ -1937,6 +1979,13 @@ export const examples = {
       },
       "id": "01980000-0000-7000-f000-000000000002",
       "is_original": true,
+      "marks": [
+        {
+          "at": 1798456560,
+          "is_mistake": true,
+          "user_code": "chefe"
+        }
+      ],
       "mistake": {
         "at": 1798456560,
         "user_code": "chefe"
@@ -2329,6 +2378,7 @@ export const examples = {
           "erased": null,
           "id": "01980000-0000-7000-f000-000000000003",
           "is_original": true,
+          "marks": [],
           "mistake": null,
           "outcome": "unknown",
           "refused": null,

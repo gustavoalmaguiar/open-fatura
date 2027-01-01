@@ -142,12 +142,16 @@ async fn nothing_is_written_in_the_tables_of_a_newer_version() {
     // What is erased never comes back.
     let marked = it
         .issuer
-        .mark_email_mistake(company.id, &company.chefe, other);
+        .mark_email_mistake(company.id, &company.chefe, other, 0);
+    let taken_back = it
+        .issuer
+        .take_back_email_mistake(company.id, &company.chefe, other, 1);
     let erased = it
         .issuer
         .erase_sent_address(company.id, &company.chefe, other, true);
     for (what, error) in [
         ("mistake", marked.await.err()),
+        ("not a mistake", taken_back.await.err()),
         ("erase", erased.await.err()),
     ] {
         let is_it = matches!(error, Some(IssueError::NewerDatabase));

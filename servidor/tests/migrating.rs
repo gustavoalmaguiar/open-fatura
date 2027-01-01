@@ -1189,3 +1189,25 @@ async fn a_database_with_two_companies_is_not_updated() {
     let mut app = server.connect(APP).await;
     assert!(!is_migrated(&mut app).await.unwrap());
 }
+
+/// Whoever marked one before can still take it back: the program tells them that they saw one mark.
+#[tokio::test]
+async fn a_mistake_from_before_can_be_taken_back() {
+    let server = before_migration("0055_not_a_mistake.sql").await;
+    let mut admin = server.connect(ADMIN).await;
+    let insert = "set session_replication_role = replica;
+        insert into sent_emails (company_id, id, document_id, document_date, customer_id, revision, email, is_test,
+                is_original, user_code, at, outcome, mistake_by, mistake_at)
+            select uuidv7(), uuidv7(), uuidv7(), '2027-01-04', uuidv7(), 1, 'a@exemplo.pt', true, true, 'ana', now(),
+                'accepted', who, case when who is not null then now() end
+            from (values ('chefe'), (null)) said (who)";
+    admin.execute(insert).await.unwrap();
+    let mut owner = server.connect(OWNER).await;
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    let marks = "select array_agg(marks order by mistake_by) from sent_emails";
+    let marks: Vec<i32> = sqlx::query_scalar(marks)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(marks, [1, 0]);
+}

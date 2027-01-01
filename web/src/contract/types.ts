@@ -1080,6 +1080,21 @@ export type EmailAnswer = "not_asked"
   | "writing"
   | "contract";
 
+/**
+ * What someone said about where an email went. It never goes away.
+ */
+export type EmailMark = {
+  /**
+   * If not, that it was right.
+   */
+  is_mistake: boolean,
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
+};
+
 export type EmailMistake = {
   user_code: string,
   /**
@@ -1330,6 +1345,7 @@ export type FieldCode = "required"
   | "being_sent"
   | "address_not_confirmed"
   | "not_a_mistake"
+  | "address_erased"
   | "too_soon_to_erase"
   | "series_code_characters"
   | "series_code_of_the_at"
@@ -2929,9 +2945,13 @@ export type SentEmail = {
    */
   refused: EmailRefusal | null,
   /**
-   * Someone said that it went to the wrong person.
+   * Someone said that it went to the wrong person, and nobody took it back since then.
    */
   mistake: EmailMistake | null,
+  /**
+   * Everything that someone said about it, the first one first. `mistake` is the last one, if it was one.
+   */
+  marks: Array<EmailMark>,
   /**
    * From this day on, nothing asks for the address any longer, and an administrator can erase it: ten whole years after the
    * one of the document, or three years after someone said that it was a mistake (docs/base-de-dados.md).

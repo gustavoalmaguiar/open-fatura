@@ -3,13 +3,14 @@
 
 use crate::answer::{Answer, Failure, busy};
 use crate::asked::Asked;
+use crate::company::read_revision;
 use crate::documents::to_print;
 use crate::people::Places;
 use crate::refusals::{cannot_email, refused};
 use crate::serve::Limits;
 use crate::services::Services;
 use open_fatura_servidor::{
-    EmailMistake, EmailOutcome, Emails, IssueError, Issuer, Mailer, NextEmail, Refusal,
+    EmailMark, EmailMistake, EmailOutcome, Emails, IssueError, Issuer, Mailer, NextEmail, Refusal,
     RefusedBecause, SendRequest, SentEmail, ToSend,
 };
 use open_fatura_servidor_contract as contract;
@@ -138,9 +139,21 @@ async fn send(
 
 pub(crate) async fn mark_email_mistake(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
     let company = asked.company()?;
-    let marked = issuer.mark_email_mistake(company, asked.session()?, asked.id()?);
+    let marks = read_revision(asked)?;
+    let marked = issuer.mark_email_mistake(company, asked.session()?, asked.id()?, marks);
     let marked = marked.await.map_err(|error| refused(error, company))?;
     Answer::json(&one(marked))
+}
+
+pub(crate) async fn take_back_email_mistake(
+    issuer: &Issuer,
+    asked: &Asked,
+) -> Result<Answer, Failure> {
+    let company = asked.company()?;
+    let marks = read_revision(asked)?;
+    let sent = issuer.take_back_email_mistake(company, asked.session()?, asked.id()?, marks);
+    let sent = sent.await.map_err(|error| refused(error, company))?;
+    Answer::json(&one(sent))
 }
 
 pub(crate) async fn erase_sent_address(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
@@ -224,6 +237,7 @@ fn one(sent: SentEmail) -> contract::SentEmail {
         outcome,
         refused,
         mistake,
+        marks,
         erase_from,
         erased,
     } = sent;
@@ -251,6 +265,20 @@ fn one(sent: SentEmail) -> contract::SentEmail {
         }),
         mistake: mistake
             .map(|EmailMistake { user_code, at }| contract::EmailMistake { user_code, at }),
+        marks: marks
+            .into_iter()
+            .map(
+                |EmailMark {
+                     is_mistake,
+                     user_code,
+                     at,
+                 }| contract::EmailMark {
+                    is_mistake,
+                    user_code,
+                    at,
+                },
+            )
+            .collect(),
         erase_from: Day(erase_from),
         erased: erased.map(|(user_code, at)| contract::ErasedAddress { user_code, at }),
     }

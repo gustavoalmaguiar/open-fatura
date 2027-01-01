@@ -109,8 +109,8 @@ pub use restored::{
 };
 pub use saft::{Export, ExportRequest, Period};
 pub use sending::{
-    EmailMistake, EmailOutcome, EmailProblem, Emails, Handed, Mailer, Message, NextEmail,
-    ReadyEmail, Refusal, RefusedBecause, SendRequest, SentEmail, ToSend, file_name,
+    EmailMark, EmailMistake, EmailOutcome, EmailProblem, Emails, Handed, Mailer, Message,
+    NextEmail, ReadyEmail, Refusal, RefusedBecause, SendRequest, SentEmail, ToSend, file_name,
 };
 pub use signer::{SignerError, SigningProgram};
 pub use similar::finds_mistakes;
@@ -124,7 +124,7 @@ use sqlx::migrate::{Migrate, MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{AssertSqlSafe, PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 51] = [
+const MIGRATIONS: [(i64, &str, &str); 52] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -319,6 +319,11 @@ const MIGRATIONS: [(i64, &str, &str); 51] = [
         52,
         "tables version",
         include_str!("../migrations/0052_tables_version.sql"),
+    ),
+    (
+        55,
+        "not a mistake",
+        include_str!("../migrations/0055_not_a_mistake.sql"),
     ),
 ];
 
