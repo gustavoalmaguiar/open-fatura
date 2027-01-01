@@ -139,6 +139,20 @@ async fn nothing_is_written_in_the_tables_of_a_newer_version() {
     let deleted = format!("{:?}", deleted.await);
     assert!(deleted.contains("NewerDatabase"), "{deleted}");
     changes_nothing(&it, &code).await;
+    // What is erased never comes back.
+    let marked = it
+        .issuer
+        .mark_email_mistake(company.id, &company.chefe, other);
+    let erased = it
+        .issuer
+        .erase_sent_address(company.id, &company.chefe, other, true);
+    for (what, error) in [
+        ("mistake", marked.await.err()),
+        ("erase", erased.await.err()),
+    ] {
+        let is_it = matches!(error, Some(IssueError::NewerDatabase));
+        assert!(is_it, "{what}: {error:?}");
+    }
     // Nobody is kept from seeing what this version understands.
     let read = it.issuer.document(company.id, &company.ana, id).await;
     assert!(read.is_ok(), "{read:?}");
@@ -350,4 +364,53 @@ async fn the_number_is_written_as_the_migrations_are() {
     // And nobody else waits for it afterwards.
     let held = "select count(*) from pg_locks where locktype = 'advisory'";
     assert_eq!(it.company.get::<i64>(&mut owner, held).await, 0);
+}
+
+/// What is said is what went wrong, and not that the transaction can't go on.
+#[tokio::test]
+async fn a_number_that_cannot_be_written_says_why() {
+    let it = setup().await;
+    let mut owner = it.server.connect(OWNER).await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let theirs = "create or replace function tables_version() returns bigint language sql immutable as 'select 1::bigint';
+        alter function tables_version() owner to postgres";
+    admin.execute(sqlx::raw_sql(theirs)).await.unwrap();
+    owner.execute("begin").await.unwrap();
+    let error = open_fatura_servidor::migrate(&mut owner).await.unwrap_err();
+    assert!(error.to_string().contains("must be owner"), "{error}");
+}
+
+/// Someone holds the company, and the tables are updated before they let it go.
+#[tokio::test]
+async fn a_series_that_waited_for_an_update_is_not_created() {
+    let it = setup().await;
+    let access = access_of(&it).await;
+    let mut holder = it.server.connect(ADMIN).await;
+    let hold = "begin; select from companies for update";
+    holder.execute(sqlx::raw_sql(hold)).await.unwrap();
+    let wanted = WantedSeries {
+        id: Uuid::now_v7(),
+        kind: "ND",
+        code: "NOVA",
+        validation_code: None,
+        confirms_never_used: true,
+    };
+    let before = how_many(&it, "series").await;
+    let update = async {
+        let mut admin = it.server.connect(ADMIN).await;
+        let waiting = "select exists (select from pg_stat_activity
+            where usename = 'open_fatura_app' and wait_event_type = 'Lock')";
+        while !it.company.get::<bool>(&mut admin, waiting).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        admin.execute(UPDATED).await.unwrap();
+        holder.execute("commit").await.unwrap();
+    };
+    let create = access.create_series(it.company.id, &it.company.chefe, wanted);
+    let (created, ()) = tokio::join!(create, update);
+    assert!(
+        matches!(created, Err(AccessError::NewerDatabase)),
+        "{created:?}"
+    );
+    assert_eq!(how_many(&it, "series").await, before);
 }

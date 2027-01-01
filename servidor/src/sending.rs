@@ -9,7 +9,7 @@ use crate::access::{Session, begin_for};
 use crate::document::sha256;
 use crate::emails::{CannotSend, CustomerEmail};
 use crate::integrity::Problem;
-use crate::issue::{IssueError, Issuer, refuse};
+use crate::issue::{IssueError, Issuer, refuse, refuse_newer};
 use crate::letters::is_hidden;
 use crate::print::{Kind, PrintRequest, PrintingProgram, euros};
 use crate::writing::{finish_writing, writer};
@@ -460,6 +460,7 @@ impl Issuer {
         id: Uuid,
     ) -> Result<SentEmail, IssueError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
+        refuse_newer(&mut tx).await?;
         sqlx::query("select mark_email_mistake($1)")
             .bind(id)
             .execute(&mut *tx)
@@ -478,6 +479,7 @@ impl Issuer {
         before_the_day: bool,
     ) -> Result<SentEmail, IssueError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
+        refuse_newer(&mut tx).await?;
         let day = one_sent(&mut tx, id).await?.map(|it| it.erase_from);
         let erased = sqlx::query("select erase_sent_address($1, $2)")
             .bind(id)

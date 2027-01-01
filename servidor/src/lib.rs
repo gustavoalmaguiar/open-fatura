@@ -367,10 +367,13 @@ pub async fn migrate(connection: &mut PgConnection) -> Result<(), MigrateError> 
         .run(&mut *connection)
         .await?;
     // The same lock as the migrations. Without it, one of a newer version that runs meanwhile fails when it writes its number.
+    // Whoever does all of it in one transaction keeps the others out in another way: this lock ends before they commit.
     connection.lock().await?;
     let written = write_version(connection).await;
-    connection.unlock().await?;
+    let unlocked = connection.unlock().await;
+    // First, because after it fails inside of a transaction nothing else works, and that would be what is said.
     written?;
+    unlocked?;
     similar::add_extension(connection).await;
     Ok(())
 }

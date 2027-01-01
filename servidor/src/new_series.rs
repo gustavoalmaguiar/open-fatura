@@ -2,7 +2,7 @@
 //! A series that an administrator creates in the screen. Whoever runs the installation also can, with a command
 //! (`installing.rs`), and only that one takes the cash accounting scheme and the documents that a copy lost.
 
-use crate::access::{Access, AccessError, Session, begin_for, begin_to_change};
+use crate::access::{Access, AccessError, Session, begin_for, begin_to_change, refuse_newer};
 use crate::installing::{NewSeries, SERIES_KINDS, check_series};
 use crate::mode::CERTIFICATE;
 use crate::problem::{FieldProblem, ProblemCode};
@@ -143,6 +143,8 @@ impl Access {
             let problems = found.into_iter().map(FieldProblem::from);
             return Err(AccessError::Fields(problems.collect()));
         }
+        // The tables may have been updated while this waited.
+        refuse_newer(&mut tx).await?;
         tx.commit().await?;
         Ok(OpenSeries {
             id,

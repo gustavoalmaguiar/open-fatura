@@ -1358,7 +1358,7 @@ pub(crate) async fn begin_to_change(
 }
 
 /// Someone who comes in with an invitation changes the company too. Whoever only changes a password or signs out doesn't ask.
-async fn refuse_newer(tx: &mut PgConnection) -> Result<(), AccessError> {
+pub(crate) async fn refuse_newer(tx: &mut PgConnection) -> Result<(), AccessError> {
     match is_surely_newer(tx).await? {
         true => Err(AccessError::NewerDatabase),
         false => Ok(()),
