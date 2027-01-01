@@ -612,7 +612,7 @@ A pergunta é **"Já usou este código noutro programa, ou antes de repor uma c�
 - **`series_code_taken`:** o código já serviu para esse tipo, numa série aberta ou fechada, ou num documento recuperado. Maiúsculas e minúsculas contam como iguais.
 - **`series_already_open`:** já há uma série aberta para os mesmos documentos, e `value` tem o código dela: "Já há uma série aberta para estes documentos: FORM2026." O ecrã lê a lista outra vez e segue com essa. Acontece se dois administradores a criarem ao mesmo tempo, ou se a página for recarregada a meio. Uma de IVA de caixa ou para documentos recuperados não conta, porque leva outros. Quem quiser mais do que uma usa [o comando](servidor-http.md#experimentar).
 - **`validation_code` vai sempre a `null`.** É o lugar do código que a AT dá quando se comunica uma série, e as de formação não têm um. Outra coisa é recusada, com `only_with_certificate`.
-- **As de IVA de caixa e as de documentos recuperados** criam-se com [o comando](servidor-http.md#experimentar), e não aqui.
+- **As de IVA de caixa** criam-se com [o comando](servidor-http.md#experimentar), e não aqui. As de documentos recuperados ainda não têm comando.
 
 ### Exportar o SAF-T
 
