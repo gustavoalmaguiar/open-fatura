@@ -40,8 +40,9 @@ struct Answers {
 
 const DATABASE: &str =
     "o nome da base de dados onde repôs a cópia: só tem minúsculas sem acentos, algarismos e _";
-const STOPPED: &str = "Uma empresa parada só volta a emitir depois de o produtor do programa relatar o que aconteceu, e \
-                       ainda não há um comando para isso. Guarde a cópia como está e fale com quem produz o programa.";
+const STOPPED: &str = "Uma empresa parada só volta a emitir com o relato assinado por quem produz o programa, com open-fatura \
+                       reopen-company. Esta versão ainda não aceita nenhum. Guarde a cópia como está e fale com quem produz \
+                       o programa.";
 
 /// What the copy doesn't know, for whoever is about to use it.
 const UNKNOWN: &str = "Esta base não sabe o que aconteceu depois da cópia: os documentos emitidos e anulados, os \

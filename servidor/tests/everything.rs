@@ -919,6 +919,17 @@ async fn a_lost_page_of_any_table_is_told() {
             ) order by 1";
         sqlx::query_as(tables).fetch_all(&mut admin).await.unwrap()
     };
+    // Each table was read, or the file says that it wasn't.
+    let every = "select relname::text from pg_class
+        where relnamespace = 'public'::regnamespace and relkind = 'r' order by 1";
+    let mut others: Vec<String> = sqlx::query_scalar(every)
+        .fetch_all(&mut admin)
+        .await
+        .unwrap();
+    others.retain(|it| !tables.iter().any(|(table, _)| table == it));
+    assert!(others.contains(&"customers".to_string()), "{others:?}");
+    let not_seen = Vec::from_iter(whole.not_seen);
+    assert_eq!(not_seen, others);
     for known in [
         "document_lines",
         "document_sheets",

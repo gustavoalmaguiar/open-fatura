@@ -48,13 +48,13 @@ pub struct SeriesInUse {
     pub last_at: Option<String>,
 }
 
-const IN_USE: &str = "select s.kind, s.code, s.last_number,
+pub(crate) const IN_USE: &str = "select s.kind, s.code, s.last_number,
         to_char(s.last_saved_at at time zone c.time_zone, 'YYYY-MM-DD HH24:MI') as last_at
     from series s join companies c on c.id = s.company_id
     where s.company_id = current_company() and s.closed_at is null
     order by s.kind, s.code";
 
-fn in_use(row: &sqlx::postgres::PgRow) -> SeriesInUse {
+pub(crate) fn in_use(row: &sqlx::postgres::PgRow) -> SeriesInUse {
     SeriesInUse {
         kind: row.get("kind"),
         code: row.get("code"),
@@ -104,7 +104,7 @@ async fn count(tx: &mut PgConnection) -> Result<i32, sqlx::Error> {
     .await
 }
 
-async fn set_company(tx: &mut PgConnection, company: Uuid) -> Result<(), sqlx::Error> {
+pub(crate) async fn set_company(tx: &mut PgConnection, company: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("select set_config('open_fatura.company_id', $1, true)")
         .bind(company.to_string())
         .execute(tx)

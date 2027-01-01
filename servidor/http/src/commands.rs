@@ -6,10 +6,11 @@
 use crate::config::{Around, Database, Origin};
 use crate::databases::{self, Alone, Installation};
 use crate::listed;
+use crate::producer;
 use crate::services::{COMMON, has_copy, owner, owner_of_any, refused_owner};
 use open_fatura_servidor::{
     AccessError, COMPANY_KINDS, Code, CompanyDetails, CompanyPeople, Created, Failure,
-    FieldProblem, NewSeries, Person, ProblemCode, Role, SERIES_KINDS, SeriesError,
+    FieldProblem, NewSeries, Person, ProblemCode, ReportKeys, Role, SERIES_KINDS, SeriesError,
     check_administrator, check_company, check_kind, check_series, create_company_once,
     create_series, expire_password, invite_administrator, is_hidden, is_likely_company,
     is_odd_kind, open_failures, reset_access, restorations,
@@ -25,6 +26,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 mod describe;
+mod reopen;
 mod restore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +39,7 @@ pub enum Command {
     UseRestoredCopy,
     ListCompanies,
     DescribeStoppedCompany,
+    ReopenCompany,
 }
 
 impl Command {
@@ -50,6 +53,7 @@ impl Command {
             "use-restored-copy" => Self::UseRestoredCopy,
             "list-companies" => Self::ListCompanies,
             "describe-stopped-company" => Self::DescribeStoppedCompany,
+            "reopen-company" => Self::ReopenCompany,
             _ => return None,
         })
     }
@@ -63,7 +67,8 @@ impl Command {
             Self::CreateSeries
             | Self::ExpirePassword
             | Self::ListCompanies
-            | Self::DescribeStoppedCompany => false,
+            | Self::DescribeStoppedCompany
+            | Self::ReopenCompany => false,
         }
     }
 
@@ -143,6 +148,8 @@ pub(crate) struct Terminal<'a> {
     pub companies: Option<PathBuf>,
     /// The folder with the public keys.
     pub keys: Option<PathBuf>,
+    /// The ones of whoever makes the program, for the reports.
+    pub reports: ReportKeys,
 }
 
 const NOTHING_DONE: &str = "Nada foi feito.";
@@ -163,6 +170,7 @@ pub(crate) async fn run(
         origin: around.origin,
         companies: around.companies,
         keys: around.keys,
+        reports: producer::report_keys()?,
     };
     terminal.can_do(command, &options)?;
     // Before any question. Without a connection, the command says why better than this.
@@ -605,6 +613,7 @@ impl Terminal<'_> {
             Command::DescribeStoppedCompany => {
                 self.describe_stopped_company(options, database).await
             }
+            Command::ReopenCompany => self.reopen_company(options, database).await,
         }
     }
 
@@ -1630,6 +1639,7 @@ mod tests {
             origin: None,
             companies: None,
             keys: None,
+            reports: ReportKeys::default(),
         };
         let given = Given {
             done: "Está feito.",
@@ -1662,6 +1672,7 @@ mod tests {
                 origin: None,
                 companies: None,
                 keys: None,
+                reports: ReportKeys::default(),
             };
             let given = Given {
                 done: "Está feito.",

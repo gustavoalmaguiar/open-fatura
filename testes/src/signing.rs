@@ -17,9 +17,9 @@ use std::thread;
 const KEY_BITS: usize = 1024;
 /// What tells the keys made here from any other: the public exponent, which the public half also has. The
 /// server only takes them with the made-up producer.
-const TEST_EXPONENT: u64 = 257;
+pub(crate) const TEST_EXPONENT: u64 = 257;
 
-type Failed = &'static str;
+pub type Failed = &'static str;
 
 /// Signs with a key that is made when it starts, and that ends with it.
 pub struct Signer {

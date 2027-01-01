@@ -218,7 +218,7 @@ O programa dá-o em [`getInstallation`](contrato.md#com-quem-falar). A resposta 
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe. Se parou depois de criar a base de dados, com ou sem tabelas, acaba essa. Se houver uma base que não se consegue ler, não cria nenhuma empresa, porque ela pode já ter esse NIF. Se o que se perdeu foi o código, `invite-administrator`, com o mesmo código de utilizador, dá outro, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
 
-**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, ou se a empresa a descrever não está parada, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código, escrever no ecrã ou juntar a empresa ao ficheiro de `OPEN_FATURA_COMPANIES`. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`. O `try-update` acaba ainda com `5` se a versão [não se deve instalar](#experimentar-uma-versão).
+**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, ou se a empresa a descrever não está parada, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código, escrever no ecrã ou juntar a empresa ao ficheiro de `OPEN_FATURA_COMPANIES`. No `reopen-company`, `4` quer dizer que a empresa continua parada, ou que não se conseguiu ver. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`. O `try-update` acaba ainda com `5` se a versão [não se deve instalar](#experimentar-uma-versão).
 
 **Sem ninguém a responder**, as respostas vão num ficheiro JSON e o código fica noutro, que o comando cria e só o dono lê:
 
@@ -270,14 +270,51 @@ Quem produz o programa tem de dizer o que aconteceu, e não vê a tua base de da
 | De cada série: o tipo e o código com que foi criada, se está fechada, o último número, quantos documentos tem e a última assinatura, se a chave a confere com o que lá está. Se não, diz em vez dela que não confere, que falta a chave ou que o documento não se consegue ler | `series` |
 | Se cada chave pública é a que a base de dados conhece, e quando se repôs uma cópia | `keys`, `restorations` |
 | O que não se conseguiu ler, por exemplo num disco estragado: as tabelas, e as partes da conferência que não chegaram ao fim. Se houver alguma coisa aqui, a conferência não está completa | `unread` |
+| As tabelas que ninguém viu, porque a conta que confere os documentos não as pode ler, como a dos clientes | `not_seen` |
+| Se houver tabelas que não são do programa, só quantas dessas não se leram ou não se viram. O nome delas não vai | `other_tables` |
 
 - **Não é o relato técnico que a lei pede.** Esse é quem produz o programa que o faz, e o ficheiro serve para ele o poder fazer. A empresa continua parada, e o ecrã diz o que há [entretanto](#sem-ninguém-pedir).
 - **Não leva nada dos clientes,** nem valores, artigos, motivos ou nomes de pessoas. Também não leva o nome da empresa.
 - **Só sai o que o programa escreve.** Um texto que não seja uma frase da verificação, ou um código que não seja aquele com que a série foi criada, vai a `null`. De um texto, ficam os números dos documentos que ele nomeia.
 - **O NIF de quem trabalha em nome individual é um dado dessa pessoa.** Entrega o ficheiro só a quem mantém o programa, por um meio em que confies, e guarda-o com a cópia da base de dados. **Nunca o ponhas num issue,** nem noutro sítio público.
 - **Uma assinatura que não confere não diz de quem é a culpa.** Pode ser desse documento, do anterior, cuja assinatura entra na dele, ou da chave que está na pasta.
+- **"Completa" só fala do que essa conta vê.** Uma tabela de `not_seen` também se pode ter estragado, e a descrição não o sabe.
+- **Uma tabela em `unread` pode estar boa,** e o estrago ser só de um índice dela. Vê-se numa cópia, com `reindex table <tabela>`: se depois disso a tabela se ler, era o índice.
 - **Só vem a primeira diferença de cada série,** como na verificação diária. Pode haver outras depois dela.
 - **Se as tabelas forem mais novas do que este programa,** ou um documento tiver campos que ele não conhece, uma versão mais nova escreveu nesta base de dados. O ecrã di-lo, e pede que se corra o comando com essa versão: o que esta dá por alterado pode estar certo.
+
+### Reabrir uma empresa parada
+
+`reopen-company` deixa a empresa voltar a emitir, com o relato que quem produz o programa assinou. **Por agora recusa todos os relatos:** esta versão ainda não tem a chave de quem os assina, e di-lo antes de perguntar o que quer que seja.
+
+Por esta ordem:
+
+1. Guarda uma cópia da base de dados como está.
+2. Corre o [`describe-stopped-company`](#descrever-uma-empresa-parada) e envia o ficheiro a quem produz o programa.
+3. Espera pelo relato assinado. Entretanto, a empresa tem [outros meios de faturar](#sem-ninguém-pedir).
+4. Corre o `reopen-company` com esse relato.
+5. Cria séries novas, com o `create-series`, e diz à empresa que já pode emitir.
+
+Pergunta a empresa, o ficheiro com o relato e quem o está a fazer, mostra o que o relato diz e pede confirmação. Precisa de `OPEN_FATURA_KEYS`. Com `--from`, as respostas são `company`, `report` e `done_by`.
+
+| Confere | Se não for assim |
+|---|---|
+| Que o relato foi assinado por quem produz o programa, e que é desta empresa | Nada muda |
+| Que responde a todas as paragens por resolver, e só a elas | Nada muda |
+| Que `series` e `restorations` ainda são o que está na [descrição](#descrever-uma-empresa-parada) a que ele responde | Nada muda. Descreve-a outra vez |
+| Todos os documentos, como na verificação diária | Nada muda enquanto houver uma diferença, ou uma parte que não se consiga conferir |
+
+Se estiver tudo certo, guarda o relato em `failure_reports`, fecha as paragens com ele e encerra todas as séries em uso. Acontece tudo, ou nada.
+
+- **As séries antigas não voltam a abrir.** Cria outras com `create-series`. O Despacho n.º 8632/2014 manda-o fazer depois de um erro do programa, ao repor uma cópia (2.5.1). Fazê-lo também aqui, onde não se repõe nenhuma, é a leitura mais estrita.
+- **O que é da lei e o que é nosso.** A lei impede a "continuação da utilização do sistema" até o produtor "produzir relato técnico" ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)). Lemos que chega parar a emissão e as anulações, e que os documentos se podem continuar a ver. Também lemos que se retoma com o relato feito, sem esperar por uma resposta da AT, e isso falta [ela confirmar](duvidas-at.md) (4.10). A assinatura do relato e conferir tudo outra vez são escolhas nossas.
+- **Se a resposta se perder,** corre-o outra vez. Se já estiver feito, di-lo e acaba com `3`.
+- **Se a empresa tiver parado também por outra diferença,** continua parada. O comando di-lo e acaba com `4`, mesmo que o relato tenha ficado guardado.
+- **Enquanto confere, ninguém emite nessa empresa.** Quem lê documentos ou escreve rascunhos não espera. Quem convida ou muda pessoas, ou muda os dados da empresa, como o email, pode ter de esperar, ou de tentar outra vez. Com 100 mil documentos, levou 11 segundos a 30 de dezembro de 2026, num MacBook com M5 Pro ocupado (carga entre 15 e 24). Se a ligação cair, ou se passar de 30 minutos, larga tudo e a empresa fica parada como estava.
+- **Um segundo relato sobre as mesmas paragens** junta-se ao primeiro. Não fecha nem abre nada.
+- **O relato que se envia à AT não vai no ficheiro.** O que se assina diz o número que a AT lhe deu, o SHA-256 dele e a causa. Cada empresa tem a sua assinatura, para nenhuma base de dados guardar o NIF de outra.
+- **O programa não guarda o relato inteiro,** só o que se assinou. Pede uma cópia do relato a quem produz o programa e guarda-a com a da base de dados. O SHA-256 mostra se é o mesmo que se enviou.
+- **Quem faz o relato é o produtor,** [e quem instala não o pode fazer por ele](#sem-ninguém-pedir). As chaves que o conferem vêm com o programa, e não há nenhuma variável para elas.
 
 ### Outra empresa
 
@@ -583,7 +620,7 @@ As bases de dados mudam com o programa, e só num sentido: uma versão antiga n�
 
 Quem estava a meio de um rascunho continua nele, e as sessões também continuam.
 
-**Não voltes a arrancar a versão antiga, nem por um instante.** Se a nova já tiver emitido um documento, a antiga lê-o como se alguém o tivesse alterado, e **pára a empresa**. Voltar à nova não a solta, e [ainda não há maneira de a reabrir](#o-que-falta-ligar). Quando o passo 6 estiver certo, apaga só o programa dela, `target/servidor/open-fatura`, na pasta antiga. **Não apagues a pasta toda:** se seguiste este guia, o programa que assina está a correr a partir dela.
+**Não voltes a arrancar a versão antiga, nem por um instante.** Se a nova já tiver emitido um documento, as versões de antes [desta proteção](#o-que-isto-não-resolve) leem-no como se alguém o tivesse alterado, e **param a empresa**; as outras só não a abrem. Voltar à nova não solta uma empresa que já parou, e o [`reopen-company`](#reabrir-uma-empresa-parada) ainda não aceita relatos. Quando o passo 6 estiver certo, apaga só o programa dela, `target/servidor/open-fatura`, na pasta antiga. **Não apagues a pasta toda:** se seguiste este guia, o programa que assina está a correr a partir dela.
 
 **Se já a arrancaste por engano,** pára-a, arranca a nova e corre `open-fatura list-companies`. Se aparecer uma empresa `PARADA`, segue o que se diz em [Sem ninguém pedir](#sem-ninguém-pedir), em "Se uma empresa parar". Se não aparecer nenhuma, não aconteceu nada.
 
@@ -642,7 +679,7 @@ Conferir demora cerca de 13 segundos por cada 100 mil documentos, numa máquina 
 
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
-**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa, com o que o [`describe-stopped-company`](#descrever-uma-empresa-parada) escreve. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O relato envia-se à AT, pelo e-Balcão ([dúvida 4.5](duvidas-at.md)). O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
+**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa, com o que o [`describe-stopped-company`](#descrever-uma-empresa-parada) escreve. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O relato envia-se à AT, pelo e-Balcão ([dúvida 4.5](duvidas-at.md)). O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). O comando para [a voltar a abrir](#reabrir-uma-empresa-parada) já existe, mas ainda não aceita nenhum relato. Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
 
 **Depois da certificação, uma empresa parada continua a ter de passar faturas.** Pode passá-las no Portal das Finanças ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 4.º-A, n.º 1) ou em impressos de uma tipografia autorizada, que depois se recuperam para o programa (artigo 4.º, n.º 4; [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.4). Lemos que os dois servem durante a paragem ([dúvida 4.10](duvidas-at.md)). O programa di-lo a quem tenta emitir, mas nessa altura é tarde para os preparar. Por isso, garante antes que cada empresa:
 
@@ -1207,7 +1244,4 @@ Todos os pedidos estão ligados. Falta ainda:
 - avisar do mês também quando a descrição tem o número de um contrato ou de uma proposta. "Contrato n.º 11/2026 - dezembro", repetido em janeiro, não dá aviso nenhum;
 - experimentar os ecrãs com um gestor de palavras-passe a sério, com duas empresas onde a mesma pessoa tem o mesmo nome. Todas ficam no mesmo endereço, e ele pode propor numa a palavra-passe da outra. Se o fizer, juntar o NIF ao nome no campo que ele guarda não chega: ao entrar, devolvia os dois juntos, e o servidor só espera o nome;
 - recuperar para o programa as faturas passadas em impressos enquanto ele não podia emitir (Despacho, 2.4);
-- voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)), e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
-  - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
-  - um comando que confira essa assinatura e guarde, com a falha fechada, quem a fechou e o relato. O lugar já existe, em [`failure_reports`](base-de-dados.md#tabelas), mas ainda nada lá escreve;
-  - conferir a empresa inteira e fechar as falhas na mesma transação, para nada mudar entre uma coisa e a outra.
+- a chave de quem assina os relatos, sem a qual nenhuma empresa parada [volta a abrir](#reabrir-uma-empresa-parada). A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)).

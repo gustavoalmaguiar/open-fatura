@@ -29,7 +29,9 @@ mod receipt;
 mod received;
 mod records;
 mod recover;
+mod reopen;
 mod replace;
+mod report;
 mod restored;
 mod rows;
 mod saft;
@@ -50,8 +52,8 @@ pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
 pub use company_lines::CompanyLines;
 pub use describe::{
-    Check, ClosedFailure, Description, Finding, KeyState, NamedDocument, OpenFailure, Restoration,
-    Said, SeriesState, SignatureState, last_migration, without_names,
+    Check, ClosedFailure, Description, Finding, KeyState, NamedDocument, OpenFailure, OtherTables,
+    Restoration, Said, SeriesState, SignatureState, last_migration, without_names,
 };
 pub use document::{
     Document, DocumentLine, DocumentTax, DocumentWithholding, Issued, LineAmounts, Settled,
@@ -99,10 +101,15 @@ pub use records::{
     CustomerContent, Found, ProductContent, RecordError, SavedCustomer, SavedProduct, known_name,
 };
 pub use recover::{Original, OriginalError, RecoverRequest};
+pub use reopen::{ReopenError, Reopened, reopen};
 pub use replace::{
     CustomerOnPaper, EarlierNote, IssueReplacement, NewNote, ReplacementCheck, ReplacementContent,
     ReplacementError, ReplacementLine, ReplacementNote, ReplacementWarning, ReturnedUnits,
     ShownReplacement,
+};
+pub use report::{
+    Cause, NotAReportKey, ProvedStatement, ReportKeys, STATEMENT_FORMAT, SignedStatement,
+    StatedSeries, Statement, StatementError,
 };
 pub use restored::{
     Restored, RestoredCopy, SeriesInUse, is_same_database, knows_itself, migrate_copy,
@@ -337,6 +344,14 @@ async fn tables_version(connection: &mut PgConnection) -> Result<Option<i64>, sq
     sqlx::query_scalar("select tables_version()")
         .fetch_one(connection)
         .await
+}
+
+/// The tables that this program makes, by name. Whoever looks after a database can have others there.
+pub(crate) fn own_tables() -> impl Iterator<Item = &'static str> {
+    let made = MIGRATIONS.into_iter().flat_map(|(_, _, sql)| sql.lines());
+    let made = made.filter_map(|line| line.strip_prefix("create table ")?.split(' ').next());
+    // The one of `migrate`.
+    made.chain(["_sqlx_migrations"])
 }
 
 pub(crate) const fn last_known_migration() -> i64 {

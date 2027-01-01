@@ -8,8 +8,10 @@ use crate::commands::{Command as Name, Ending, Options, Terminal, name_of_kind};
 use crate::config::Database;
 use crate::databases::{can_create, names, update_all};
 use crate::services::Patience;
+use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
-    Access, AccessError, COMPANY_KINDS, Code as OneTime, SessionLimits, is_migrated, list_companies,
+    Access, AccessError, COMPANY_KINDS, Code as OneTime, ReportKeys, SessionLimits, is_migrated,
+    list_companies,
 };
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor};
@@ -21,6 +23,8 @@ struct Desk {
     postgres: common::Server,
     owner: PgConnection,
     access: Access,
+    /// None, as in the program.
+    reports: ReportKeys,
 }
 
 impl Desk {
@@ -31,6 +35,7 @@ impl Desk {
             owner: postgres.connect(OWNER).await,
             access: Access::new(pool, SessionLimits::default()).await.unwrap(),
             postgres,
+            reports: ReportKeys::default(),
         }
     }
 
@@ -72,6 +77,7 @@ impl Desk {
             origin: Origin::parse("https://faturas.exemplo.pt").ok(),
             companies: Some(self.list()),
             keys: Some(self.keys()).filter(|it| it.exists()),
+            reports: self.reports.clone(),
         };
         terminal.run(command, &options, &self.database()).await
     }
@@ -338,6 +344,7 @@ async fn two_commands_at_once_create_a_company_once() {
             origin: Origin::parse("https://faturas.exemplo.pt").ok(),
             companies: None,
             keys: None,
+            reports: ReportKeys::default(),
         };
         let options = Options::parse(Name::CreateCompany, &[]).unwrap();
         let result = terminal.run(Name::CreateCompany, &options, &database).await;
@@ -846,6 +853,7 @@ fn a_code_is_only_shown_in_a_terminal() {
             origin: None,
             companies: None,
             keys: None,
+            reports: ReportKeys::default(),
         };
         terminal.can_do(command, &Options::parse(command, options).unwrap())
     };
@@ -1305,6 +1313,7 @@ async fn a_company_that_was_not_written_down_says_so() {
         origin: None,
         companies: Some(desk.list()),
         keys: None,
+        reports: ReportKeys::default(),
     };
     let options = Options::parse(Name::CreateCompany, &[]).unwrap();
     let result = terminal
@@ -1360,4 +1369,172 @@ async fn no_company_is_created_while_one_is_missing() {
         .await
         .0
         .unwrap();
+}
+
+/// What whoever makes the program writes, from the description that the command gives.
+async fn described(desk: &mut Desk, file: &str) -> Value {
+    let answers = format!("599999993\n{file}\n");
+    let (result, _) = desk.run(Name::DescribeStoppedCompany, &[], &answers).await;
+    result.unwrap();
+    let described: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    let series = described["series"].as_array().unwrap().iter().map(|it| {
+        json!({"id": it["id"], "last_number": it["last_number"], "last_signature": it["last_signature"]})
+    });
+    json!({
+        "format": 1, "company": described["company"], "nif": described["nif"],
+        "failures": [described["open"][0]["id"]], "series": series.collect::<Vec<_>>(), "restorations": 0,
+        "program": described["program"], "cause": "mistake_of_the_program", "sent_as": "1-2026",
+        "report_hash": "0".repeat(64),
+    })
+}
+
+/// A stopped company, from the description of the program to the first series that comes after.
+#[tokio::test]
+async fn a_signed_report_opens_a_stopped_company() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let folder = Folder::new(&[("other", "")]);
+    let file = |name: &str| folder.0.join(name).to_str().unwrap().to_string();
+    let signing = common::Signing::start(&desk.postgres);
+    fs::create_dir(desk.keys()).unwrap();
+    fs::copy(signing.keys().join("1.txt"), desk.keys().join("1.txt")).unwrap();
+    let series = "599999993\nFT\nA\n\nsim\n";
+    let (result, said) = desk.run(Name::CreateSeries, &[], series).await;
+    assert_eq!(result, Ok(Ending::Done), "{said}");
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    let stop = "insert into integrity_failures (company_id, problem)
+        select id, 'FT A/1: its sheet isn''t the one that was issued' from companies";
+    admin.execute(stop).await.unwrap();
+    let statement = described(&mut desk, &file("description")).await;
+    let signer = open_fatura_testes::ReportSigner::new().unwrap();
+    let write = |name: &str, statements: &[&Value]| {
+        let statements: Vec<_> = statements
+            .iter()
+            .map(|it| {
+                let text = it.to_string();
+                let signature = Base64::encode_string(&signer.sign(&text).unwrap());
+                json!({"statement": text, "signature": signature})
+            })
+            .collect();
+        let text = json!({"format": 1, "statements": statements}).to_string();
+        fs::write(file(name), text).unwrap();
+    };
+    let mut other = statement.clone();
+    other["company"] = json!(Uuid::now_v7());
+    other["nif"] = json!(OTHER_NIF);
+    let mut unknown = statement.clone();
+    unknown["format"] = json!(2);
+    let mut wrong = statement.clone();
+    wrong["series"] = json!([]);
+    write("report", &[&other, &statement]);
+    write("other", &[&other]);
+    write("unknown", &[&unknown]);
+    write("wrong", &[&wrong]);
+    let changed = fs::read_to_string(file("report")).unwrap();
+    fs::write(file("changed"), changed.replace("1-2026", "9-2026")).unwrap();
+    let answers = |name: &str| format!("599999993\n{}\nQuem instala\nsim\n", file(name));
+
+    // The program has no key yet, and says it before any question.
+    desk.reports = crate::producer::report_keys().unwrap();
+    let (result, said) = desk.run(Name::ReopenCompany, &[], "").await;
+    let reason = result.unwrap_err();
+    assert!(reason.contains("ainda não aceita relatos"), "{reason}");
+    assert!(said.is_empty(), "{said}");
+
+    desk.reports = ReportKeys::made_up(&[&signer.public_key().unwrap()]).unwrap();
+    for (name, expected) in [
+        ("other", "não é desta empresa"),
+        ("changed", "não está assinado por quem produz o programa"),
+        ("unknown", "não sabe ler o relato"),
+        ("wrong", "já não está como o relato diz"),
+    ] {
+        let (result, _) = desk.run(Name::ReopenCompany, &[], &answers(name)).await;
+        let reason = result.unwrap_err();
+        assert!(reason.contains(expected), "{reason}");
+        assert!(reason.contains("Nada foi feito."), "{reason}");
+    }
+    // Someone changed the name of the series, which is one of the things that the check finds.
+    let change = "set session_replication_role = replica; update series set code = 'Z'";
+    admin.execute(sqlx::raw_sql(change)).await.unwrap();
+    let (result, _) = desk.run(Name::ReopenCompany, &[], &answers("report")).await;
+    let reason = result.unwrap_err();
+    for told in [
+        "Ainda há diferenças",
+        "Corra outra vez open-fatura describe-stopped-company",
+    ] {
+        assert!(reason.contains(told), "{reason}");
+    }
+    let back = "update series set code = 'A'; set session_replication_role = origin";
+    admin.execute(sqlx::raw_sql(back)).await.unwrap();
+    let no = answers("report").replace("\nsim\n", "\nnão\n");
+    let (result, _) = desk.run(Name::ReopenCompany, &[], &no).await;
+    assert_eq!(result, Err("Nada foi feito.".into()));
+
+    let (result, said) = desk.run(Name::ReopenCompany, &[], &answers("report")).await;
+    assert_eq!(result, Ok(Ending::Done), "{said}");
+    for told in [
+        "Paragens por resolver: 1. O relato responde a 1.",
+        "o programa enganou-se, e nenhum documento mudou",
+        "Número do envio à AT: 1-2026",
+        "FT A: último número 0",
+        "já pode voltar a emitir, em séries novas",
+        "open-fatura create-series",
+        "com números novos, e que as faturas antigas continuam a valer",
+    ] {
+        assert!(said.contains(told), "{told} in {said}");
+    }
+    let (result, _) = desk.run(Name::ReopenCompany, &[], &answers("report")).await;
+    assert!(already(result).contains("já está guardado"));
+    // One about something that this company never had. It isn't stopped, so nobody says that it is.
+    let mut strange = statement.clone();
+    strange["failures"] = json!([Uuid::now_v7()]);
+    write("strange", &[&strange]);
+    let (result, said) = desk
+        .run(Name::ReopenCompany, &[], &answers("strange"))
+        .await;
+    let reason = result.unwrap_err();
+    assert!(reason.contains("A empresa não está parada"), "{reason}");
+    assert!(!reason.contains("continua parada"), "{reason}");
+    assert!(said.contains("Paragens por resolver: 0."), "{said}");
+    assert!(!said.contains("que se encerram"), "{said}");
+    let series = "599999993\nFT\nC\n\nsim\n";
+    let (result, said) = desk.run(Name::CreateSeries, &[], series).await;
+    assert_eq!(result, Ok(Ending::Done), "{said}");
+
+    // The daily check finds something else while this one is being closed.
+    admin.execute(stop).await.unwrap();
+    write(
+        "again",
+        &[&described(&mut desk, &file("description again")).await],
+    );
+    let meanwhile = "create function meanwhile() returns trigger language plpgsql as $$ begin
+            insert into integrity_failures (company_id, problem) values (new.company_id, 'FT A/1: it is there twice');
+            return null; end $$;
+        create trigger meanwhile after insert on failure_reports for each row execute function meanwhile()";
+    admin.execute(sqlx::raw_sql(meanwhile)).await.unwrap();
+    let (result, _) = desk.run(Name::ReopenCompany, &[], &answers("again")).await;
+    let reason = done_but(result);
+    assert!(reason.contains("CONTINUA PARADA"), "{reason}");
+    assert!(reason.contains("encerraram-se estas séries"), "{reason}");
+    assert!(!reason.contains("já pode voltar a emitir"), "{reason}");
+
+    // Another report about the first ones, which are already closed. The company is stopped for something else.
+    let mut more = statement.clone();
+    more["sent_as"] = json!("2-2026");
+    write("more", &[&more]);
+    let (result, said) = desk.run(Name::ReopenCompany, &[], &answers("more")).await;
+    let expected = "Paragens por resolver: 1. O relato não responde a nenhuma por resolver";
+    assert!(said.contains(expected), "{said}");
+    let reason = done_but(result);
+    assert!(reason.contains("já estavam resolvidas"), "{reason}");
+    assert!(reason.contains("CONTINUA PARADA"), "{reason}");
+}
+
+/// Whoever adds one has to have made it for this. None of the tests can be there.
+#[test]
+fn the_program_takes_no_report_yet() {
+    assert!(crate::producer::report_keys().unwrap().is_empty());
+    let made_up = open_fatura_testes::ReportSigner::new().unwrap();
+    let made_up = made_up.public_key().unwrap();
+    assert!(ReportKeys::new(&[&made_up]).is_err());
 }

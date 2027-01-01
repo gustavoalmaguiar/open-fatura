@@ -5,7 +5,7 @@
 //! have our name.
 
 use crate::log;
-use open_fatura_servidor::{Keys, Producer};
+use open_fatura_servidor::{Keys, Producer, ReportKeys};
 use std::collections::BTreeSet;
 
 /// It can only be in a program for its own developers to try, and nothing else compiles. It isn't a
@@ -42,6 +42,17 @@ pub(crate) fn producer() -> Producer {
         city: "Lisboa".into(),
         postal_code: "1000-001".into(),
     }
+}
+
+/// The public keys of whoever makes the program, in PEM, only for the reports that let a stopped company issue again. They are
+/// here and not in the configuration, because whoever installs the program can't write the report (Decreto-Lei n.º 28/2019,
+/// article 11(2)(c)). There is none yet, and then no report is taken.
+const REPORT_KEYS: [&str; 0] = [];
+
+/// It doesn't start with one of the tests.
+pub(crate) fn report_keys() -> Result<ReportKeys, String> {
+    let keys = ReportKeys::new(&REPORT_KEYS);
+    keys.map_err(|_| "Uma das chaves dos relatos desta versão do programa não serve.".into())
 }
 
 /// Whether the documents are of a version with a made-up producer and this one isn't, or the other way around.

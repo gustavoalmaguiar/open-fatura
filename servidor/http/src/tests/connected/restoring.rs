@@ -116,6 +116,7 @@ impl Machine {
             origin: None,
             companies: Some(self.list.clone()),
             keys: Some(self.server.place.outside.keys.clone()),
+            reports: open_fatura_servidor::ReportKeys::default(),
         };
         let result = terminal
             .run(Name::UseRestoredCopy, &options, database)
@@ -585,6 +586,7 @@ async fn a_new_series_after_a_copy_asks_about_its_code() {
             origin: None,
             companies: None,
             keys: None,
+            reports: open_fatura_servidor::ReportKeys::default(),
         };
         let result = terminal.run(Name::CreateSeries, &options, database).await;
         (result, String::from_utf8(output).unwrap())
