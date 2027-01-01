@@ -507,9 +507,19 @@ requests! {
     ListProducts: Get "/app/companies/{company}/products" {
         effect: Reads,
         needs_revision: false,
-        query: Search,
+        query: ListProducts,
         body: (),
         answer: [200] Found<ListedProduct>,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
+    }
+    /// It isn't part of the list, because it reads the sales of all of them, and a new line asks for the list with each
+    /// letter. If the list only has what looks like the search, these are the numbers of what looks like it.
+    CountProducts: Get "/app/companies/{company}/products-by-vat" {
+        effect: Reads,
+        needs_revision: false,
+        query: CountProducts,
+        body: (),
+        answer: [200] ProductCounts,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     GetProduct: Get "/app/companies/{company}/products/{id}" {

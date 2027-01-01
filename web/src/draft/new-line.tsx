@@ -50,7 +50,7 @@ export function NewLine(props: Props) {
   const [found] = useLoaded(
     isInline || query !== '' ? `products ${query}` : null,
     async () => {
-      const answer = await ask((entry) => requests.listProducts(entry, company, { q: query || null, after: null, limit: query ? 20 : 5 }))
+      const answer = await ask((entry) => requests.listProducts(entry, company, { q: query || null, vat_category: null, after: null, limit: query ? 20 : 5 }))
       return answer.ok ? { ok: true, body: { ...answer.body, of: query } } : answer
     },
     true,

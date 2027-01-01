@@ -1483,6 +1483,35 @@ impl Setup {
             .await
     }
 
+    /// The price and the VAT of a product follow the same rules as a proposal. So if only this customer ever bought it,
+    /// and its record says nothing, they are the ones of their last sale.
+    pub async fn product_agrees_with_last_sale(&self, customer: Uuid) {
+        let product = self.company.product;
+        let mut admin = self.server.connect(ADMIN).await;
+        let begin = self.company.begin();
+        let empty = "set local session_replication_role = replica;
+            update products set usual_price = null, usual_vat_category = null, usual_exemption_code = null";
+        admin.execute(AssertSqlSafe(begin)).await.unwrap();
+        admin.execute(empty).await.unwrap();
+        // The reasons that are about who buys are the only difference, so here nobody says which ones they are.
+        let both = format!(
+            "select format('%s %s, %s %s', v.vat_category, v.sold_on, trim_scale(p.unit_price), p.sold_on),
+                 format('%s %s, %s %s', sv.vat_category, sv.document_date, trim_scale(sp.unit_price),
+                     sp.document_date)
+             from products r
+                 join vat_of_products(array['{product}'::uuid], '{{}}') v on v.product_id = r.id
+                 join price_of_products(array['{product}'::uuid]) p on p.product_id = r.id
+                 left join last_sale(r.id, '{customer}', false, '{{}}') sv on true
+                 left join last_sale(r.id, '{customer}', true, '{{}}') sp on sp.unit = r.unit"
+        );
+        let (now, last): (String, String) = sqlx::query_as(AssertSqlSafe(both))
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        admin.execute("rollback").await.unwrap();
+        assert_eq!(now, last);
+    }
+
     /// Changes rows as someone with full access to the server would, without the protections.
     pub async fn tamper(&self, sql: &str) {
         let mut admin = self.server.connect(ADMIN).await;

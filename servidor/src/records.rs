@@ -2,12 +2,13 @@
 //! The records of customers and products. The first document locks part of each one (Despacho n.º
 //! 8632/2014, 3.3.3 to 3.3.5), and the database is what keeps it.
 
-use crate::access::{Session, begin_for};
+use crate::access::{Session, set_session};
 use crate::draft::{DraftCustomer, DraftProduct};
-use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
+use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer, begin_as};
 use crate::letters::{has_unseen, missing_letters};
 use crate::list::LONGEST_PAGE;
 use crate::problem::{FieldProblem, ProblemCode, check_letters, storable, text_in, text_problem};
+use crate::product_terms::{CurrentPrice, CurrentVat, count_vat, fill_terms, products_with};
 use crate::proposal::UsualTerms;
 use crate::saft::is_generated;
 use crate::similar::{self, MOST_SIMILAR, Mistaken, finds_mistakes};
@@ -15,9 +16,9 @@ use crate::writing::{begin_to_write, finish_writing};
 use open_fatura_motor::{TaxRegion, is_likely_nif};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
-use sqlx::AssertSqlSafe;
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
+use sqlx::{AssertSqlSafe, PgPool, Postgres, Transaction};
 use std::{error, fmt};
 use uuid::Uuid;
 
@@ -114,6 +115,12 @@ pub struct SavedProduct {
     pub content: ProductContent,
     /// The usual price that went away because it was for another unit. `None` once there is another price.
     pub dropped_price: Option<String>,
+    /// What it costs now, from the record or from the last sale. `None` if nobody knows.
+    #[serde(default, skip_deserializing)]
+    pub price: Option<CurrentPrice>,
+    /// The same for the VAT.
+    #[serde(default, skip_deserializing)]
+    pub vat: Option<CurrentVat>,
 }
 
 /// Why a customer or a product wasn't saved.
@@ -203,6 +210,20 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
     /// Whether a document already locked a field, and the new content leaves it as it is.
     fn keeps(&self, content: &Self::Content, field: &str) -> bool;
 
+    /// Fills in what isn't in the table.
+    async fn fill(_: &mut PgConnection, _: &mut [Self]) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+
+    /// Which of these have this VAT, in the same order. Only products have one.
+    async fn with_vat(
+        _: &mut PgConnection,
+        ids: Vec<Uuid>,
+        _: Option<&str>,
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        Ok(ids)
+    }
+
     /// Nobody else changes it until the end of the transaction.
     async fn lock(tx: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
         // Safe, because it's written here.
@@ -221,9 +242,13 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
             Self::JSON,
             Self::TABLE
         ));
-        let record: Option<Json<Self>> =
-            sqlx::query_scalar(read).bind(id).fetch_optional(tx).await?;
-        Ok(record.map(|Json(record)| record))
+        let record: Option<Json<Self>> = sqlx::query_scalar(read)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let mut record = record.map(|Json(record)| record);
+        Self::fill(tx, record.as_mut_slice()).await?;
+        Ok(record)
     }
 }
 
@@ -337,6 +362,18 @@ impl Record for SavedProduct {
                     'usual', jsonb_build_object('unit_price', usual_price::text,
                         'vat_category', usual_vat_category,
                         'exemption_code', usual_exemption_code)))";
+
+    async fn fill(tx: &mut PgConnection, products: &mut [Self]) -> Result<(), sqlx::Error> {
+        fill_terms(tx, products).await
+    }
+
+    async fn with_vat(
+        tx: &mut PgConnection,
+        ids: Vec<Uuid>,
+        vat: Option<&str>,
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        products_with(tx, ids, vat).await
+    }
 
     fn id(&self) -> Uuid {
         self.id
@@ -534,6 +571,9 @@ const LONGEST_SEARCH: usize = 300;
 /// one has all the words that are left, in the order they were written.
 const MOST_WORDS: usize = 8;
 
+/// How many products are asked for their VAT at first, to fill in a page with only one of them.
+const FIRST_LOOK: usize = 250;
+
 /// A pattern for each word, or nothing if there are none. Whatever is special in a pattern counts as it is.
 fn patterns(search: &str) -> Option<Vec<String>> {
     let mut words: Vec<_> = search.split_whitespace().collect();
@@ -547,6 +587,46 @@ fn patterns(search: &str) -> Option<Vec<String>> {
         format!("%{escaped}%")
     };
     (!words.is_empty()).then(|| words.iter().map(pattern).collect())
+}
+
+/// All of it from the same moment. What a product has comes from more than one query, and someone can save it in the
+/// meantime: it would be in the list of a VAT that isn't the one that it shows.
+async fn begin_to_read(
+    pool: &PgPool,
+    company: Uuid,
+    session: &Session,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = begin_as(pool, "repeatable read read only", company).await?;
+    set_session(&mut tx, session).await?;
+    Ok(tx)
+}
+
+/// Records in the order of a list, after one of them. It reads every record of the company, which has thousands and
+/// not millions.
+async fn next_records<T: Record>(
+    tx: &mut PgConnection,
+    words: Option<&[String]>,
+    after: Option<&(Uuid, String)>,
+    most: i64,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    // Safe, because everything that goes in is written here. The patterns are worked out once.
+    let find = AssertSqlSafe(format!(
+        "select id, sorted_by from {}
+         where company_id = current_company()
+             and ($1::text[] is null or looked_in like all (
+                 (select array_agg(simple_text(word)) from unnest($1) as words(word))::text[]
+             ))
+             and ($2::uuid is null or (sorted_by, id) > ($3::text, $2))
+         order by sorted_by, id limit $4",
+        T::TABLE
+    ));
+    sqlx::query_as(find)
+        .bind(words)
+        .bind(after.map(|(id, _)| id))
+        .bind(after.map(|(_, place)| place))
+        .bind(most)
+        .fetch_all(tx)
+        .await
 }
 
 /// The records that look like a search that found nothing.
@@ -580,8 +660,9 @@ async fn similar_records<T: Record>(
         for word in mistaken.words {
             list = list.bind(word.word).bind(word.most).bind(word.swaps);
         }
-        let rows: Vec<Json<T>> = list.fetch_all(tx).await?;
+        let rows: Vec<Json<T>> = list.fetch_all(&mut *tx).await?;
         items.extend(rows.into_iter().map(|Json(record)| record));
+        T::fill(tx, &mut items).await?;
     }
     Ok(Found {
         approximate: !items.is_empty(),
@@ -700,7 +781,7 @@ impl Issuer {
         after: Option<&str>,
         limit: u16,
     ) -> Result<Found<SavedCustomer>, IssueError> {
-        let found = self.list_records(company, session, search, after, limit);
+        let found = self.list_records(company, session, search, None, after, limit);
         let Found {
             items,
             next,
@@ -723,17 +804,46 @@ impl Issuer {
         self.record(company, session, id).await
     }
 
-    /// The products of a company, by description. The rest is as in [`Self::list_customers`].
+    /// The products of a company, by description. With `vat`, only the ones that have that category now, or that
+    /// nobody knows which one they have if it's `Some(None)`. The rest is as in [`Self::list_customers`].
     pub async fn list_products(
         &self,
         company: Uuid,
         session: &Session,
         search: Option<&str>,
+        vat: Option<Option<&str>>,
         after: Option<&str>,
         limit: u16,
     ) -> Result<Found<SavedProduct>, IssueError> {
-        self.list_records(company, session, search, after, limit)
+        self.list_records(company, session, search, vat, after, limit)
             .await
+    }
+
+    /// How many products of a search have each category of VAT now, or of the whole company without one. The ones
+    /// that only look like the search count if the list has them. It isn't part of the list, because it reads every
+    /// sale, and a line of an invoice asks for the list with each letter.
+    pub async fn count_products(
+        &self,
+        company: Uuid,
+        session: &Session,
+        search: Option<&str>,
+    ) -> Result<Vec<(Option<String>, i64)>, IssueError> {
+        let (mut tx, words) = self.begin_to_search(company, session, search).await?;
+        let Some(words) = words else {
+            return Ok(Vec::new());
+        };
+        let mut found = None;
+        if words.is_some() {
+            let all = next_records::<SavedProduct>(&mut tx, words.as_deref(), None, i64::MAX);
+            let mut ids: Vec<_> = all.await?.into_iter().map(|(id, _)| id).collect();
+            if ids.is_empty() {
+                let similar = similar_records(&mut tx, search.unwrap_or_default(), LONGEST_PAGE);
+                let similar: Found<SavedProduct> = similar.await?;
+                ids.extend(similar.items.iter().map(|it| it.id));
+            }
+            found = Some(ids);
+        }
+        Ok(count_vat(&mut tx, found).await?)
     }
 
     async fn record<T: Record>(
@@ -742,7 +852,7 @@ impl Issuer {
         session: &Session,
         id: Uuid,
     ) -> Result<T, IssueError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_read(&self.pool, company, session).await?;
         T::read(&mut tx, id).await?.ok_or(IssueError::NotFound)
     }
 
@@ -751,24 +861,22 @@ impl Issuer {
         company: Uuid,
         session: &Session,
         search: Option<&str>,
+        vat: Option<Option<&str>>,
         after: Option<&str>,
         limit: u16,
     ) -> Result<Found<T>, IssueError> {
         let limit = limit.clamp(1, LONGEST_PAGE);
-        if search.is_some_and(|it| storable(it).is_err()) {
-            return Err(IssueError::InvalidSearch);
-        }
-        let mut tx = begin_for(&self.pool, company, session).await?;
-        if search.is_some_and(|it| it.chars().count() > LONGEST_SEARCH) {
+        let (mut tx, words) = self.begin_to_search(company, session, search).await?;
+        let Some(words) = words else {
             return Ok(Found {
                 items: Vec::new(),
                 next: None,
                 approximate: false,
             });
-        }
+        };
         // Records never go away, so the identifier of the last one is enough to go on from it. Its name would
         // stay in the logs of whoever is in front of the server.
-        let after: Option<(Uuid, String)> = match after {
+        let mut place: Option<(Uuid, String)> = match after {
             None => None,
             Some(cursor) => {
                 let id = cursor.parse().map_err(|_| IssueError::InvalidCursor)?;
@@ -781,44 +889,82 @@ impl Issuer {
                 Some((id, place.await?.ok_or(IssueError::InvalidCursor)?))
             }
         };
-        // Only the ones of the page are turned into JSON. It reads every record of the company, which has
-        // thousands and not millions. The patterns are worked out once.
-        let list = AssertSqlSafe(format!(
-            "select {json} as record from (
-                 select id as found, sorted_by as place from {table}
-                 where company_id = current_company()
-                     and ($1::text[] is null or looked_in like all (
-                         (select array_agg(simple_text(word)) from unnest($1) as words(word))::text[]
-                     ))
-             ) as found join {table} on company_id = current_company() and id = found
-             where $2::uuid is null or (place, id) > ($3::text, $2)
-             order by place, id limit $4",
-            json = T::JSON,
-            table = T::TABLE,
-        ));
-        let mut rows: Vec<Json<T>> = sqlx::query_scalar(list)
-            .bind(search.and_then(patterns))
-            .bind(after.as_ref().map(|(id, _)| id))
-            .bind(after.as_ref().map(|(_, place)| place))
-            // One more, to know if there is another page.
-            .bind(i64::from(limit) + 1)
-            .fetch_all(&mut *tx)
-            .await?;
-        let has_more = rows.len() > usize::from(limit);
-        rows.truncate(limit.into());
-        let items: Vec<T> = rows.into_iter().map(|Json(record)| record).collect();
-        if items.is_empty()
+        // One more, to know if there is another page.
+        let enough = usize::from(limit) + 1;
+        let (mut found, mut has_words) = (Vec::new(), false);
+        // The VAT of a product can come from its sales. So it's only asked of some at first, which is enough for a VAT that
+        // many have, and then of all the others at once.
+        let mut some = if vat.is_some() {
+            enough.max(FIRST_LOOK)
+        } else {
+            enough
+        };
+        loop {
+            let most = i64::try_from(some).unwrap_or(i64::MAX);
+            let next = next_records::<T>(&mut tx, words.as_deref(), place.as_ref(), most).await?;
+            has_words |= !next.is_empty();
+            let is_all = next.len() < some;
+            place = next.last().cloned();
+            let mut ids: Vec<_> = next.into_iter().map(|(id, _)| id).collect();
+            if let Some(vat) = vat {
+                ids = T::with_vat(&mut tx, ids, vat).await?;
+            }
+            found.extend(ids);
+            if is_all || found.len() >= enough {
+                break;
+            }
+            some = usize::MAX;
+        }
+        // What was written is right if some record has it, even if it's with another VAT.
+        if !has_words
             && after.is_none()
             && let Some(search) = search
         {
-            return similar_records(&mut tx, search, limit).await;
+            let mut similar: Found<T> = similar_records(&mut tx, search, LONGEST_PAGE).await?;
+            if let Some(vat) = vat {
+                let ids = similar.items.iter().map(T::id).collect();
+                let ids = T::with_vat(&mut tx, ids, vat).await?;
+                similar.items.retain(|it| ids.contains(&it.id()));
+            }
+            similar.items.truncate(limit.into());
+            similar.approximate = !similar.items.is_empty();
+            return Ok(similar);
         }
+        let has_more = found.len() >= enough;
+        found.truncate(limit.into());
+        // Only the ones of the page are turned into JSON.
+        let list = AssertSqlSafe(format!(
+            "select {} from {} where company_id = current_company() and id = any($1) order by sorted_by, id",
+            T::JSON,
+            T::TABLE
+        ));
+        let rows: Vec<Json<T>> = sqlx::query_scalar(list)
+            .bind(found)
+            .fetch_all(&mut *tx)
+            .await?;
+        let mut items: Vec<T> = rows.into_iter().map(|Json(record)| record).collect();
+        T::fill(&mut tx, &mut items).await?;
         let last = items.last().filter(|_| has_more);
         Ok(Found {
             next: last.map(|last| last.id().to_string()),
             items,
             approximate: false,
         })
+    }
+
+    /// The patterns of a search, or `Some(None)` without any word. `None` if it's too long for any record to have it.
+    async fn begin_to_search(
+        &self,
+        company: Uuid,
+        session: &Session,
+        search: Option<&str>,
+    ) -> Result<(Transaction<'static, Postgres>, Option<Option<Vec<String>>>), IssueError> {
+        if search.is_some_and(|it| storable(it).is_err()) {
+            return Err(IssueError::InvalidSearch);
+        }
+        let tx = begin_to_read(&self.pool, company, session).await?;
+        let is_too_long = search.is_some_and(|it| it.chars().count() > LONGEST_SEARCH);
+        Ok((tx, (!is_too_long).then(|| search.and_then(patterns))))
     }
 
     /// Creates a product. Asking twice for the same one gives the one that exists.

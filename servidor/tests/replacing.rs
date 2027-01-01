@@ -1963,6 +1963,7 @@ async fn a_replacement_is_not_a_newer_sale() {
         }
     };
     assert_eq!(ask(&it).await, ["50", "65"]);
+    it.it.product_agrees_with_last_sale(it.right).await;
 
     // This customer paid another price before the correction.
     it.invoice_of(&[("1", "40")]).await;
@@ -1980,12 +1981,14 @@ async fn a_replacement_is_not_a_newer_sale() {
     it.invoice = wrong_one;
     it.replace(&it.content()).await;
     assert_eq!(ask(&it).await[0], "55");
+    it.it.product_agrees_with_last_sale(it.right).await;
 
     // A price that a note lowered isn't the usual one.
     it.invoice_of(&[("2", "90")]).await;
     it.lower(&[(1, "1", "30")]).await;
     it.replace(&it.content()).await;
     assert_eq!(ask(&it).await[0], "55");
+    it.it.product_agrees_with_last_sale(it.right).await;
 }
 
 /// Two notes can have undone the invoice between them. Only a person knows if the first one was a discount, and the new

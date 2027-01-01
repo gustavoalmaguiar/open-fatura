@@ -128,7 +128,7 @@ async fn a_name_with_a_mistake_is_found() {
     let (company, ana) = (it.company.id, &it.company.ana);
     let found = it
         .issuer
-        .list_products(company, ana, Some("consutloria"), None, 50)
+        .list_products(company, ana, Some("consutloria"), None, None, 50)
         .await;
     let found = found.unwrap();
     assert!(found.approximate && found.items[0].content.description == "Consultoria");
@@ -226,7 +226,7 @@ async fn what_has_digits_is_never_guessed() {
         let (company, ana) = (it.company.id, &it.company.ana);
         let found = it
             .issuer
-            .list_products(company, ana, Some(wrong), None, 50)
+            .list_products(company, ana, Some(wrong), None, None, 50)
             .await;
         assert_eq!(found.unwrap().items, [], "{wrong}");
     }
@@ -588,7 +588,7 @@ async fn a_null_character_is_refused() {
         );
         let products = it
             .issuer
-            .list_products(company, ana, Some(text), None, 5)
+            .list_products(company, ana, Some(text), None, None, 5)
             .await;
         assert!(
             matches!(products, Err(IssueError::InvalidSearch)),

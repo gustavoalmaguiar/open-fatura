@@ -1,0 +1,21 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/products-by-vat",
+  "revision": null,
+  "query": {
+    "q": "hora"
+  },
+  "body": null,
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "vat_category": "NOR",
+        "products": 2
+      },
+      {
+        "vat_category": "none",
+        "products": 1
+      }
+    ]
+  }
+}

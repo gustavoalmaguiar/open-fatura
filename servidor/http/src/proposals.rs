@@ -52,7 +52,7 @@ fn price(it: ProposedPrice) -> Result<contract::ProposedPrice, Failure> {
     })
 }
 
-fn source(it: ProposalSource) -> contract::ProposalSource {
+pub(crate) fn source(it: ProposalSource) -> contract::ProposalSource {
     match it {
         ProposalSource::LastSale => contract::ProposalSource::LastSale,
         ProposalSource::Record => contract::ProposalSource::Record,

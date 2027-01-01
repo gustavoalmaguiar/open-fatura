@@ -19,6 +19,16 @@
       "vat_category": "NOR",
       "exemption_code": null
     },
+    "price": {
+      "unit_price": "50",
+      "source": "record",
+      "sold_on": null
+    },
+    "vat": {
+      "vat_category": "NOR",
+      "source": "record",
+      "sold_on": null
+    },
     "dropped_price": null
   }
 }

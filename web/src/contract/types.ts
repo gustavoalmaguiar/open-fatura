@@ -262,7 +262,7 @@ export type Company = {
   training: boolean,
   /**
    * The year whose VAT rates nobody looked at yet in the records of the products, such as 2027. `null` once someone
-   * did, if no record from before this year has a reduced, intermediate or normal rate, while the company is stopped,
+   * did, if no product from before this year has a reduced, intermediate or normal rate, while the company is stopped,
    * and always for whoever only issues. Never say which products changed: the
    * program doesn't know (docs/contrato.md).
    */
@@ -421,6 +421,16 @@ export type CorrectedLine = {
   credited_net: Decimal,
 };
 
+/**
+ * What goes in the address to count products.
+ */
+export type CountProducts = {
+  /**
+   * The one of the list, so that the numbers are the ones of what is there. `null` for all of the company.
+   */
+  q: string | null,
+};
+
 export type CreateSeries = {
   kind: SeriesKind,
   code: string,
@@ -433,6 +443,38 @@ export type CreateSeries = {
    * Whether the person said that the company never used this code. It only counts when the screen had to ask.
    */
   confirms_never_used: boolean,
+};
+
+/**
+ * What a product costs now. It's what the record says or, if it says nothing, the price of the last sale to any
+ * customer. `null` if neither does. What a line proposes is another thing, because it's for one customer.
+ */
+export type CurrentPrice = {
+  /**
+   * Without VAT, and before the discount.
+   */
+  unit_price: Decimal,
+  source: ProposalSource,
+  /**
+   * The date of the invoice. `null` if it's from the record.
+   */
+  sold_on: Day | null,
+};
+
+/**
+ * The same for the VAT. The two can be from different sales. It's `null` in a product that was never sold, or only given
+ * for free without VAT, and whose record says nothing.
+ */
+export type CurrentVat = {
+  /**
+   * `null` if nobody knows it, although it was sold. `source` says why.
+   */
+  vat_category: VatCategory | null,
+  source: VatSource,
+  /**
+   * As in a price. If a note corrected the VAT, it's still the date of the invoice.
+   */
+  sold_on: Day | null,
 };
 
 export type Customer = {
@@ -1497,6 +1539,16 @@ export type IssuedReplacement = {
 };
 
 /**
+ * As in `VatCategory`, and `none` for the products that nobody knows, sold or not.
+ */
+export type KnownVat = "NOR"
+  | "INT"
+  | "RED"
+  | "ISE"
+  | "NS"
+  | "none";
+
+/**
  * The last sale of a product to a customer that still stands. If a note corrected its VAT, this is the right one.
  */
 export type LastSale = {
@@ -1625,6 +1677,28 @@ export type ListOutstanding = {
 };
 
 /**
+ * What goes in the address to list products.
+ */
+export type ListProducts = {
+  /**
+   * As in `Search`. The names that look like it only come if no product has the words, whatever its VAT.
+   */
+  q: string | null,
+  /**
+   * Only the ones that have this VAT now, as in `ListedProduct`.
+   */
+  vat_category: KnownVat | null,
+  /**
+   * The `next` of the page before, which has the same `q` and `vat_category`.
+   */
+  after: string | null,
+  /**
+   * From 1 to 200. Without it, 50.
+   */
+  limit: number | null,
+};
+
+/**
  * What goes in the address to list receipts.
  */
 export type ListReceipts = {
@@ -1655,7 +1729,12 @@ export type ListedProduct = {
   kind: ProductKind,
   description: string,
   unit: string,
+  /**
+   * What the record says, which can be nothing.
+   */
   usual: UsualTerms,
+  price: CurrentPrice | null,
+  vat: CurrentVat | null,
 };
 
 export type Membership = {
@@ -2143,6 +2222,21 @@ export type Product = {
   kind: ProductKind,
   description: string,
   unit: string,
+};
+
+export type ProductCount = {
+  vat_category: KnownVat,
+  products: number,
+};
+
+/**
+ * How many products of a search have each VAT now.
+ */
+export type ProductCounts = {
+  /**
+   * Always in the order of `KnownVat`, without the ones that no product has.
+   */
+  items: Array<ProductCount>,
 };
 
 /**
@@ -2853,6 +2947,11 @@ export type SavedProduct = {
   has_documents: boolean,
   usual: UsualTerms,
   /**
+   * As in `ListedProduct`, after saving.
+   */
+  price: CurrentPrice | null,
+  vat: CurrentVat | null,
+  /**
    * The usual price that went away because it was for another unit. `null` once there is another. The screen says
    * it right after saving.
    */
@@ -3165,6 +3264,11 @@ export type VatCorrection = {
   charged_vat: Decimal,
   due_vat: Decimal,
 };
+
+export type VatSource = "record"
+  | "last_sale"
+  | "buyer"
+  | "abroad";
 
 /**
  * Someone has to confirm it. The codes are the same as in `FieldCode`.

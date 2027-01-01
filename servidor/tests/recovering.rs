@@ -1062,6 +1062,9 @@ async fn an_old_sale_is_not_the_last_one() {
     );
     let number: String = company.get(&mut lost.it.app, &last).await;
     assert_eq!(number, "FT A/1");
+    lost.it
+        .product_agrees_with_last_sale(company.customer)
+        .await;
 
     // Nor is it if it was for the wrong customer, and another one takes its place now.
     let company = lost.it.company.clone();
