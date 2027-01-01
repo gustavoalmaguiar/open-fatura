@@ -804,7 +804,7 @@ SABOTAGES = [
     ("a traveller without an address", "servidor/src/buyer.rs", "customer.is_some_and(is_known)", "customer.is_some()", ["--test", "checking"]),
     ("a property is sold without the NIF of who buys", "motor/src/exemption.rs", "(\"M42\", Buyer::TaxablePerson)", "(\"M42\", Buyer::TaxablePersonAnywhere)", ["--test", "checking"]),
     ("issuing doesn't ask who buys", "servidor/src/issue.rs", "!buyer_problems(draft).is_empty()", "buyer_problems(draft).len() > 9999", ["--test", "checking"]),
-    ("a note asks who buys", "servidor/src/buyer.rs", "!is_note || line.vat_correction.is_some()", "!is_note || true", ["--test", "checking"]),
+    ("a note asks who buys", "servidor/src/buyer.rs", "!is_note || line.vat_correction.is_some()", "!is_note || true", ["--test", "recovering"]),
     ("a note reverses the VAT to anyone", "servidor/src/buyer.rs", "!is_note || line.vat_correction.is_some()", "!is_note", ["--test", "checking"]),
     ("a note doesn't look at the record of who buys", "servidor/src/draft.rs", "        self.read_who_buys(tx).await\n", "        Ok(())\n", ["--test", "checking"]),
     ("it says who can't buy before anyone chose", "servidor/src/buyer.rs", "    if draft.customer_missing {", "    if false {", ["--test", "checking"]),

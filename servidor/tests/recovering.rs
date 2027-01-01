@@ -296,6 +296,16 @@ async fn an_invoice_that_would_be_refused_today_also_comes_back() {
     };
     let recovered = lost.recover(draft, &original).await.unwrap();
     assert_eq!(recovered.lines[0].exemption_code.as_deref(), Some("M31"));
+
+    let it = &mut lost.it;
+    let credit = it.company.add_series(&mut it.app, "NC", "N").await;
+    let lines = [(1, "1", "1")];
+    let note = it
+        .company
+        .note(&mut it.app, credit, recovered.id, &lines)
+        .await;
+    let check = it.issuer.check_draft(it.company.id, &it.company.ana, note);
+    assert_eq!(check.await.unwrap().problems, []);
 }
 
 #[tokio::test]
