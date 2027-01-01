@@ -2045,8 +2045,9 @@ async fn an_invoice_receipt_says_how_it_was_paid() {
 #[tokio::test]
 async fn a_customer_has_their_last_email() {
     let mut it = setup().await;
-    it.issue().await;
-    it.issue().await;
+    for _ in 0..2 {
+        issue(&mut it, "2026-01-01", "").await;
+    }
     let (_, file) = export(&it, YEAR).await.unwrap();
     assert!(!file.contains("<Email>"));
     let mut last = None;
