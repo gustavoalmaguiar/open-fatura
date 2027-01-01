@@ -7,7 +7,7 @@ import type { Company, Problem, Series, SeriesToCreate } from '../contract/types
 import type { OpenDraft, OpenState } from '../draft/open.ts'
 import { useLoaded } from '../parts/loaded.ts'
 import { MayBeOut } from '../parts/may-be-out.tsx'
-import { Refused } from '../parts/problem.tsx'
+import { Refused, type Refusal } from '../parts/problem.tsx'
 import { Loading } from '../parts/title.tsx'
 import { useRoute, visits } from '../route.ts'
 import { useMember, type Member } from '../session/session.tsx'
@@ -26,6 +26,8 @@ export type Place = Member & {
   shelf: Shelf
   /** It ends once there is an answer. */
   reload: () => Promise<void>
+  /** Why it couldn't be read again, and everything here is from before. */
+  unread: Refusal | null
   /** What an administrator needs to create a series. `null` for everyone else. */
   toCreate: SeriesToCreate | null
   /** One that was just created, before anyone reads them again. */
@@ -56,6 +58,7 @@ export function CompanyGate({ children }: { children: ReactNode }) {
   const [added, setAdded] = useState<Series[]>([])
 
   const { body } = loaded
+  const unread = loaded.is === 'failed' ? loaded.refusal : null
   // Nobody here hears that it's open again. It's asked when they change to another screen or come back to the tab, and only while
   // it's stopped: then the screens send people to issue somewhere else.
   const isStopped = body?.details.stopped ?? false
@@ -81,13 +84,14 @@ export function CompanyGate({ children }: { children: ReactNode }) {
       canWrite: role !== 'reader',
       shelf,
       reload,
+      unread,
       addSeries: (it) => {
         setAdded((old) => [...old, it])
         // The codes that are offered next are others.
         void reload()
       },
     }
-  }, [body, added, member, role, shelf, reload])
+  }, [body, added, member, role, shelf, reload, unread])
   if (place) {
     return (
       <PlaceContext value={place}>

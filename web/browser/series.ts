@@ -43,6 +43,7 @@ async function issued(someone: Someone, price: string): Promise<string> {
   return made.body.id
 }
 
+const FROM_A_COPY = 'Esta empresa foi reposta de uma cópia. Se ainda não fez o que está na lista que veio com o código, faça-o primeiro.'
 const card = ({ page }: Someone, of = 'faturas') => page.getByRole('region', { name: of === 'faturas-recibo' ? 'Faturas-recibo' : `Falta uma série de ${of}` })
 const creates = (someone: Someone, of = 'faturas') => card(someone, of).getByRole('button', { name: /^Criar a série / })
 const isCreated = async ({ page }: Someone, code: string) => {
@@ -64,6 +65,8 @@ test('an administrator creates it with one press, and begins an invoice', async 
     assert.equal(await page.getByRole('button', { name: 'Nova fatura' }).count(), 0)
     // The company never came from a copy, so nobody is asked anything.
     assert.equal(await page.getByRole('radio').count(), 0)
+    assert.equal(await page.getByText(FROM_A_COPY).count(), 0)
+    await card(someone).getByText('Se está em IVA de caixa, peça-a antes a quem gere este programa.').waitFor()
     await someone.looksRight('240-falta-uma-serie')
     await creates(someone).focus()
     await page.keyboard.press('Enter')
@@ -97,6 +100,8 @@ test('another code says what is wrong with it, and there is always a way back', 
     ['form2026', null],
   ] as const) {
     await code.fill(written)
+    // The button never says a code that nobody wrote.
+    if (written === '') await page.getByRole('button', { name: 'Criar a série das faturas', exact: true }).waitFor()
     await page.keyboard.press('Enter')
     await code.and(page.locator('[aria-invalid=true]:focus')).waitFor()
     if (said) await page.getByText(said).waitFor()
@@ -126,6 +131,7 @@ test('after a copy was put back, whoever changes the code says if it was ever us
   // The database that was lost never had this one.
   await creates(someone).waitFor()
   assert.equal(await page.getByRole('radio').count(), 0)
+  await card(someone).getByText(FROM_A_COPY).waitFor()
   await page.setViewportSize({ width: 320, height: 640 })
   await someone.looksRight('244-codigo-comprido')
   await card(someone).getByRole('button', { name: 'Mudar o código' }).click()
@@ -191,6 +197,53 @@ test('a page from before the copy was put back hears of it, and offers another c
   await creates(someone).getByText(now).waitFor()
   await creates(someone).click()
   await isCreated(someone, now)
+  await someone.leaves()
+})
+
+test('a page from before the copy says at once why a code is refused, and takes them to the question that comes', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  closes(first, 'FT')
+  await someone.goes(home(first))
+  await creates(someone).waitFor()
+  const held: (() => void)[] = []
+  await page.route(`**${app(first)}/series`, async (route) => {
+    await new Promise<void>((resolve) => held.push(resolve))
+    await route.continue()
+  })
+  putsBack(true)
+  // With the code that was offered, and the list late.
+  await creates(someone).click()
+  const why = page.getByRole('alert').getByText('Confirme que este nunca foi usado, ou escolha outro.')
+  await why.waitFor()
+  assert.equal(await page.getByRole('radio').count(), 0)
+  for (const release of held.splice(0)) release()
+  await page.getByText(/já não serve\. Agora propomos outro\.$/).waitFor()
+  await why.waitFor({ state: 'detached' })
+  await page.unroute(`**${app(first)}/series`)
+
+  // And with one of their own, in another page from before.
+  psql(databaseOf(first), "set session_replication_role = replica; delete from restorations; delete from audit_log where action = 'put back a copy'")
+  await page.reload()
+  await card(someone).getByRole('button', { name: 'Mudar o código' }).click()
+  await page.getByLabel('Código').fill('FILIAL.1')
+  await page.route(`**${app(first)}/series`, async (route) => {
+    await new Promise<void>((resolve) => held.push(resolve))
+    await route.continue()
+  })
+  putsBack(true)
+  await creates(someone).click()
+  await why.waitFor()
+  await someone.looksRight('255-recusa-antes-da-lista')
+  for (const release of held.splice(0)) release()
+  const question = page.getByRole('group', { name: 'Já usou este código noutro programa, ou antes de repor uma cópia?' })
+  await question.getByLabel('Não', { exact: true }).and(page.locator(':focus')).waitFor()
+  await why.waitFor({ state: 'detached' })
+  await card(someone).getByText(FROM_A_COPY).waitFor()
+  await page.unroute(`**${app(first)}/series`)
+  await question.getByLabel('Não', { exact: true }).check()
+  await creates(someone).click()
+  await isCreated(someone, 'FILIAL.1')
   await someone.leaves()
 })
 
@@ -332,11 +385,23 @@ test('whoever is not an administrator reads whom to ask, and goes on once it is 
   await member.page.getByText('Sem ela não se pode começar uma fatura. Peça-a a um administrador desta empresa.').waitFor()
   assert.equal(await member.page.getByRole('button', { name: /^Criar a série/ }).count(), 0)
   await member.looksRight('249-quem-nao-e-administrador')
+  const again = member.page.getByRole('button', { name: 'Tentar outra vez' })
+  // It was read, and there is none yet. They stay where they are, and hear of it.
+  await again.focus()
+  await member.page.keyboard.press('Enter')
+  await member.page.getByRole('status').getByText('Falta uma série de faturas').waitFor()
+  await again.and(member.page.locator(':focus')).waitFor()
+  await member.page.route(`**${app(first)}/series`, (route) => route.abort())
+  await again.click()
+  await member.page.getByRole('alert').waitFor()
+  await again.and(member.page.locator(':focus')).waitFor()
+  await member.page.unroute(`**${app(first)}/series`)
   await admin.goes(home(first))
   await creates(admin).click()
   await admin.page.getByRole('region', { name: /está criada$/ }).waitFor()
-  await member.page.getByRole('button', { name: 'Tentar outra vez' }).click()
+  await again.click()
   await member.page.getByRole('button', { name: 'Nova fatura' }).waitFor()
+  await member.page.locator('h1:focus').waitFor()
   closes(first, 'FT')
   const reader = await (await Someone.arrives()).signIn('reader', SECRET)
   await reader.title('Rascunhos')
@@ -436,6 +501,9 @@ test('whoever gets paid on the day creates the one of invoice-receipts, and the 
   // That button is gone, and they go on from what it opened.
   await card(someone, 'faturas-recibo').and(page.locator(':focus')).waitFor()
   const code = await offered(someone, 'FR', counter)
+  await card(someone, 'faturas-recibo').getByText('Nas próximas faturas, perguntamos como recebeu. Uma série não se apaga.').waitFor()
+  // The receipt is what they came for.
+  assert.equal(await page.locator('main .button.main').count(), 1)
   await someone.looksRight('252-faturas-recibo')
   await creates(someone, 'faturas-recibo').click()
   await (await isCreated(someone, code)).getByText('Nas próximas faturas, perguntamos como recebeu.').waitFor()

@@ -382,7 +382,13 @@ export const pt = {
     askAdministrator: 'Peça-a a um administrador desta empresa.',
     askInstallation: 'Peça-a a quem gere este programa.',
     start: (name: string) => `É o princípio do número, como em ${name}/1. Serve também nos anos seguintes.`,
-    create: (kind: Creatable, code: string) => `Criar a série ${seriesOf[kind].the}: ${code}`,
+    /** Whoever erased the code to write another one still has none. */
+    create: (kind: Creatable, code: string) => `Criar a série ${seriesOf[kind].the}${code === '' ? '' : `: ${code}`}`,
+    /** Nobody here knows which kind of accounting a company has, and only whoever runs the program creates those. */
+    cashVat: 'Se está em IVA de caixa, peça-a antes a quem gere este programa.',
+    /** What was cancelled or received after the copy has to be right before anyone issues. The command gives the list with the code. */
+    fromACopy: 'Esta empresa foi reposta de uma cópia. Se ainda não fez o que está na lista que veio com o código, faça-o primeiro.',
+    stays: 'Uma série não se apaga.',
     change: 'Mudar o código',
     use: (code: string) => `Usar ${code}`,
     code: 'Código',

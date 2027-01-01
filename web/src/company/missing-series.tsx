@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Where there is no series of a kind. An administrator creates it right there, with one button, and goes on with what they were doing.
 // Everyone else reads whom to ask. Whoever has a company doesn't know what a series is, so nothing here asks them to.
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import * as requests from '../contract/requests.ts'
-import type { Series, SeriesToCreate } from '../contract/types.ts'
+import type { FieldProblem, Series, SeriesToCreate } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
 import { Contact } from '../parts/contact.tsx'
 import { Field, Radios } from '../parts/field.tsx'
@@ -25,6 +25,10 @@ type Props = {
   onCreated?: () => void
   /** They pressed something to see it, and that is gone. */
   isAskedFor?: boolean
+  /** What they have to know before they create it. */
+  about?: string
+  /** There is something else to do in the page, and this is only a suggestion. */
+  isSecond?: boolean
   /** What they can do now that they created it. */
   children?: ReactNode
 }
@@ -41,16 +45,17 @@ const WithCode = ({ text, code }: { text: string; code: string }) => {
   )
 }
 
-export function MissingSeries({ kind, isMissing, without, isCashVat = false, isAskedFor = false, onCreated, children }: Props) {
-  const { toCreate, reload } = usePlaceOf()
+export function MissingSeries({ kind, isMissing, without, isCashVat = false, isAskedFor = false, about, isSecond = false, onCreated, children }: Props) {
+  const { toCreate, reload, unread } = usePlaceOf()
   const id = useId()
   /** Said here, because the place where it was missing isn't about it any more. */
   const [made, setMade] = useState<{ said: string; code: string } | null>(null)
   /** The button is gone, and what they are taken to isn't there yet: it comes with what this says to the rest of the page. */
-  const goes = useRef<{ cursor: ReturnType<typeof cursorAfter>; said: string } | null>(null)
+  const goes = useRef<{ cursor: ReturnType<typeof cursorAfter>; said: string | null } | null>(null)
   useLayoutEffect(() => {
     if (isMissing || !goes.current) return
-    goes.current.cursor(() => document.getElementById(id))
+    // Whoever only looked again created nothing, and goes on from the beginning.
+    goes.current.cursor(() => document.getElementById(id) ?? document.querySelector<HTMLElement>('main h1'))
     goes.current = null
   }, [isMissing, made, id])
   useLayoutEffect(
@@ -63,6 +68,21 @@ export function MissingSeries({ kind, isMissing, without, isCashVat = false, isA
     [],
   )
   const text = t.newSeries
+  const [isLooking, setLooking] = useState(false)
+  /** How many times they looked again. */
+  const [looks, setLooks] = useState(0)
+  useEffect(() => {
+    // Nothing in the page changes, so nobody would hear that it was read.
+    if (looks > 0 && isMissing && unread === null) say(text.missing(kind))
+  }, [looks])
+  const lookAgain = async () => {
+    if (isLooking) return
+    setLooking(true)
+    goes.current = { cursor: cursorAfter(), said: null }
+    await reload()
+    setLooking(false)
+    setLooks((it) => it + 1)
+  }
   if (!isMissing) {
     return (
       made && (
@@ -82,8 +102,11 @@ export function MissingSeries({ kind, isMissing, without, isCashVat = false, isA
           {without} {isCashVat ? text.askInstallation : text.askAdministrator}
         </p>
         {isCashVat && <Contact />}
+        {looks > 0 && !isLooking && unread && <Refused {...unread} />}
         <p className="actions">
-          <Button onClick={() => void reload()}>{t.common.retry}</Button>
+          <Button onClick={() => void lookAgain()} working={isLooking && t.common.loading}>
+            {t.common.retry}
+          </Button>
         </p>
       </Notice>
     )
@@ -94,12 +117,12 @@ export function MissingSeries({ kind, isMissing, without, isCashVat = false, isA
     setMade({ said, code: series.code })
     onCreated?.()
   }
-  return <Create kind={kind} toCreate={toCreate} isAskedFor={isAskedFor} onSeries={goesOn} />
+  return <Create kind={kind} toCreate={toCreate} isAskedFor={isAskedFor} about={about} isSecond={isSecond} onSeries={goesOn} />
 }
 
-type CreateProps = { kind: Creatable; toCreate: SeriesToCreate; isAskedFor: boolean; onSeries: (it: Series, isMine: boolean, cursor: ReturnType<typeof cursorAfter>) => void }
+type CreateProps = { kind: Creatable; toCreate: SeriesToCreate; isAskedFor: boolean; about: string | undefined; isSecond: boolean; onSeries: (it: Series, isMine: boolean, cursor: ReturnType<typeof cursorAfter>) => void }
 
-function Create({ kind, toCreate: start, isAskedFor, onSeries }: CreateProps) {
+function Create({ kind, toCreate: start, isAskedFor, about, isSecond, onSeries }: CreateProps) {
   const { company, ask, addSeries } = usePlaceOf()
   /** The same one each time that they press, so that a lost answer never leaves two. */
   const [id] = useState(() => crypto.randomUUID())
@@ -126,10 +149,31 @@ function Create({ kind, toCreate: start, isAskedFor, onSeries }: CreateProps) {
   // What was refused was another code, or nobody had answered yet.
   const problems = refusal?.of === code ? (refusal.problem?.errors ?? []) : []
   const ofCode = problems.find((it) => it.field === 'code')?.detail
-  const isInField = refusal?.problem?.code === 'invalid_fields' && refusal.problem.errors.every((it) => it.field === 'code' || it.field === 'confirms_never_used')
-  const wasTaken = isInField && typed === null && refusal.of !== offered ? refusal.of : null
+  const isAsked = asksIfUsed(asks, written.code, offered)
+  const refused = refusal?.problem?.code === 'invalid_fields' ? refusal.problem.errors : []
+  const isOfCode = (it: FieldProblem) => it.field === 'code' || it.field === 'confirms_never_used'
+  const isOfAnother = refusal !== null && refusal.of !== code
+  const wasTaken = refused.length > 0 && refused.every(isOfCode) && typed === null && isOfAnother ? refusal!.of : null
+  /** Only what they can see in the card. A page from before a copy was put back has no question yet, and nobody would know why it stopped. */
+  const isInField = refused.length > 0 && refused.every((it) => isOfCode(it) && (isOfAnother || (it.field === 'code' ? typed !== null : isAsked)))
 
   const firstWrong = () => place.current?.querySelector<HTMLElement>('[aria-invalid=true], .radios:has(.error) input')
+  /** They were refused before there was a question, and it comes with the list. */
+  const waits = useRef<ReturnType<typeof cursorAfter> | null>(null)
+  useLayoutEffect(() => {
+    const { current: cursor } = waits
+    waits.current = null
+    if (!cursor || !isAsked) return
+    let wentThere = false
+    cursor(() => {
+      wentThere = true
+      return place.current?.querySelector<HTMLElement>('.radios input')
+    })
+    // They are already doing something else, and have to hear of it.
+    requestAnimationFrame(() => {
+      if (!wentThere) say(text.used.label)
+    })
+  }, [toCreate])
   const create = async () => {
     if (isWorking) return
     setTried(true)
@@ -166,6 +210,7 @@ function Create({ kind, toCreate: start, isAskedFor, onSeries }: CreateProps) {
       addSeries(result.series)
       return void still(() => onSeries(result.series, result.is === 'created', cursor))
     }
+    if (wasSaid && !isAsked) waits.current = cursor
     if (result.toCreate) setToCreate(result.toCreate)
     // They may already be writing another code, and this one was said before the list came.
     if (wasSaid) return
@@ -179,13 +224,20 @@ function Create({ kind, toCreate: start, isAskedFor, onSeries }: CreateProps) {
     event.preventDefault()
     void create()
   }
-  const isAsked = asksIfUsed(asks, written.code, offered)
+  /** Without a code written there is none to say. */
+  const named = typed === null ? offered : code
   return (
     <section className="panel confirm" ref={place} tabIndex={-1} aria-label={text.missing(kind)}>
       <h2>{text.missing(kind)}</h2>
       <p>
         <WithCode text={text.start(`${kind} ${code || offered}`)} code={code || offered} />
       </p>
+      {about && <p>{about}</p>}
+      {asks !== 'never' && (
+        <Notice>
+          <p>{text.fromACopy}</p>
+        </Notice>
+      )}
       {typed !== null && (
         <Field
           id={`${id}-code`}
@@ -217,9 +269,9 @@ function Create({ kind, toCreate: start, isAskedFor, onSeries }: CreateProps) {
       )}
       {refusal && !isInField && <Refused {...refusal} />}
       <p className="actions">
-        <Button look="main" onClick={() => void create()} working={isWorking && t.common.working} className={wrong.code || wrong.used ? 'faded' : undefined}>
+        <Button look={isSecond ? 'neutral' : 'main'} onClick={() => void create()} working={isWorking && t.common.working} className={!isSecond && (wrong.code || wrong.used) ? 'faded' : undefined}>
           <span>
-            <WithCode text={text.create(kind, code || offered)} code={code || offered} />
+            <WithCode text={text.create(kind, named)} code={named} />
           </span>
         </Button>
         {typed === null ? (

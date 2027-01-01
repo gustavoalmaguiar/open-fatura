@@ -204,7 +204,7 @@ function SuggestPaid({ isMissing }: { isMissing: boolean }) {
   const [isOpen, setOpen] = useState(false)
   if (isOpen) {
     return (
-      <MissingSeries kind="FR" isMissing={isMissing} isAskedFor without="">
+      <MissingSeries kind="FR" isMissing={isMissing} isAskedFor isSecond without="" about={`${t.received.nowAsks} ${t.newSeries.stays}`}>
         <p>{t.received.nowAsks}</p>
       </MissingSeries>
     )

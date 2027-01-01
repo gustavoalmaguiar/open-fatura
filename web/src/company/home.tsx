@@ -119,7 +119,7 @@ export function Home() {
         </Notice>
       )}
       {canWrite && (
-        <MissingSeries kind="FT" isMissing={series.length === 0} without={t.company.withoutSeries} onCreated={() => setCreated(true)}>
+        <MissingSeries kind="FT" isMissing={series.length === 0} without={t.company.withoutSeries} about={t.newSeries.cashVat} onCreated={() => setCreated(true)}>
           <p className="actions">
             <Button look="main" onClick={begin}>
               {t.company.new}
