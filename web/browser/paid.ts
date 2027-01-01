@@ -702,7 +702,8 @@ test('cash in a sale of 3000 euros or more asks to be confirmed, in the invoice-
   await issue.click()
   await someone.title('Registar pagamento')
   await page.getByLabel('Dinheiro', { exact: true }).check()
-  await page.getByText(LAW).waitFor()
+  // A moment later, the page also says it to whoever can't see it, in another element.
+  await page.locator('p').filter({ hasText: LAW }).waitFor()
   await page.getByLabel(REALLY).check()
   await someone.looksRight('125-numerario-no-recibo')
   await page.waitForTimeout(1_600)
