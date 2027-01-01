@@ -2,10 +2,12 @@
 use crate::contact;
 use axum::http::Uri;
 use open_fatura_servidor_contract::Contact;
+use sqlx::postgres::PgConnectOptions;
 use std::env;
 use std::ffi::OsString;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::str::FromStr;
 
 const PREFIX: &str = "OPEN_FATURA_";
 
@@ -19,6 +21,8 @@ pub struct Config {
     pub screens: Option<PathBuf>,
     /// Whom people talk to when the program can't help them.
     pub contact: Option<Contact>,
+    /// Emails are taken and don't go anywhere. Only the version with a made-up producer reads it.
+    pub example_emails: bool,
     pub outside: Outside,
 }
 
@@ -45,6 +49,17 @@ pub struct Outside {
 pub struct Database(String);
 
 impl Database {
+    /// Where its server is, for someone who has to find it.
+    pub(crate) fn server(&self) -> String {
+        match PgConnectOptions::from_str(&format!("postgres://{}", self.0)) {
+            Ok(it) => match it.get_socket() {
+                Some(socket) => format!("no socket {}, porta {}", socket.display(), it.get_port()),
+                None => format!("no servidor {}, porta {}", it.get_host(), it.get_port()),
+            },
+            Err(_) => "no servidor de OPEN_FATURA_DATABASE".into(),
+        }
+    }
+
     pub(crate) const WRONG: &str = "OPEN_FATURA_DATABASE tem de ser como \
         postgres://localhost/open_fatura, sem conta nem palavra-passe. As palavras-passe ficam no ficheiro \
         do Postgres (PGPASSFILE).";
@@ -105,6 +120,7 @@ struct Variables {
     keys: Option<PathBuf>,
     companies: Option<PathBuf>,
     contact: Contact,
+    example_emails: bool,
 }
 
 impl Config {
@@ -150,6 +166,7 @@ impl Config {
             keys: Some(keys),
             companies,
             contact,
+            example_emails,
         } = variables
         else {
             return Err(format!("Falta:\n  {}.", missing.join(";\n  ")));
@@ -159,6 +176,7 @@ impl Config {
             listen: listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 8080))),
             screens,
             contact: (contact != Contact::default()).then_some(contact),
+            example_emails,
             outside: Outside {
                 database,
                 signing,
@@ -218,6 +236,23 @@ impl KeyPlace {
                 .into()),
         }
     }
+
+    /// The same, for a command that only works in copies. The file with the companies is of the real ones, and whoever has it
+    /// here may also have the name of theirs.
+    pub fn read_for_copies(
+        variables: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> Result<Self, String> {
+        let variables: Vec<_> = variables.into_iter().collect();
+        if variables
+            .iter()
+            .any(|(name, _)| name == "OPEN_FATURA_COMPANIES")
+        {
+            return Err("OPEN_FATURA_COMPANIES é da instalação a sério, e este comando só trabalha em cópias. Tire-a, e veja \
+                        se OPEN_FATURA_DATABASE tem o começo de nome das cópias."
+                .into());
+        }
+        Self::read(variables)
+    }
 }
 
 impl Variables {
@@ -248,6 +283,14 @@ impl Variables {
                 "CONTACT_NAME" => read.contact.name = Some(contact::name(value)?),
                 "CONTACT_EMAIL" => read.contact.email = Some(contact::email(value)?),
                 "CONTACT_PHONE" => read.contact.phone = Some(contact::phone(value)?),
+                // The others don't know this name, and refuse to start with it.
+                #[cfg(feature = "example-producer")]
+                "EXAMPLE_EMAILS" => {
+                    if value != "yes" {
+                        return Err("OPEN_FATURA_EXAMPLE_EMAILS só pode ser yes.".into());
+                    }
+                    read.example_emails = true;
+                }
                 _ => others.push((name.to_string(), value)),
             }
         }
@@ -533,6 +576,21 @@ mod tests {
             assert!(reason.contains(wrong.0), "{reason}");
             assert!(!reason.contains("segredo"), "{reason}");
         }
+    }
+
+    /// A version for others has no emails that only seem to go.
+    #[test]
+    fn only_a_version_to_try_the_program_pretends_to_send() {
+        let origin = ("OPEN_FATURA_ORIGIN", "https://faturas.exemplo.pt");
+        assert!(!read(&[origin]).unwrap().example_emails);
+        let asked = read(&[origin, ("OPEN_FATURA_EXAMPLE_EMAILS", "yes")]);
+        if cfg!(feature = "example-producer") {
+            assert!(asked.unwrap().example_emails);
+        } else {
+            assert!(asked.unwrap_err().contains("não existe"));
+        }
+        let wrong = read(&[origin, ("OPEN_FATURA_EXAMPLE_EMAILS", "segredo")]);
+        assert!(!wrong.unwrap_err().contains("segredo"));
     }
 
     /// Someone may only have a phone, and a name says who that is.

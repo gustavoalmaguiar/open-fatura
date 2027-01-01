@@ -104,7 +104,7 @@ test('what can pass by itself says whom to talk to only when it happens again', 
 test('what is hidden while someone signs in again does not count as the contact that they can see', async () => {
   const someone = await Someone.signedIn()
   const { page, context } = someone
-  await page.route(`**${app}/series`, (route) => route.fulfill({ status: 200, json: { items: [] } }))
+  await page.route(`**${app}/series`, (route) => route.fulfill({ status: 200, json: { items: [], to_create: null } }))
   await page.reload()
   await page.getByText('Peça-a a quem gere este programa.').waitFor()
   await isShown(page)
@@ -121,7 +121,7 @@ test('what is hidden while someone signs in again does not count as the contact 
 test('a company without a series says whom to ask for one, and once', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
-  await page.route(`**${app}/series`, (route) => route.fulfill({ status: 200, json: { items: [] } }))
+  await page.route(`**${app}/series`, (route) => route.fulfill({ status: 200, json: { items: [], to_create: null } }))
   await page.reload()
   await page.getByText('Peça-a a quem gere este programa.').waitFor()
   await isShown(page)

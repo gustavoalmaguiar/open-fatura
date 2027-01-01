@@ -11,13 +11,13 @@ use common::{
 };
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
-    SessionLimits, WrongKey, invite_administrator, is_migrated, list_companies,
+    SessionLimits, WrongKey, invite_administrator, is_migrated, is_newer, list_companies,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
 use open_fatura_testes::Signer;
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
-use sqlx::{AssertSqlSafe, Executor, Row, SqlSafeStr};
+use sqlx::{AssertSqlSafe, Connection, Executor, Row, SqlSafeStr};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -28,6 +28,38 @@ const DOCUMENT: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{se
 /// The local time and the seconds since 1970 of the current transaction.
 const NOW: &str = "select to_char(now() at time zone 'Europe/Lisbon', 'YYYY-MM-DD\"T\"HH24:MI:SS')
     || ' ' || floor(extract(epoch from now()))";
+
+/// Whoever adds a migration makes `tables_version` again in it. Otherwise the program wouldn't know its own tables.
+#[tokio::test]
+async fn the_tables_say_which_migration_they_are_of() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+    let names = std::fs::read_dir(folder).unwrap();
+    let names = names.map(|it| it.unwrap().file_name().into_string().unwrap());
+    let last = names.max().unwrap();
+    let number: i64 = last.split_once('_').unwrap().0.parse().unwrap();
+    let server = Server::new().await;
+    let mut app = server.connect(APP).await;
+    let said: i64 = sqlx::query_scalar("select tables_version()")
+        .fetch_one(&mut app)
+        .await
+        .unwrap();
+    assert_eq!(said, number, "make tables_version() again in {last}");
+    // The one before is too old, and the one after is of another program.
+    let mut owner = server.connect(OWNER).await;
+    for (of, is_ready, is_ahead) in [
+        (number, true, false),
+        (number - 1, false, false),
+        (number + 1, true, true),
+    ] {
+        let make = format!(
+            "create or replace function tables_version() returns bigint language sql immutable
+                 as 'select {of}::bigint'"
+        );
+        owner.execute(AssertSqlSafe(make)).await.unwrap();
+        let said = (is_migrated(&mut app).await, is_newer(&mut app).await);
+        assert_eq!((said.0.unwrap(), said.1.unwrap()), (is_ready, is_ahead));
+    }
+}
 
 /// Copied from a page, with a letter that nobody sees.
 const NIF: &str = "599999993\u{200b}";
@@ -221,6 +253,24 @@ async fn only_the_last_migration_makes_the_tables_ready() {
     assert!(is_migrated(&mut app).await.unwrap());
 }
 
+/// Someone can add a migration with a lower number than the last one that ran, and it writes its own. Nobody could open the
+/// company after that, and updating again would change nothing.
+#[tokio::test]
+async fn the_last_word_of_an_update_is_its_last_migration() {
+    let server = Server::new().await;
+    let mut owner = server.connect(OWNER).await;
+    let lower = "create or replace function tables_version() returns bigint language sql immutable as 'select 1::bigint'";
+    owner.execute(lower).await.unwrap();
+    assert!(!is_migrated(&mut owner).await.unwrap());
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    assert!(is_migrated(&mut owner).await.unwrap());
+    // It never takes a newer one back. Only the row of its migration says that it ran, and here it isn't there.
+    let newer = lower.replace("select 1", "select 9999");
+    owner.execute(AssertSqlSafe(newer)).await.unwrap();
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    assert!(is_newer(&mut owner).await.unwrap());
+}
+
 /// A company that was already there goes on working after every update, and a copy never starts to by being updated.
 /// A migration that writes the row of `this_database` again fails here: either every company would look like a copy, or
 /// a copy would look right.
@@ -373,17 +423,23 @@ async fn a_document_of_every_version_reads_the_same() {
 
 #[tokio::test]
 async fn documents_from_before_cancelling_are_still_intact() {
-    documents_are_still_intact(2, "Loja 😀").await;
+    documents_are_still_intact(2, "Loja 😀", false).await;
+}
+
+/// As `try-update` does in a copy, so that nobody puts it to use between two migrations.
+#[tokio::test]
+async fn every_migration_also_runs_in_one_transaction() {
+    documents_are_still_intact(3, "Loja 😀", true).await;
 }
 
 #[tokio::test]
 async fn documents_from_before_notes_are_still_intact() {
-    documents_are_still_intact(3, "   ").await;
+    documents_are_still_intact(3, "   ", false).await;
 }
 
 #[tokio::test]
 async fn documents_from_before_corrections_of_vat_are_still_intact() {
-    documents_are_still_intact(4, "北京公司").await;
+    documents_are_still_intact(4, "北京公司", false).await;
 }
 
 /// Drafts are only checked when they are issued, so there may be some that couldn't be saved today.
@@ -393,7 +449,7 @@ async fn drafts_from_before_their_checks_can_be_corrected() {
     first_tables(&server, 6).await;
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let company = Company::before_access(&mut app, 1).await;
+    let company = Company::before_access(&server, &mut app, 1).await;
     let draft = company.draft(&mut app).await;
     let not_a_number = "update draft_lines set quantity = 'NaN' where line_number = 1;
         update drafts set customer_id = null";
@@ -449,7 +505,7 @@ async fn drafts_from_before_their_checks_can_be_corrected() {
 
 #[tokio::test]
 async fn documents_from_before_people_signed_in_are_still_intact() {
-    documents_are_still_intact(6, "Loja 😀").await;
+    documents_are_still_intact(6, "Loja 😀", false).await;
 }
 
 /// People who were already signed in go on with the drafts that they had, and whoever was invited still comes in.
@@ -551,7 +607,7 @@ async fn an_old_company_gets_people_who_can_sign_in() {
     let server = Server::empty().await;
     first_tables(&server, 6).await;
     let mut app = server.connect(APP).await;
-    let old = Company::before_access(&mut app, 1).await;
+    let old = Company::before_access(&server, &mut app, 1).await;
     let mut owner = server.connect(OWNER).await;
     open_fatura_servidor::migrate(&mut owner).await.unwrap();
 
@@ -700,13 +756,13 @@ fn sha256(text: &str) -> String {
 
 /// The name and the NIF of the customer, the unit and a description are ones that can't be issued any more, because their PDF would
 /// have an empty box or nothing at all. A note has to copy them from its invoice.
-async fn documents_are_still_intact(migrations: usize, name: &str) {
+async fn documents_are_still_intact(migrations: usize, name: &str, at_once: bool) {
     let server = Server::empty().await;
     first_tables(&server, migrations).await;
     let signing = Signing::start(&server);
     let signer = signing.signer();
     let mut app = server.connect(APP).await;
-    let company = Company::before_access(&mut app, 1).await;
+    let company = Company::before_access(&server, &mut app, 1).await;
     let renamed = |name: &str, unit: &str| {
         format!("update customers set name = '{name}'; update products set unit = '{unit}'")
     };
@@ -820,7 +876,17 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     }
 
     let mut owner = server.connect(OWNER).await;
-    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    if at_once {
+        let mut tx = owner.begin().await.unwrap();
+        tx.execute("set constraints all immediate").await.unwrap();
+        open_fatura_servidor::migrate_copy(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+        // Or it would be a copy, where nobody can issue.
+        let use_it = "select know_this_database()";
+        owner.execute(use_it).await.unwrap();
+    } else {
+        open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    }
     owner.execute("analyze").await.unwrap();
     // The ones that have no sheet, and no other after them.
     let mut admin = server.connect(ADMIN).await;
@@ -963,7 +1029,7 @@ async fn invoices_and_notes_in_cents_can_be_finished() {
     let signing = Signing::start(&server);
     let signer = signing.signer();
     let mut app = server.connect(APP).await;
-    let company = Company::before_access(&mut app, 1).await;
+    let company = Company::before_access(&server, &mut app, 1).await;
     let series = company.add_series(&mut app, "NC", "V").await;
     let (mut invoices, mut notes): (Vec<Uuid>, Vec<Uuid>) = (Vec::new(), Vec::new());
     let mut previous: [Option<String>; 2] = [None, None];

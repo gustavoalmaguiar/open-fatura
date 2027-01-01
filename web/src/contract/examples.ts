@@ -445,7 +445,32 @@ export const examples = {
           "kind": "RG",
           "training": true
         }
-      ]
+      ],
+      "to_create": {
+        "asks_if_used": "never",
+        "codes": [
+          {
+            "code": "FORM2027",
+            "kind": "FT"
+          },
+          {
+            "code": "FORM2027",
+            "kind": "FR"
+          },
+          {
+            "code": "FORM2027",
+            "kind": "NC"
+          },
+          {
+            "code": "FORM2027",
+            "kind": "ND"
+          },
+          {
+            "code": "FORM2027",
+            "kind": "RG"
+          }
+        ]
+      }
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/series",
@@ -453,6 +478,25 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.SeriesList>,
+  createSeries: {
+    "answer": {
+      "cash_vat": false,
+      "code": "FORM2027",
+      "id": "01980000-0000-7000-9000-000000000005",
+      "kind": "NC",
+      "training": true
+    },
+    "body": {
+      "code": "FORM2027",
+      "confirms_never_used": false,
+      "kind": "NC",
+      "validation_code": null
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/series/01980000-0000-7000-9000-000000000005",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.CreateSeries, T.Series>,
   listCustomers: {
     "answer": {
       "approximate": false,
@@ -2798,6 +2842,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  series_already_created: {
+    "code": "series_already_created",
+    "detail": "Esta série já foi criada, com outro tipo ou outro código. Veja as séries da empresa antes de criar outra.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   draft_deleted: {
     "code": "draft_deleted",
     "detail": "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
@@ -3026,7 +3079,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   company_unavailable: {
     "code": "company_unavailable",
-    "detail": "Esta empresa não está disponível, e tentar outra vez não resolve. Avise quem gere este programa: o motivo está nos registos.",
+    "detail": "Esta empresa não está disponível, e tentar outra vez não resolve. Copie o que escreveu: pode não estar gravado. Avise quem gere este programa: o motivo está nos registos. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     "errors": [],
     "retry_after": null,
     "status": 503,

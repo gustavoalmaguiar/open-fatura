@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "series_already_created",
+  "detail": "Esta série já foi criada, com outro tipo ou outro código. Veja as séries da empresa antes de criar outra.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

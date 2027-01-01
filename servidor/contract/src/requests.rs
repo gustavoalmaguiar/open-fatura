@@ -415,6 +415,19 @@ requests! {
         answer: [200] SeriesList,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
+    /// Only for administrators. Today it's always a series for training. Whoever creates it chooses the identifier. If the
+    /// answer gets lost, ask again: with the same content it's the same series, and with another one it's
+    /// `series_already_created`. Nobody can delete or change a series, and its code never serves again for that kind.
+    CreateSeries: Put "/app/companies/{company}/series/{id}" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: CreateSeries,
+        answer: [200] Series,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields, SeriesAlreadyCreated
+        ],
+    }
     /// By name.
     ListCustomers: Get "/app/companies/{company}/customers" {
         effect: Reads,

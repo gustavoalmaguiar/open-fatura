@@ -81,3 +81,5 @@ create or replace function saved_draft_json(p_draft uuid) returns jsonb language
         from drafts d
         where d.company_id = current_company() and d.id = p_draft
     );
+
+create or replace function tables_version() returns bigint language sql immutable as 'select 54::bigint';

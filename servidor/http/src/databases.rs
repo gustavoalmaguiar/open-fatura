@@ -70,6 +70,23 @@ pub(crate) async fn names_for(
     Ok(places)
 }
 
+/// The ones whose name starts in the same way, and that aren't ours: with something else after it, or of another account.
+/// Whoever put them there may think that they are.
+pub(crate) async fn left_out(database: &Database) -> Result<Vec<String>, String> {
+    let ours = names_for(database, OWNER, Patience::Little).await?;
+    let mut common = connect(&database.named(COMMON), OWNER, Patience::Little).await?;
+    let names = sqlx::query_scalar(
+        "select datname::text from pg_database where starts_with(datname, $1) order by datname",
+    )
+    .bind(database.name())
+    .fetch_all(&mut common)
+    .await;
+    let _ = common.close().await;
+    let mut names: Vec<String> = names.map_err(|error| refused(&error, OWNER))?;
+    names.retain(|name| !ours.iter().any(|it| it.name() == name));
+    Ok(names)
+}
+
 /// Whatever their name.
 async fn of_the_owner(
     database: &Database,

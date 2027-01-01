@@ -44,6 +44,13 @@ pub(crate) fn producer() -> Producer {
     }
 }
 
+/// Whether the documents are of a version with a made-up producer and this one isn't, or the other way around.
+pub(crate) fn is_of_another_kind(before: &BTreeSet<String>, producer: &Producer) -> bool {
+    before
+        .iter()
+        .any(|nif| (nif == Producer::MADE_UP) != producer.is_made_up())
+}
+
 /// Made-up documents never mix with others, because nobody can take them away afterwards. A version without a
 /// producer refuses them too: it would only be found out much later, when the first one with a producer
 /// started, with other records already there.

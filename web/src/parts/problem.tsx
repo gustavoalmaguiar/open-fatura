@@ -49,6 +49,7 @@ export const whoActs: Record<Code, Who> = {
   code_for_oneself: 'administrator',
   needs_invitation: 'person',
   already_issued: 'person',
+  series_already_created: 'person',
   already_replaced: 'person',
   draft_deleted: 'person',
   draft_issued: 'person',

@@ -120,7 +120,7 @@ export const pt = {
 
   problem: {
     silent: 'O servidor não respondeu. Confirme a ligação à internet e tente outra vez.',
-    unavailable: 'Esta empresa não abre, e tentar outra vez não resolve. Avise quem gere este programa.',
+    unavailable: `Esta empresa não abre, e tentar outra vez não resolve. Avise quem gere este programa. Se tiver de faturar entretanto, use ${ELSEWHERE}.`,
     /**
      * When it was only to show something. Nobody asked for anything to be done, and whoever has just issued an invoice would read that
      * it wasn't. Also when the same thing was asked before and got no answer. `null` is what is said anywhere else with that code,
@@ -163,6 +163,7 @@ export const pt = {
       code_for_oneself: null,
       needs_invitation: null,
       already_issued: null,
+      series_already_created: null,
       already_replaced: null,
       draft_deleted: null,
       draft_issued: null,

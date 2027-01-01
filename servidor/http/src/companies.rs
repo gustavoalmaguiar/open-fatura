@@ -289,7 +289,7 @@ impl Companies {
     /// Whoever hands the emails to the mail server that whoever installed the program chose.
     #[must_use]
     #[cfg_attr(
-        not(test),
+        not(any(test, feature = "example-producer")),
         expect(dead_code, reason = "nobody can choose a mail server yet")
     )]
     pub fn sending_by(self, mailer: Arc<dyn Mailer>) -> Self {

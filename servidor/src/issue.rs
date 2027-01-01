@@ -18,7 +18,7 @@ use crate::sending::EmailProblem;
 use crate::sheet::{Facts, KeptSheet};
 use crate::signer::{SignerError, SigningProgram};
 use crate::warning::{DocumentWarning, unusual_rates};
-use crate::writing::begin_to_write;
+use crate::writing::begin_to_issue;
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
     Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, NextDocument,
@@ -26,7 +26,7 @@ use open_fatura_motor::{
 };
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
+use sqlx::{AssertSqlSafe, Executor, Postgres, Row, Transaction};
 use std::collections::BTreeSet;
 use std::{error, fmt, io};
 use uuid::Uuid;
@@ -124,6 +124,8 @@ pub enum IssueError {
     Stopped,
     /// Its series could repeat numbers, until [`use_restored_copy`](crate::use_restored_copy).
     RestoredCopy,
+    /// A newer version of the program changed the tables, and this one can't tell if the documents are as they were issued.
+    NewerDatabase,
     /// The customer or a product changed at the same time, or the series is too busy. Try again.
     Busy,
     /// It doesn't say where a list goes on.
@@ -327,6 +329,7 @@ impl fmt::Display for IssueError {
             Self::KeyNotProved => f.write_str("no document proved which key has this version"),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
             Self::RestoredCopy => f.write_str("this database is a copy that was put back"),
+            Self::NewerDatabase => f.write_str("the tables are of a newer version of the program"),
             Self::Busy => f.write_str("something else is changing the same data, try again"),
             Self::CannotPrint(characters) => {
                 write!(f, "a document can't have these characters: {characters}")
@@ -547,7 +550,7 @@ impl Issuer {
             ..
         } = request;
         // Whoever only reads can see a document, but doesn't get it from here.
-        let (mut tx, _) = begin_to_write(&self.pool, company, session).await?;
+        let (mut tx, _) = begin_to_issue(&self.pool, company, session).await?;
         if let Err(problem) = self.check_corrected(&mut tx, draft, true).await? {
             return Err(refuse(tx, company, problem).await?);
         }
@@ -610,6 +613,8 @@ impl Issuer {
         };
 
         let series = Series::lock(&mut tx, content.series_id).await?;
+        // The tables may have been updated while this waited.
+        refuse_newer(&mut tx).await?;
         if series.stopped {
             return Err(IssueError::Stopped);
         }
@@ -911,10 +916,22 @@ impl Issuer {
 /// tables can turn the protections off, and `open_fatura_access` can take the place of anyone. So only the
 /// owner of the tables can become that one, and not even it sees the same without asking.
 pub(crate) async fn refuse_privileges(pool: &PgPool) -> Result<(), sqlx::Error> {
-    let gets_around: bool = sqlx::query_scalar(
-        "select rolsuper or rolbypassrls or pg_has_role('open_fatura_access', 'member') or exists (
+    if gets_around(&mut *pool.acquire().await?, None).await? {
+        let reason = "the application can't use an account that gets around the protections";
+        return Err(sqlx::Error::Configuration(reason.into()));
+    }
+    Ok(())
+}
+
+/// Whether this account does, or the one that asks. Whoever asks about another one doesn't need its password.
+pub async fn gets_around(
+    connection: &mut PgConnection,
+    account: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select r.rolsuper or r.rolbypassrls or pg_has_role(r.oid, 'open_fatura_access', 'member') or exists (
              select from pg_class
-             where oid = 'documents'::regclass and pg_has_role(relowner, 'member')
+             where oid = 'documents'::regclass and pg_has_role(r.oid, relowner, 'member')
          ) or exists (
              select from pg_roles a
              where a.rolname = 'open_fatura_access' and (a.rolcanlogin or exists (
@@ -924,15 +941,11 @@ pub(crate) async fn refuse_privileges(pool: &PgPool) -> Result<(), sqlx::Error> 
                  ))
              ))
          )
-         from pg_roles where rolname = current_user",
+         from pg_roles r where r.rolname = coalesce($1, current_user)",
     )
-    .fetch_one(pool)
-    .await?;
-    if gets_around {
-        let reason = "the application can't use an account that gets around the protections";
-        return Err(sqlx::Error::Configuration(reason.into()));
-    }
-    Ok(())
+    .bind(account)
+    .fetch_one(connection)
+    .await
 }
 
 /// Starts a transaction for one company, to read and write. With this alone the application sees
@@ -1083,7 +1096,9 @@ pub(crate) async fn refuse(
     match problem {
         Problem::UnknownKey(version) => Ok(IssueError::UnknownKey(version)),
         Problem::Changed(what) => {
-            stop(&mut tx, company, &what).await?;
+            if !stop(&mut tx, company, &what).await? {
+                return Ok(IssueError::NewerDatabase);
+            }
             tx.commit().await?;
             Ok(IssueError::Stopped)
         }
@@ -1109,13 +1124,43 @@ pub(crate) async fn refuse_to_save(
     refuse(tx, company, problem).await
 }
 
+/// Whether the tables are of a newer version of the program. An error, or an answer that takes too long, isn't one: then
+/// everything goes on as if nobody had asked. It's apart, because after an error Postgres does nothing more.
+///
+/// Ask after whatever it waits for. To ask again only works if other tables were opened meanwhile: otherwise Postgres can
+/// give the first answer.
+pub(crate) async fn is_surely_newer(tx: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    tx.execute("savepoint version; set local statement_timeout = '2s'")
+        .await?;
+    let is_newer = crate::is_newer(tx).await;
+    // Closed too, and not only undone as `rollback` does: a document and its lines can't be of different parts.
+    tx.execute("rollback to savepoint version; release savepoint version")
+        .await?;
+    Ok(is_newer.unwrap_or(false))
+}
+
+/// Before saving anything: whoever writes in tables that it doesn't know could leave something out.
+pub(crate) async fn refuse_newer(tx: &mut PgConnection) -> Result<(), IssueError> {
+    match is_surely_newer(tx).await? {
+        true => Err(IssueError::NewerDatabase),
+        false => Ok(()),
+    }
+}
+
 /// Stops the company, unless it's already stopped for this reason. It's saved with the rest of the
 /// transaction.
+///
+/// `false` if the tables are of a newer version, and then nothing stops: what looks changed may only have something that
+/// this version doesn't know. The program looks when it opens the company, but the tables can change after that. In a
+/// transaction that only sees what there was when it started, the answer can be from before, and then the company stops.
 pub(crate) async fn stop(
     tx: &mut PgConnection,
     company: Uuid,
     problem: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
+    if is_surely_newer(tx).await? {
+        return Ok(false);
+    }
     sqlx::query(
         "insert into integrity_failures (company_id, problem)
          select $1, $2 where not exists (
@@ -1127,7 +1172,7 @@ pub(crate) async fn stop(
     .bind(problem)
     .execute(tx)
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 /// A locked series, and the time at which it was locked.

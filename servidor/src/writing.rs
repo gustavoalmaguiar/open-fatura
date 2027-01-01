@@ -5,7 +5,7 @@
 use crate::access::{Session, begin_for, set_session};
 use crate::draft::{Draft, ProposedValues};
 use crate::integrity::snapshot;
-use crate::issue::{IssueError, Issuer, is_too_long};
+use crate::issue::{IssueError, Issuer, is_too_long, refuse_newer};
 use crate::note::{Correctable, NoteCorrection};
 use crate::paid::Paid;
 use crate::problem::{FieldProblem, ProblemCode, amount, date, storable};
@@ -31,6 +31,17 @@ pub enum Actor {
 /// Starts to save something, and gives the code of whoever asks. Someone who only reads finds that out
 /// before anything else.
 pub(crate) async fn begin_to_write(
+    pool: &PgPool,
+    company: Uuid,
+    session: &Session,
+) -> Result<(Transaction<'static, Postgres>, String), IssueError> {
+    let (mut tx, code) = begin_to_issue(pool, company, session).await?;
+    refuse_newer(&mut tx).await?;
+    Ok((tx, code))
+}
+
+/// The same, for whoever still has to wait for a series: it calls [`refuse_newer`] only after that.
+pub(crate) async fn begin_to_issue(
     pool: &PgPool,
     company: Uuid,
     session: &Session,
