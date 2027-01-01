@@ -563,7 +563,7 @@ As bases de dados mudam com o programa, e só num sentido: uma versão antiga n�
 
 1. **Compila a versão nova noutra pasta**, como no [passo 1 da instalação](#experimentar), sem mexer na que está a trabalhar. Se a que tens foi compilada com o produtor fictício, para [emitir faturas de formação](#emitir-uma-fatura-de-formação), compila esta da mesma maneira. O programa fica então em `target/debug/open-fatura`.
 
-   **Antes de parares a antiga,** [experimenta a nova em cópias](#experimentar-uma-versão). Só segues se acabar com `0`, ou se ele disser que a base é de uma versão muito antiga.
+   **Antes de parares a antiga,** [experimenta a nova em cópias](#experimentar-uma-versão). Só segues se acabar com `0`. A única exceção são cópias que ele diga serem de uma versão muito antiga, porque não se conseguem experimentar. Uma cópia sem tabelas não ficou reposta: apaga-a e repete o passo 1 de lá.
 2. **Pára a antiga**, com Ctrl-C ou SIGTERM, e espera que escreva `stopped`. Se alguma coisa a arranca sozinha, como o systemd, desliga também isso, em todas as máquinas onde ela esteja. **O programa que assina fica a correr:** o novo fala com ele pelo mesmo socket. Se o parares, o de testes faz outra chave.
 3. **Faz uma [cópia de cada base de dados](#repor-uma-cópia)**, já com o programa parado, para não faltar nenhum documento. Guarda com elas a pasta de `OPEN_FATURA_KEYS` e o ficheiro de `OPEN_FATURA_COMPANIES`.
 4. **Atualiza as tabelas**, com o programa novo e as mesmas variáveis:

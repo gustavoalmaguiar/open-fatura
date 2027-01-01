@@ -114,10 +114,17 @@ async fn why_not_now(
     owner: &mut PgConnection,
     place: &Database,
 ) -> Result<Option<&'static str>, sqlx::Error> {
+    // Postgres only keeps all of it or nothing, with `--single-transaction`.
+    let is_whole = "select to_regclass('public.companies') is not null";
+    if !sqlx::query_scalar(is_whole).fetch_one(&mut *owner).await? {
+        return Ok(Some(
+            "não tem tabelas, e o pg_restore não chegou ao fim. Apague-a e reponha-a outra vez",
+        ));
+    }
     let knows = "select to_regclass('public.this_database') is not null";
     if !sqlx::query_scalar(knows).fetch_one(&mut *owner).await? {
         return Ok(Some(
-            "não sabe dizer se é uma cópia, porque é de uma versão muito antiga ou não tem tabelas",
+            "não sabe dizer se é uma cópia, porque é de uma versão muito antiga, e não se consegue experimentar",
         ));
     }
     // `is_same_database` also says no after the files of a whole server were recovered, or after another machine took its
@@ -325,7 +332,7 @@ pub(crate) async fn try_each(place: &KeyPlace, producer: &Producer) -> Result<Tr
     for copy in &places {
         match connect_to_copy(copy).await {
             Ok(owner) => drop(owner.close().await),
-            Err(why) => others.push(format!("  {}: {why}.", copy.name())),
+            Err(why) => others.push(format!("  {}: {}.", copy.name(), why.trim_end_matches('.'))),
         }
     }
     if !others.is_empty() {
@@ -397,7 +404,7 @@ pub(crate) async fn try_each(place: &KeyPlace, producer: &Producer) -> Result<Tr
                 let _ = owner.close().await;
                 copies.push(copy.name());
             }
-            Err(why) => others.push(format!("  {}: {why}.", copy.name())),
+            Err(why) => others.push(format!("  {}: {}.", copy.name(), why.trim_end_matches('.'))),
         }
     }
     if !others.is_empty() {

@@ -641,7 +641,10 @@ pub(crate) async fn update_copy(copy: &Database) -> Result<(), String> {
     let updated = update_copy_in(&mut owner, copy).await;
     updated.map_err(|error| match error {
         NotUpdated::Migration(_, _, reason) | NotUpdated::Other(reason) => reason,
-    })
+    })?;
+    // Only here. Whoever tries a version would be told to update, and that would be the real ones.
+    say_what_is_missing(&mut owner, copy).await;
+    Ok(())
 }
 
 /// Why the tables weren't updated.
@@ -691,9 +694,7 @@ pub(crate) async fn update_copy_in(
     not_updated(result).map_err(|reason| match of_the_migration {
         Some((number, code)) => NotUpdated::Migration(number, code, reason),
         None => NotUpdated::Other(reason),
-    })?;
-    say_what_is_missing(owner, copy).await;
-    Ok(())
+    })
 }
 
 /// Whether every document of a copy is as it was issued. What puts it back goes on after an error, and can leave half

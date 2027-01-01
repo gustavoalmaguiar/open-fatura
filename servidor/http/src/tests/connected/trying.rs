@@ -492,6 +492,20 @@ async fn an_extension_that_is_refused_undoes_nothing() {
     assert!(it.is_updated(COPY).await);
 }
 
+/// The disk was full, for instance. Whoever heard that it's very old would go on without trying anything.
+#[tokio::test]
+async fn a_copy_that_was_not_put_back_is_not_an_old_one() {
+    let it = Trying::new().await;
+    let empty = format!("create database {COPY} owner {OWNER}");
+    it.machine.admin(&empty).await;
+    let reason = it.run(COPY).await.unwrap_err();
+    assert!(
+        reason.contains("o pg_restore não chegou ao fim"),
+        "{reason}"
+    );
+    assert!(!reason.contains("muito antiga"), "{reason}");
+}
+
 /// What the guide asks before someone deletes one.
 fn asked_before_deleting() -> &'static str {
     let guide = include_str!("../../../../../docs/servidor-http.md");
