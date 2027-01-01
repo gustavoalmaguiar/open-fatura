@@ -122,3 +122,5 @@ grant execute on function mark_email_mistake, take_back_email_mistake to open_fa
 
 reset role;
 revoke create on schema public from open_fatura_access;
+
+create or replace function tables_version() returns bigint language sql immutable as 'select 55::bigint';

@@ -1,0 +1,19 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/series/01980000-0000-7000-9000-000000000005",
+  "revision": null,
+  "query": null,
+  "body": {
+    "kind": "NC",
+    "code": "FORM2027",
+    "validation_code": null,
+    "confirms_never_used": false
+  },
+  "status": 200,
+  "answer": {
+    "id": "01980000-0000-7000-9000-000000000005",
+    "kind": "NC",
+    "code": "FORM2027",
+    "cash_vat": false,
+    "training": true
+  }
+}

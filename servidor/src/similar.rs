@@ -5,6 +5,7 @@
 //! mistake only finds nothing. Each search reads every record of the company, as the others do: with the rules that
 //! separate the companies, Postgres doesn't use an index for this.
 
+use sqlx::Connection;
 use sqlx::PgConnection;
 
 /// The function of the extension, as Postgres looks for it.
@@ -168,7 +169,12 @@ pub async fn finds_mistakes(connection: &mut PgConnection) -> Result<bool, sqlx:
 /// are already the new ones, so it can't fail: [`finds_mistakes`] says if it's there.
 pub(crate) async fn add_extension(connection: &mut PgConnection) {
     let add = "create extension if not exists fuzzystrmatch with schema public";
-    let _ = sqlx::query(add).execute(connection).await;
+    // By itself, or a refusal would undo the update of whoever does all of it in one transaction.
+    if let Ok(mut tx) = connection.begin().await
+        && sqlx::query(add).execute(&mut *tx).await.is_ok()
+    {
+        let _ = tx.commit().await;
+    }
 }
 
 #[cfg(test)]

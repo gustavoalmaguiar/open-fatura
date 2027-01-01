@@ -14,6 +14,8 @@ mod databases;
 mod documents;
 mod drafts;
 mod emails;
+#[cfg(any(test, feature = "example-producer"))]
+mod example_mailer;
 mod exports;
 mod keys;
 mod listed;
@@ -33,6 +35,7 @@ mod session;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod trying;
 mod work;
 
 pub use commands::{Command, Ending, Options};
@@ -88,6 +91,18 @@ pub async fn command(
     result
 }
 
+/// Tries this version in copies of the companies, and says if it can be installed. The reason why it can't is in Portuguese.
+#[tokio::main]
+pub async fn try_update(place: KeyPlace) -> Result<Ending, String> {
+    log::hide_panic_messages();
+    log::start().map_err(no_log)?;
+    let producer = producer::producer();
+    let doing = trying::try_all(&place, &producer);
+    let result = tell_if_stuck(&place.database, STUCK, doing, tell).await;
+    log::finish();
+    result
+}
+
 /// Gets the public keys back from the database, for someone to confirm, and says what to do with them. The
 /// reason why it can't is in Portuguese.
 #[tokio::main]
@@ -124,8 +139,18 @@ async fn run(config: Config) -> Result<(), String> {
     let companies = select! {
         biased;
         () = stop.asked() => return Ok(()),
-        companies = Companies::open(&config.outside, producer::producer()) => Arc::new(companies?),
+        companies = Companies::open(&config.outside, producer::producer()) => companies?,
     };
+    #[cfg(feature = "example-producer")]
+    let companies = if config.example_emails {
+        log::note(
+            "EMAILS A FINGIR: nenhum sai deste computador. O endereço diz o que o programa responde.",
+        );
+        companies.sending_by(Arc::new(example_mailer::ExampleMailer))
+    } else {
+        companies
+    };
+    let companies = Arc::new(companies);
     let failed = |error| format!("Não foi possível usar {}: {error}.", config.listen);
     let listener = stream::listen(config.listen).map_err(failed)?;
     log::ready(listener.local_addr().map_err(failed)?);

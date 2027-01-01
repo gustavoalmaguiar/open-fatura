@@ -421,6 +421,9 @@ async fn a_wrong_start_says_why() {
         ),
         ("OPEN_FATURA_SCREENS", "/nowhere", "index.html"),
         ("OPEN_FATURA_SCREEN", "/nowhere", "não existe"),
+        // Only the version with the made-up producer knows it.
+        #[cfg(not(feature = "example-producer"))]
+        ("OPEN_FATURA_EXAMPLE_EMAILS", "yes", "não existe"),
         ("OPEN_FATURA_KEYS", "/nowhere", "ler a pasta"),
         ("OPEN_FATURA_DATABASE", &elsewhere, "create-company"),
     ] {
@@ -622,6 +625,22 @@ async fn nobody_waits_for_postgres_without_knowing() {
             "{said}"
         );
     }
+}
+
+/// Whoever writes a script stops there, and nothing changes in what isn't a copy.
+#[tokio::test]
+async fn a_version_is_only_tried_in_copies() {
+    let postgres = Server::new().await;
+    let keys = postgres.folder().join("keys");
+    std::fs::create_dir(&keys).unwrap();
+    let mut program = program();
+    program.arg("try-update");
+    program.env("OPEN_FATURA_DATABASE", postgres.address());
+    program.env("OPEN_FATURA_KEYS", &keys);
+    let output = program.output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("Nada mudou em nenhuma"), "{said}");
 }
 
 /// The two commands of a new installation, one after the other.

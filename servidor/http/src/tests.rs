@@ -622,6 +622,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::RemovePerson
             | Request::OfferRecovery
             | Request::RequireNewPassword
+            | Request::CreateSeries
             | Request::CancelReceipt
             | Request::MarkEmailMistake
             | Request::TakeBackEmailMistake

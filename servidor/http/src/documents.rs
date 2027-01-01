@@ -5,14 +5,14 @@ use crate::answer::{Answer, Failure};
 use crate::asked::Asked;
 use crate::company::shown_particulars;
 use crate::people::{self, role};
-use crate::records::USUAL_PAGE;
+use crate::records::{USUAL_PAGE, name_of};
 use crate::refusals::{confirmed, refused, refused_cancellation};
 use crate::services::Services;
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
-    Access, CancelRequest, Cancellation, CustomerOnPaper, DocumentReference, DocumentTax, Issued,
-    Issuer, LineAmounts, Page, PrintError, PrintRequest, Printed, Settled, ShownDocument,
-    file_name, known_name,
+    Access, AsksIfUsed, CancelRequest, Cancellation, CustomerOnPaper, DocumentReference,
+    DocumentTax, Issued, Issuer, LineAmounts, OpenSeries, Page, PrintError, PrintRequest, Printed,
+    Settled, ShownDocument, WantedSeries, file_name, known_name,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -57,20 +57,57 @@ pub(crate) async fn get_company(access: &Access, asked: &Asked) -> Result<Answer
 }
 
 pub(crate) async fn list_series(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
-    let series = access.open_series(asked.company()?, asked.session()?).await;
-    let series = series.map_err(|error| people::refused(error, ""))?;
-    let items = series.into_iter().map(|it| {
-        Ok(contract::Series {
-            id: it.id,
-            kind: named(&it.kind)?,
-            code: it.code,
-            cash_vat: it.cash_vat,
-            training: it.training,
+    let (company, session) = (asked.company()?, asked.session()?);
+    let refused = |error| people::refused(error, "");
+    let open = access.open_series(company, session).await;
+    let items = open.map_err(refused)?.into_iter().map(series);
+    let items = items.collect::<Result<_, Failure>>()?;
+    let to_create = access.series_to_create(company, session).await;
+    let to_create = to_create.map_err(refused)?.map(|it| {
+        let codes = it.codes.into_iter().map(|(kind, code)| {
+            let kind = named(&kind)?;
+            Ok(contract::SeriesCode { kind, code })
+        });
+        Ok::<_, Failure>(contract::SeriesToCreate {
+            asks_if_used: match it.asks_if_used {
+                AsksIfUsed::Never => contract::AsksIfUsed::Never,
+                AsksIfUsed::IfChanged => contract::AsksIfUsed::IfChanged,
+                AsksIfUsed::Always => contract::AsksIfUsed::Always,
+            },
+            codes: codes.collect::<Result<_, Failure>>()?,
         })
     });
-    Answer::json(&contract::SeriesList {
-        items: items.collect::<Result<_, Failure>>()?,
+    let to_create = to_create.transpose()?;
+    Answer::json(&contract::SeriesList { items, to_create })
+}
+
+fn series(it: OpenSeries) -> Result<contract::Series, Failure> {
+    Ok(contract::Series {
+        id: it.id,
+        kind: named(&it.kind)?,
+        code: it.code,
+        cash_vat: it.cash_vat,
+        training: it.training,
     })
+}
+
+pub(crate) async fn create_series(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::CreateSeries {
+        kind,
+        code,
+        validation_code,
+        confirms_never_used,
+    } = asked.body()?;
+    let wanted = WantedSeries {
+        id: asked.id()?,
+        kind: &name_of(&kind)?,
+        code: &code,
+        validation_code: validation_code.as_deref(),
+        confirms_never_used,
+    };
+    let created = access.create_series(asked.company()?, asked.session()?, wanted);
+    let created = created.await.map_err(|error| people::refused(error, ""))?;
+    Answer::json(&series(created)?)
 }
 
 pub(crate) async fn get_document(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {

@@ -411,6 +411,7 @@ async fn answer(
             Request::OfferRecovery => company::offer_recovery(access, &asked).await,
             Request::RequireNewPassword => company::require_new_password(access, &asked).await,
             Request::ListSeries => documents::list_series(access, &asked).await,
+            Request::CreateSeries => documents::create_series(access, &asked).await,
             Request::ListCustomers => records::list_customers(issuer, &asked).await,
             Request::GetCustomer => records::get_customer(issuer, &asked).await,
             Request::SaveCustomer => records::save_customer(issuer, &asked).await,
