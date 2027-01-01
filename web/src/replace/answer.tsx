@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Who the right customer is, and what the notes before were. Nothing goes out from this page.
 import { useEffect, useState } from 'react'
+import { MissingSeries } from '../company/missing-series.tsx'
 import { usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import type { EarlierNote, FieldProblem, ReplacementCheck } from '../contract/types.ts'
@@ -9,7 +10,6 @@ import { withCents } from '../numbers.ts'
 import { CustomerPart, type Waits } from '../draft/customer.tsx'
 import { Tried } from '../draft/doubt.tsx'
 import { Button } from '../parts/button.tsx'
-import { Contact } from '../parts/contact.tsx'
 import { Radios } from '../parts/field.tsx'
 import { Link } from '../parts/link.tsx'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
@@ -33,7 +33,7 @@ type Props = {
   top: FieldProblem[]
   /** The kind of series that there is none of. */
   missing: 'FT' | 'NC' | null
-  onSeries: () => void
+  isCashVat: boolean
   failure: Refusal | null
   onRetry: () => void
   /** The address says that someone tried and lost the answer. */
@@ -43,7 +43,7 @@ type Props = {
   onReview: () => void
 }
 
-export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason, top, missing, onSeries, failure, onRetry, wasLost, isComplete, startsForActivity, onReview }: Props) {
+export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason, top, missing, isCashVat, failure, onRetry, wasLost, isComplete, startsForActivity, onReview }: Props) {
   const { company, login, ask } = usePlaceOf()
   const [search, setSearch] = useState<string | null>(null)
   const [isInForm, setInForm] = useState(false)
@@ -109,15 +109,7 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
               {it.code === 'receipts_stay' && receipts.length > 0 && <Receipts items={receipts} />}
             </Notice>
           ))}
-          {missing && (
-            <Notice look="bad" title={missing === 'NC' ? t.correct.noSeries('NC') : t.company.noSeries}>
-              <p>{missing === 'NC' ? t.correct.noSeriesText : t.company.noSeriesText}</p>
-              <Contact />
-              <p className="actions">
-                <Button onClick={onSeries}>{t.common.retry}</Button>
-              </p>
-            </Notice>
-          )}
+          {missing && <MissingSeries key={missing} kind={missing} isMissing without={t.replace.withoutSeries} isCashVat={isCashVat} />}
           <p className="actions">
             <Button onClick={back}>{t.correct.toDocument}</Button>
           </p>

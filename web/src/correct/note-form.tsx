@@ -2,6 +2,7 @@
 // What comes back or changes in an invoice, line by line. It's saved as the draft of a note, which someone reviews
 // before issuing it. The only thing that is worked out here is a difference of prices, and it shows.
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { MissingSeries } from '../company/missing-series.tsx'
 import { usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import { exemptionReasons } from '../contract/tax.ts'
@@ -10,7 +11,6 @@ import { rateOn } from '../draft/compare.ts'
 import { inField, NO_NIF, PRICE_PLACES } from '../draft/content.ts'
 import { amountOf, isSameAmount, readNumber, units, withCents } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
-import { Contact } from '../parts/contact.tsx'
 import { Choice } from '../parts/choice.tsx'
 import { Field, Radios } from '../parts/field.tsx'
 import { Link } from '../parts/link.tsx'
@@ -44,7 +44,7 @@ const aboutOf = ({ correctable }: Known) => JSON.stringify(correctable)
 const worksOut = { returned: returnOf, units: returnOf, price: priceOf, vat: vatOf }
 
 export function NoteForm({ document, start, why, onBack }: Props) {
-  const { company, allSeries, reload, shelf } = usePlaceOf()
+  const { company, allSeries, shelf } = usePlaceOf()
   /** What they wrote here before going to the review, or to one of the notes. */
   const place = `${document.id} ${why}`
   const [{ before, isOld }] = useState(() => {
@@ -267,15 +267,7 @@ export function NoteForm({ document, start, why, onBack }: Props) {
                 <p>{text.deadline.confirm}</p>
               </Notice>
             )}
-            {change.is === 'note' && !series && (
-              <Notice look="bad" title={text.noSeries(change.kind)}>
-                <p>{text.noSeriesText}</p>
-                <Contact />
-                <p className="actions">
-                  <Button onClick={reload}>{t.common.retry}</Button>
-                </p>
-              </Notice>
-            )}
+            {change.is === 'note' && <MissingSeries key={change.kind} kind={change.kind} isMissing={!series} without={text.withoutSeries} isCashVat={correctable.cash_vat} />}
             {refusal && <Refused {...refusal} />}
           </>
         )}

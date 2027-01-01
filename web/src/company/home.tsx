@@ -13,6 +13,7 @@ import { Title } from '../parts/title.tsx'
 import { addressOf, go } from '../route.ts'
 import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
+import { MissingSeries } from './missing-series.tsx'
 import { List, usePages } from './pages.tsx'
 import { usePlaceOf } from './place.tsx'
 
@@ -49,7 +50,9 @@ export function Home() {
     const timer = setTimeout(() => setLate(true), PATIENCE)
     return () => clearTimeout(timer)
   }, [isRead])
-  const canBegin = canWrite && series.length > 0
+  /** The button is with what says that there is a series now. */
+  const [wasCreated, setCreated] = useState(false)
+  const canBegin = canWrite && series.length > 0 && !wasCreated
   const begin = () => go({ at: 'draft', company, id: crypto.randomUUID(), isNew: true })
 
   const own = (
@@ -115,11 +118,14 @@ export function Home() {
           <Contact />
         </Notice>
       )}
-      {canWrite && series.length === 0 && (
-        <Notice title={t.company.noSeries}>
-          <p>{t.company.noSeriesText}</p>
-          <Contact />
-        </Notice>
+      {canWrite && (
+        <MissingSeries kind="FT" isMissing={series.length === 0} without={t.company.withoutSeries} onCreated={() => setCreated(true)}>
+          <p className="actions">
+            <Button look="main" onClick={begin}>
+              {t.company.new}
+            </Button>
+          </p>
+        </MissingSeries>
       )}
       {isLate ? (
         <>

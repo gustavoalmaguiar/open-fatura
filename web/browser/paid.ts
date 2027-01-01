@@ -400,7 +400,7 @@ test('without that series nobody is asked, and whoever registers money of today 
   await page.getByRole('button', { name: NOW, exact: true }).click()
   await someone.title(/^Documento de teste FT .* emitido$/)
   await page.getByRole('button', { name: 'Registar pagamento' }).click()
-  await page.getByText('Recebe na hora? Peça uma série de faturas-recibo').waitFor()
+  await page.getByText('Recebe na hora? Com uma série de faturas-recibo').waitFor()
   await someone.looksRight('114-recebe-na-hora')
   await someone.leaves()
 })

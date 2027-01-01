@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The first invoice ever: a new installation has a company, a series and a code, and nothing else. Run it with:
+// The first invoice ever: a new installation has a company and a code, and nothing else. Run it with:
 // scripts/try-screens.py --empty -- pnpm --dir web first-invoice
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
@@ -26,9 +26,15 @@ test('from the code of the administrator to the first PDF', async () => {
   await someone.title('Rascunhos')
   await page.getByText('Ainda não há rascunhos.').waitFor()
   await page.getByText('Ainda não há documentos emitidos.').waitFor()
+  // There is nothing to begin with yet, and one press is enough.
+  assert.equal(await page.getByRole('button', { name: 'Nova fatura' }).count(), 0)
+  const create = page.getByRole('button', { name: /^Criar a série das faturas: FORM\d{4}$/ })
+  await create.waitFor()
   await someone.looksRight('16-empresa-vazia')
-
-  await page.getByRole('button', { name: 'Nova fatura' }).click()
+  await create.click()
+  await page.getByRole('heading', { name: /^A série FORM\d{4} está criada$/ }).waitFor()
+  await someone.looksRight('16-serie-criada')
+  await page.getByRole('region', { name: /está criada$/ }).getByRole('button', { name: 'Nova fatura' }).click()
   await page.getByRole('option', { name: 'Cliente novo' }).waitFor()
   await someone.looksRight('16-primeiro-cliente')
   await page.keyboard.type('Oficina Exemplo')
@@ -68,9 +74,10 @@ test('from the code of the administrator to the first PDF', async () => {
   await page.keyboard.press('ControlOrMeta+Enter')
   await someone.title('Emitir este documento de teste?')
   await page.getByRole('button', { name: 'Emitir documento de teste' }).click()
-  await someone.title('Documento de teste FT FORM2026/1 emitido')
+  // The code that is offered has the year.
+  await someone.title(/^Documento de teste FT FORM\d{4}\/1 emitido$/)
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Descarregar PDF' }).click()])
-  assert.equal(file.suggestedFilename(), 'FT-FORM2026-1.pdf')
+  assert.match(file.suggestedFilename(), /^FT-FORM\d{4}-1\.pdf$/)
   await page.getByText('Descarregou o original').waitFor()
   await someone.leaves()
 })

@@ -937,7 +937,7 @@ Estão em [`web/`](../web/src/app.tsx). Por agora servem para entrar, escolher a
 scripts/try-screens.py
 ```
 
-Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o código do administrador e o endereço onde se usa, como numa instalação nova. Ctrl-C pára tudo e apaga os dados, que estão numa pasta nova em `/tmp`. Com `--keep`, ficam lá.
+Com `--empty`, há uma só empresa, sem séries, clientes nem faturas: a primeira série cria-se no ecrã. O comando dá o código do administrador e o endereço onde se usa, como numa instalação nova. Ctrl-C pára tudo e apaga os dados, que estão numa pasta nova em `/tmp`. Com `--keep`, ficam lá.
 
 | O que os ecrãs fazem | Porquê |
 |---|---|
