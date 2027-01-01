@@ -119,7 +119,8 @@ test('when nobody knows if it was issued, the screen says so until there is a do
   await page.clock.setSystemTime(new Date('2026-12-30T10:15:55Z'))
   await again.click()
   await nobodyAnswers()
-  await page.getByText('Às 10:15 voltámos a perguntar, e ainda não o encontrámos.', { exact: true }).waitFor()
+  // A moment later, the page also says it to whoever can't see it, in another element.
+  await page.locator('p').filter({ hasText: 'Às 10:15 voltámos a perguntar, e ainda não o encontrámos.' }).waitFor()
 
   // It may be out, so nobody writes in it before someone looks. Without an answer that's all there is to say.
   await page.getByRole('button', { name: 'Voltar a editar' }).click()
