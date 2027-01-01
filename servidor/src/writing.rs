@@ -689,7 +689,7 @@ impl Issuer {
         let shown: Option<Json<Draft>> = row.try_get("shown")?;
         match (saved, shown) {
             (Some(Json(saved)), Some(Json(mut shown))) => {
-                shown.read_so_far(&mut tx).await?;
+                shown.read_rest(&mut tx).await?;
                 let correction = match invoice.flatten() {
                     Some(invoice) => chosen(&mut tx, &saved.content, invoice).await?,
                     None => None,

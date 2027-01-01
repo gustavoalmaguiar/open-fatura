@@ -99,6 +99,8 @@ pub enum ProblemCode {
     CustomerWithoutName,
     /// The name is missing, and nobody said whether they are a taxable person. Only whoever isn't can go without it.
     NameUnlessPrivate,
+    /// Only a warning: the NIF is of a person, the VAT is reversed, and nobody said whether they are a taxable person.
+    MayBePrivate,
     /// A document of the company was changed after it was issued, and nothing can be issued.
     CompanyStopped,
     /// This version of the program doesn't say who makes it, so nothing can be issued.
@@ -125,6 +127,12 @@ pub enum ProblemCode {
     MarginScheme,
     /// The reason for not having VAT is about who buys, so the record of a product can't have it.
     DependsOnCustomer,
+    /// The reason is only for selling to a taxable person. The value of this and of the next two is the reason.
+    NeedsTaxablePerson,
+    /// The reason is only for a customer whose NIF is in the invoice.
+    NeedsCustomerNif,
+    /// The same, with their name and where they live.
+    NeedsCustomerAddress,
     TooManyRegions,
     TooLarge,
     /// The PDF doesn't have some of its characters.
@@ -280,6 +288,7 @@ impl ProblemCode {
             Self::CustomerWithoutAddress => "customer_without_address",
             Self::CustomerWithoutName => "customer_without_name",
             Self::NameUnlessPrivate => "name_unless_private",
+            Self::MayBePrivate => "may_be_private",
             Self::CompanyStopped => "company_stopped",
             Self::NoProducer => "no_producer",
             Self::SeriesClosed => "series_closed",
@@ -298,6 +307,9 @@ impl ProblemCode {
             Self::NotValidOnDate => "not_valid_on_date",
             Self::MarginScheme => "margin_scheme",
             Self::DependsOnCustomer => "depends_on_customer",
+            Self::NeedsTaxablePerson => "needs_taxable_person",
+            Self::NeedsCustomerNif => "needs_customer_nif",
+            Self::NeedsCustomerAddress => "needs_customer_address",
             Self::TooManyRegions => "too_many_regions",
             Self::TooLarge => "too_large",
             Self::CannotPrint => "cannot_print",
@@ -390,6 +402,7 @@ impl fmt::Display for ProblemCode {
             }
             Self::CustomerWithoutName => "the invoice only has the NIF of the customer",
             Self::NameUnlessPrivate => "only whoever isn't a taxable person can go without a name",
+            Self::MayBePrivate => "nobody said whether this person is a taxable person",
             Self::CompanyStopped => "the company is stopped, because its documents changed",
             Self::NoProducer => "this version doesn't say who makes it",
             Self::SeriesClosed => "the series is closed",
@@ -410,6 +423,11 @@ impl fmt::Display for ProblemCode {
             Self::NotValidOnDate => "this reason isn't valid on this date",
             Self::MarginScheme => "margin schemes aren't supported yet",
             Self::DependsOnCustomer => "the reason depends on the customer, and not on the product",
+            Self::NeedsTaxablePerson => "this reason is only for a taxable person",
+            Self::NeedsCustomerNif => "this reason needs the NIF of the customer",
+            Self::NeedsCustomerAddress => {
+                "this reason needs the name and the address of the customer"
+            }
             Self::TooManyRegions => "a QR code has room for three tax regions",
             Self::TooLarge => "the total doesn't fit in the QR code",
             Self::CannotPrint => "the PDF can't show some of its characters",

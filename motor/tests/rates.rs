@@ -3,7 +3,7 @@
 //! `src/exemption.rs`.
 #![allow(clippy::unwrap_used)]
 
-use open_fatura_motor::{ExemptionReason, TaxRegion, VatCategory, vat_rate, vat_rates};
+use open_fatura_motor::{Buyer, ExemptionReason, TaxRegion, VatCategory, vat_rate, vat_rates};
 
 const MAINLAND: TaxRegion = TaxRegion::MAINLAND;
 const AZORES: TaxRegion = TaxRegion::AZORES;
@@ -113,6 +113,33 @@ fn a_reverse_charge_depends_on_the_customer() {
             let about_the_sale = ["M05", "M16", "M44", "M46"].contains(&reason.code());
             assert_eq!(depends, about_the_sale, "{}", reason.code());
         }
+    }
+}
+
+/// Nobody else can pay it (Código do IVA, article 2(1)).
+#[test]
+fn a_reverse_charge_is_only_for_a_taxable_person() {
+    let asks = |code: &str| ExemptionReason::from_code(code).unwrap().buyer();
+    for reason in ExemptionReason::all() {
+        let is_reversed = reason.mention() == "IVA - autoliquidação";
+        let is_for_them = matches!(
+            reason.buyer(),
+            Some(Buyer::TaxablePerson | Buyer::TaxablePersonAnywhere)
+        );
+        assert_eq!(is_for_them, is_reversed, "{}", reason.code());
+        // What asks something of who buys is never about the product alone.
+        assert!(
+            reason.buyer().is_none() || reason.depends_on_customer(),
+            "{}",
+            reason.code()
+        );
+    }
+    assert_eq!(asks("M31"), Some(Buyer::TaxablePerson));
+    assert_eq!(asks("M40"), Some(Buyer::TaxablePersonAnywhere));
+    assert_eq!(asks("M16"), Some(Buyer::WithNif));
+    assert_eq!(asks("M46"), Some(Buyer::WithAddress));
+    for code in ["M05", "M07", "M10", "M44", "M99"] {
+        assert_eq!(asks(code), None, "{code}");
     }
 }
 

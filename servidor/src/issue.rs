@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::access::{Session, begin_for};
+use crate::buyer::buyer_problems;
 use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
@@ -1334,6 +1335,9 @@ impl Series {
         // A note has the customer of its invoice, as it was.
         if !is_note && draft.customer.as_ref().is_some_and(lacks_name) {
             return Err(SaftError::InvalidField("CompanyName").into());
+        }
+        if self.recovers_year.is_none() && !buyer_problems(draft).is_empty() {
+            return Err(SaftError::InvalidField("TaxExemptionCode").into());
         }
         draft.check_vat_note(&self.kind)?;
         let unknown = draft

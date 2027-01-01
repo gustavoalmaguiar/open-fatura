@@ -273,6 +273,41 @@ async fn an_invoice_without_a_name_also_comes_back() {
     assert_intact(&lost.it.server, &lost.it.signing, 2).await;
 }
 
+/// An older version didn't ask who buys. The customer has that invoice, and a note is what corrects it.
+#[tokio::test]
+async fn an_invoice_that_would_be_refused_today_also_comes_back() {
+    let mut lost = lose_an_invoice().await;
+    let draft = lost.draft(lost.series).await;
+    let nobody = format!(
+        "update drafts set customer_id = null, final_consumer = true where id = '{draft}';
+         update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M31'
+             where draft_id = '{draft}'"
+    );
+    let it = &mut lost.it;
+    it.company.run(&mut it.app, &nobody).await.unwrap();
+    let check = it.issuer.check_draft(it.company.id, &it.company.ana, draft);
+    assert_eq!(check.await.unwrap().problems, []);
+    let original = Original {
+        customer_nif: "999999990".into(),
+        vat: "0".into(),
+        gross: "105.02".into(),
+        is_of_a_new_series: true,
+        ..lost.original()
+    };
+    let recovered = lost.recover(draft, &original).await.unwrap();
+    assert_eq!(recovered.lines[0].exemption_code.as_deref(), Some("M31"));
+
+    let it = &mut lost.it;
+    let credit = it.company.add_series(&mut it.app, "NC", "N").await;
+    let lines = [(1, "1", "1")];
+    let note = it
+        .company
+        .note(&mut it.app, credit, recovered.id, &lines)
+        .await;
+    let check = it.issuer.check_draft(it.company.id, &it.company.ana, note);
+    assert_eq!(check.await.unwrap().problems, []);
+}
+
 #[tokio::test]
 async fn refuses_what_does_not_match_the_duplicate() {
     let mut lost = lose_an_invoice().await;

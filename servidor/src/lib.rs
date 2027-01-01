@@ -3,6 +3,7 @@
 //! that a mistake in the application can't get around them.
 
 mod access;
+mod buyer;
 mod cancel;
 mod check;
 mod company_lines;

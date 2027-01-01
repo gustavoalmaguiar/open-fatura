@@ -16,7 +16,7 @@ mod totals;
 
 pub use dates::is_date;
 pub use decimal::parse_decimal;
-pub use exemption::ExemptionReason;
+pub use exemption::{Buyer, ExemptionReason};
 pub use nif::is_likely_nif;
 pub use number::{DocumentNumber, InvalidNumber, InvalidValidationCode, is_series_identifier};
 pub use qr::{Amounts, QrError, QrFields};

@@ -22,7 +22,7 @@ use std::{error, fmt};
 use uuid::Uuid;
 
 /// What SAF-T has when an address isn't known.
-const UNKNOWN: &str = "Desconhecido";
+pub(crate) const UNKNOWN: &str = "Desconhecido";
 
 /// What SAF-T has when nobody said the name, which is mandatory there. The AT gives this word for a record with only a
 /// NIF (frequently asked question 2755). The same as `known_name` in the database.

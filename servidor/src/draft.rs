@@ -119,7 +119,7 @@ pub struct DraftCustomer {
     pub postal_code: String,
     pub country: String,
     /// It doesn't go to the document, and it isn't part of the fingerprint: it only changes the
-    /// warnings.
+    /// warnings, and which lines can have no VAT.
     #[serde(default, skip_serializing)]
     pub is_taxable_person: Option<bool>,
     /// Whether part of the record is already locked. It isn't part of the fingerprint either.
@@ -256,12 +256,36 @@ impl Draft {
         let Some(Json(mut draft)) = draft else {
             return Ok(None);
         };
-        draft.read_so_far(tx).await?;
+        draft.read_rest(tx).await?;
         Ok(Some(draft))
     }
 
+    /// What `shown_draft_json` doesn't have. Whoever reads it needs this too, or the check and issuing would see two things.
+    pub(crate) async fn read_rest(&mut self, tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+        self.read_so_far(tx).await?;
+        self.read_who_buys(tx).await
+    }
+
+    /// A note has the customer as the invoice does, which doesn't say whether they are a taxable person. Only a correction of
+    /// the VAT can need it (`buyer.rs`).
+    async fn read_who_buys(&mut self, tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+        if self.corrects.is_some()
+            && self.corrects_vat()
+            && let Some(customer) = &mut self.customer
+        {
+            customer.is_taxable_person = sqlx::query_scalar(
+                "select is_taxable_person from customers
+                 where company_id = current_company() and id = $1",
+            )
+            .bind(customer.id)
+            .fetch_one(tx)
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Reads what the other credit notes took from the invoice, if this is a credit note.
-    pub(crate) async fn read_so_far(&mut self, tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+    async fn read_so_far(&mut self, tx: &mut PgConnection) -> Result<(), sqlx::Error> {
         let Some(invoice) = &mut self.corrects else {
             return Ok(());
         };

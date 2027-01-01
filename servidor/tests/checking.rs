@@ -492,6 +492,235 @@ async fn warns_without_refusing() {
     assert!(issue(&it, &checked).await.is_ok());
 }
 
+/// The customers that a sale can have, by what the invoice would say of them.
+const BUYERS: [(&str, &str); 6] = [
+    ("nobody", ""),
+    ("company", "nif = '500000001'"),
+    ("person", "nif = '123456789', is_taxable_person = false"),
+    ("worker", "nif = '123456789', is_taxable_person = true"),
+    ("without a NIF", "nif = null"),
+    ("without a home", "nif = '500000002', city = 'Desconhecido'"),
+];
+
+/// A draft with something without VAT for this customer, in the second line.
+async fn draft_for(it: &mut Setup, buyer: &str, reason: &str) -> Uuid {
+    let (_, record) = BUYERS.iter().find(|(name, _)| *name == buyer).unwrap();
+    let (company, draft) = (it.company.id, it.company.draft(&mut it.app).await);
+    let customer = Uuid::now_v7();
+    let code = &customer.simple().to_string()[12..];
+    let chosen = match *record {
+        "" => format!("update drafts set customer_id = null, final_consumer = true where id = '{draft}'"),
+        record => format!(
+            "insert into customers (company_id, id, code, name, address, city, postal_code, country)
+                 values ('{company}', '{customer}', '{code}', 'Cliente', 'Rua B, 2', 'Porto', '4000-001', 'PT');
+             update customers set {record} where id = '{customer}';
+             update drafts set customer_id = '{customer}' where id = '{draft}'"
+        ),
+    };
+    let sql = format!(
+        "{chosen};
+         update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = '{reason}'
+             where draft_id = '{draft}' and line_number = 3"
+    );
+    run(it, &sql).await;
+    draft
+}
+
+/// Whoever buys pays the VAT, or takes the goods away, so the law says who that can be (`Buyer`, in the engine). What is
+/// refused here is also refused when issuing.
+#[tokio::test]
+async fn some_reasons_are_not_for_everyone() {
+    let mut it = setup().await;
+    let (taxable, nif, home) = (
+        "needs_taxable_person",
+        "needs_customer_nif",
+        "needs_customer_address",
+    );
+    let nobody = |code| vec![("nobody", code)];
+    let to_reverse = vec![
+        ("nobody", taxable),
+        ("person", taxable),
+        ("without a NIF", taxable),
+    ];
+    for (reasons, refused) in [
+        (
+            vec![
+                "M30", "M31", "M32", "M33", "M34", "M35", "M41", "M42", "M43",
+            ],
+            to_reverse.clone(),
+        ),
+        // Someone from abroad may have no NIF.
+        (vec!["M40"], to_reverse[..2].to_vec()),
+        (vec!["M16"], vec![("nobody", nif), ("without a NIF", nif)]),
+        (
+            vec!["M46"],
+            [nobody(home), vec![("without a home", home)]].concat(),
+        ),
+        // A journey to another country, and what a person has done to a house abroad.
+        (vec!["M05", "M44", "M07", "M10"], vec![]),
+    ] {
+        for reason in reasons {
+            for (buyer, _) in BUYERS {
+                let draft = draft_for(&mut it, buyer, reason).await;
+                let (checked, _) = agree(&it, draft).await;
+                let expected = refused.iter().filter(|(name, _)| *name == buyer);
+                let expected: Vec<_> = expected
+                    .map(|(_, code)| (*code, 2, "exemption_code"))
+                    .collect();
+                assert_eq!(told(&checked.problems), expected, "{reason}, {buyer}");
+                for problem in &checked.problems {
+                    assert_eq!(problem.value.as_deref(), Some(reason));
+                }
+            }
+        }
+    }
+}
+
+/// The same in an invoice-receipt. While nobody chose the customer, that is the only thing to say.
+#[tokio::test]
+async fn whoever_pays_at_once_can_not_reverse_the_vat_either() {
+    let mut it = setup().await;
+    let receipts = it.company.add_series(&mut it.app, "FR", "R").await;
+    let paid = format!(
+        "update drafts set series_id = '{receipts}' where series_id <> '{receipts}';
+         insert into draft_payments select company_id, id, 1, 'NU' from drafts where not exists (
+             select from draft_payments p where p.draft_id = drafts.id
+         )"
+    );
+    for (buyer, expected) in [
+        (
+            "nobody",
+            vec![("needs_taxable_person", 2, "exemption_code")],
+        ),
+        ("company", vec![]),
+    ] {
+        let draft = draft_for(&mut it, buyer, "M31").await;
+        run(&mut it, &paid).await;
+        assert_eq!(told(&agree(&it, draft).await.0.problems), expected);
+    }
+    let draft = draft_for(&mut it, "nobody", "M31").await;
+    let not_chosen = format!("update drafts set final_consumer = false where id = '{draft}'");
+    run(&mut it, &not_chosen).await;
+    let checked = check(&it, draft).await;
+    assert_eq!(told(&checked.problems), [("required", 0, "customer")]);
+}
+
+/// Whoever works for themselves has the NIF of a person, so only the record can say it. It asks, and refuses nothing.
+#[tokio::test]
+async fn asks_whether_a_person_has_a_business() {
+    let mut it = setup().await;
+    let asked = ("may_be_private", 0, "customer.nif");
+    let nobody_knows = "update customers set is_taxable_person = null where nif = '123456789'";
+    for (buyer, reason, is_asked) in [
+        ("person", "M31", true),
+        ("person", "M40", true),
+        ("person", "M16", false),
+        ("person", "M07", false),
+        ("company", "M31", false),
+    ] {
+        let draft = draft_for(&mut it, buyer, reason).await;
+        run(&mut it, nobody_knows).await;
+        let (checked, document) = agree(&it, draft).await;
+        assert!(document.is_some(), "{buyer}, {reason}");
+        assert_eq!(
+            told(&checked.warnings).contains(&asked),
+            is_asked,
+            "{buyer}, {reason}"
+        );
+        assert_eq!(checked.to_confirm, []);
+    }
+    let draft = draft_for(&mut it, "worker", "M31").await;
+    let checked = check(&it, draft).await;
+    assert!(!told(&checked.warnings).contains(&asked));
+}
+
+/// From VAT that was charged to a reverse charge, which someone has to be able to pay.
+#[tokio::test]
+async fn a_note_that_only_corrects_the_vat_asks_who_buys() {
+    let mut it = setup().await;
+    let credit = it.company.add_series(&mut it.app, "NC", "N").await;
+    let debit = it.company.add_series(&mut it.app, "ND", "D").await;
+    let with_vat =
+        "update draft_lines set vat_category = 'NOR', vat_percent = 23, exemption_code = null";
+    let reversed =
+        "update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M31'";
+    let refused = [("needs_taxable_person", 1, "exemption_code")];
+    let asked = ("may_be_private", 0, "customer.nif");
+    for (buyer, may_pay) in [
+        ("nobody", false),
+        ("company", true),
+        ("person", false),
+        ("worker", true),
+        ("without a NIF", false),
+    ] {
+        let draft = draft_for(&mut it, buyer, "M07").await;
+        run(&mut it, with_vat).await;
+        let invoice = agree(&it, draft).await.1.unwrap();
+        let note = correct_vat(&mut it, credit, invoice.id, &[1]).await;
+        run(&mut it, reversed).await;
+        let (checked, issued) = agree(&it, note).await;
+        assert_eq!(issued.is_some(), may_pay, "{buyer}");
+        assert!(!told(&checked.warnings).contains(&asked), "{buyer}");
+        if may_pay {
+            continue;
+        }
+        assert_eq!(told(&checked.problems), refused, "{buyer}");
+        assert_eq!(checked.problems[0].value.as_deref(), Some("M31"));
+        // To give back what they bought is still possible, and so is another rate.
+        let less =
+            "update draft_lines set vat_category = 'RED', vat_percent = 6, exemption_code = null";
+        run(&mut it, less).await;
+        assert_eq!(told(&agree(&it, note).await.0.problems), [], "{buyer}");
+        let back = it
+            .company
+            .note(&mut it.app, credit, invoice.id, &[(2, "1", "45")]);
+        let back = back.await;
+        assert_eq!(told(&agree(&it, back).await.0.problems), [], "{buyer}");
+    }
+
+    // Nobody said it yet, and the record can.
+    let draft = draft_for(&mut it, "person", "M07").await;
+    run(&mut it, with_vat).await;
+    let nobody_knows = "update customers set is_taxable_person = null where nif = '123456789'";
+    run(&mut it, nobody_knows).await;
+    let invoice = agree(&it, draft).await.1.unwrap();
+    let note = correct_vat(&mut it, credit, invoice.id, &[1]).await;
+    run(&mut it, reversed).await;
+    let (checked, issued) = agree(&it, note).await;
+    assert!(told(&checked.warnings).contains(&asked));
+    assert!(issued.is_some());
+
+    // The VAT goes back to who sold, whoever bought.
+    let private = "update customers set is_taxable_person = false where nif = '123456789'";
+    let draft = draft_for(&mut it, "worker", "M31").await;
+    let invoice = agree(&it, draft).await.1.unwrap();
+    run(&mut it, private).await;
+    let note = correct_vat(&mut it, debit, invoice.id, &[2]).await;
+    let (checked, _) = agree(&it, note).await;
+    assert_eq!(told(&checked.problems), []);
+}
+
+/// It's how what already came out is corrected, whatever the record says by now.
+#[tokio::test]
+async fn a_note_with_the_reason_of_its_invoice_does_not_ask_who_buys() {
+    let mut it = setup().await;
+    let credit = it.company.add_series(&mut it.app, "NC", "N").await;
+    let draft = draft_for(&mut it, "company", "M31").await;
+    let (_, invoice) = agree(&it, draft).await;
+    let invoice = invoice.unwrap();
+    let private = "update customers set is_taxable_person = false";
+    run(&mut it, private).await;
+    let lines = [(2, "1", "45")];
+    let note = it.company.note(&mut it.app, credit, invoice.id, &lines);
+    let note = note.await;
+    let (checked, note) = agree(&it, note).await;
+    assert_eq!(told(&checked.problems), []);
+    assert_eq!(
+        note.unwrap().lines[0].exemption_code.as_deref(),
+        Some("M31")
+    );
+}
+
 /// Despacho n.º 8632/2014, 3.4.1: the program says that the name wasn't filled in, and it isn't something to confirm.
 #[tokio::test]
 async fn says_that_the_customer_has_no_name() {
