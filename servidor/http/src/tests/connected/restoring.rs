@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-struct Machine {
-    server: Connected,
+pub(super) struct Machine {
+    pub(super) server: Connected,
     login: String,
     /// Someone with a password of their own, the first of the made-up ones.
     rita: String,
@@ -24,7 +24,7 @@ struct Machine {
 const MAIN: &str = "open_fatura";
 
 impl Machine {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let place = Arc::new(Place::new().await);
         let server = Connected::start_in(place, Limits::default(), Screens::default()).await;
         let mut machine = Self {
@@ -57,14 +57,14 @@ impl Machine {
         assert!(output.status.success(), "{program}: {said}");
     }
 
-    fn copy(&self) -> PathBuf {
+    pub(super) fn copy(&self) -> PathBuf {
         let file = self.server.place.postgres.folder().join("copy");
         let to = file.to_str().unwrap();
         self.postgres("pg_dump", &["-Fc", "-f", to, MAIN]);
         file
     }
 
-    async fn admin(&self, sql: &str) {
+    pub(super) async fn admin(&self, sql: &str) {
         let mut admin = self
             .server
             .place
@@ -75,16 +75,22 @@ impl Machine {
     }
 
     /// In another database, and with the broken one put aside.
-    async fn put_back(&self, file: &Path, name: &str) {
+    pub(super) async fn put_back(&self, file: &Path, name: &str) {
         self.admin(&format!("create database {name} owner {OWNER}"))
             .await;
         self.postgres("pg_restore", &["--dbname", name, file.to_str().unwrap()]);
     }
 
+    /// Until nobody is in it.
+    pub(super) async fn empty(&self, name: &str) {
+        let away = format!(
+            "select pg_terminate_backend(pid, 60000) from pg_stat_activity where datname = '{name}'"
+        );
+        self.admin(&away).await;
+    }
+
     async fn put_aside(&self) {
-        let away =
-            "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'open_fatura'";
-        self.admin(away).await;
+        self.empty(MAIN).await;
         self.admin("alter database open_fatura rename to broken")
             .await;
     }

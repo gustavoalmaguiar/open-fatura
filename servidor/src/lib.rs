@@ -50,7 +50,7 @@ pub use check::{DraftCheck, DraftTotals};
 pub use company_lines::CompanyLines;
 pub use describe::{
     Check, ClosedFailure, Description, Finding, KeyState, NamedDocument, OpenFailure, Restoration,
-    Said, SeriesState, SignatureState, last_migration,
+    Said, SeriesState, SignatureState, last_migration, without_names,
 };
 pub use document::{
     Document, DocumentLine, DocumentTax, DocumentWithholding, Issued, LineAmounts, Settled,
@@ -65,10 +65,11 @@ pub use emails::{
 };
 pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
-    check_kind, check_series, create_company_once, create_series, is_likely_company, open_failures,
+    check_kind, check_series, count_issued, create_company_once, create_series, is_likely_company,
+    open_failures,
 };
 pub use integrity::{CheckError, Checked, Checker, Keys, WrongKey, has_signed, registered_keys};
-pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
+pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer, gets_around};
 pub use letters::is_hidden;
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use new_series::{AsksIfUsed, SeriesToCreate, WantedSeries};

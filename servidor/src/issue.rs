@@ -913,10 +913,22 @@ impl Issuer {
 /// tables can turn the protections off, and `open_fatura_access` can take the place of anyone. So only the
 /// owner of the tables can become that one, and not even it sees the same without asking.
 pub(crate) async fn refuse_privileges(pool: &PgPool) -> Result<(), sqlx::Error> {
-    let gets_around: bool = sqlx::query_scalar(
-        "select rolsuper or rolbypassrls or pg_has_role('open_fatura_access', 'member') or exists (
+    if gets_around(&mut *pool.acquire().await?, None).await? {
+        let reason = "the application can't use an account that gets around the protections";
+        return Err(sqlx::Error::Configuration(reason.into()));
+    }
+    Ok(())
+}
+
+/// Whether this account does, or the one that asks. Whoever asks about another one doesn't need its password.
+pub async fn gets_around(
+    connection: &mut PgConnection,
+    account: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select r.rolsuper or r.rolbypassrls or pg_has_role(r.oid, 'open_fatura_access', 'member') or exists (
              select from pg_class
-             where oid = 'documents'::regclass and pg_has_role(relowner, 'member')
+             where oid = 'documents'::regclass and pg_has_role(r.oid, relowner, 'member')
          ) or exists (
              select from pg_roles a
              where a.rolname = 'open_fatura_access' and (a.rolcanlogin or exists (
@@ -926,15 +938,11 @@ pub(crate) async fn refuse_privileges(pool: &PgPool) -> Result<(), sqlx::Error> 
                  ))
              ))
          )
-         from pg_roles where rolname = current_user",
+         from pg_roles r where r.rolname = coalesce($1, current_user)",
     )
-    .fetch_one(pool)
-    .await?;
-    if gets_around {
-        let reason = "the application can't use an account that gets around the protections";
-        return Err(sqlx::Error::Configuration(reason.into()));
-    }
-    Ok(())
+    .bind(account)
+    .fetch_one(connection)
+    .await
 }
 
 /// Starts a transaction for one company, to read and write. With this alone the application sees
