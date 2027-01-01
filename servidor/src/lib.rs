@@ -315,9 +315,9 @@ const MIGRATIONS: [(i64, &str, &str); 51] = [
         include_str!("../migrations/0051_create_series.sql"),
     ),
     (
-        95,
+        52,
         "tables version",
-        include_str!("../migrations/0095_tables_version.sql"),
+        include_str!("../migrations/0052_tables_version.sql"),
     ),
 ];
 

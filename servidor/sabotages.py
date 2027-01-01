@@ -2581,5 +2581,5 @@ SABOTAGES = [
     ("nobody hears why the number couldn't be written", "servidor/src/lib.rs", "    written?;\n    unlocked?;\n", "    unlocked?;\n    written?;\n", ["-p", "open-fatura-servidor", "--test", "newer"]),
     ("two versions write their number at once", "servidor/src/lib.rs", "    connection.lock().await?;\n", "", ["-p", "open-fatura-servidor", "--test", "newer"]),
     ("a series is created in the tables of a newer version", "servidor/src/new_series.rs", "        let mut tx = begin_to_change(&self.pool, company, session).await?;\n        let mut problems", "        let mut tx = begin_for(&self.pool, company, session).await?;\n        let mut problems", ["-p", "open-fatura-servidor", "--test", "newer"]),
-    ("the last migration doesn't say its number", "servidor/migrations/0095_tables_version.sql", "select 95::bigint", "select 94::bigint", ["--test", "migrating"]),
+    ("the last migration doesn't say its number", "servidor/migrations/0052_tables_version.sql", "select 52::bigint", "select 51::bigint", ["--test", "migrating"]),
 ]
