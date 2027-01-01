@@ -13,7 +13,7 @@ use crate::integrity::{
 };
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, LARGE_SALE_IN_CASH, Series, confirm, just_saved,
-    log_confirmed, refuse, refuse_to_save,
+    log_confirmed, refuse, refuse_newer, refuse_to_save,
 };
 use crate::letters::{is_blank, missing_from_font};
 use crate::mode::Mode;
@@ -26,7 +26,7 @@ use crate::rows::Rows;
 use crate::saft::decimal;
 use crate::sheet::{Facts, KeptSheet};
 use crate::warning::DocumentWarning;
-use crate::writing::begin_to_write;
+use crate::writing::begin_to_issue;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
 use open_fatura_motor::{
     Amounts, Decimal, DocumentNumber, LastDocument, NumberingError, QrError, QrFields,
@@ -1718,7 +1718,7 @@ impl Issuer {
             seen,
             confirmed,
         } = request;
-        let (mut tx, _) = begin_to_write(&self.pool, company, session).await?;
+        let (mut tx, _) = begin_to_issue(&self.pool, company, session).await?;
         if let Some(problem) = content.too_long() {
             return Err(ReceiptError::Invalid(vec![problem]));
         }
@@ -1733,6 +1733,8 @@ impl Issuer {
             Some(RECEIPT) => Some(Series::lock(&mut tx, content.series_id).await?),
             _ => None,
         };
+        // The tables may have been updated while this waited.
+        refuse_newer(&mut tx).await?;
         // Only now, because the same request may have been issued while this one waited.
         if let Some(shown) = self.show_receipt_in(&mut tx, id).await? {
             return match shown {
@@ -1920,6 +1922,8 @@ impl Issuer {
             .bind(receipt)
             .fetch_one(&mut *tx)
             .await?;
+        // The tables may have been updated while this waited.
+        refuse_newer(tx).await?;
         let user_code: String = row.try_get("user_code")?;
         if !row.try_get::<bool, _>("is_admin")? {
             return Err(IssueError::NotAllowed);

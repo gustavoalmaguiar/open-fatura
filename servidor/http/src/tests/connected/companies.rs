@@ -377,6 +377,12 @@ async fn a_company_that_is_wrong_closes_without_stopping_the_others() {
             "create table kept as select * from companies; delete from companies",
             "insert into companies select * from kept",
         ),
+        // A newer version of the program was there meanwhile.
+        (
+            "alter function tables_version rename to before_the_update;
+             create function tables_version() returns bigint language sql immutable as 'select 9999::bigint'",
+            "drop function tables_version; alter function before_the_update rename to tables_version",
+        ),
     ] {
         let two = Two::new().await;
         let companies = &two.server.companies;

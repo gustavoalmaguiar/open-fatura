@@ -799,3 +799,55 @@ async fn the_local_time_goes_back_when_the_company_moves() {
         assert_eq!(problem.errors[0].code, FieldCode::DateBeforeLast);
     }
 }
+
+/// A new company has no series, and nothing goes out without one. Whoever runs the program doesn't have to do anything.
+#[tokio::test]
+async fn an_administrator_creates_a_series_and_someone_issues_in_it() {
+    let server = Connected::usual().await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let create = |id: Uuid, code: &str| {
+        let body = json!({"kind": "NC", "code": code, "validation_code": null, "confirms_never_used": false});
+        (Request::CreateSeries, id, body)
+    };
+    let list = chefe.gets(Request::ListSeries, Uuid::nil()).await;
+    let offered = &list["to_create"]["codes"][2];
+    assert_eq!(offered["kind"], "NC");
+    let code = offered["code"].as_str().unwrap().to_string();
+
+    let id = Uuid::now_v7();
+    let (request, _, body) = create(id, &code);
+    let got = ana.ask_about(request, id, body.clone()).await;
+    got.refuses(request, Code::NotAllowed);
+    // Twice, as if the first answer got lost.
+    for _ in 0..2 {
+        let got = chefe.ask_about(request, id, body.clone()).await;
+        let expected =
+            json!({"id": id, "kind": "NC", "code": code, "cash_vat": false, "training": true});
+        assert_eq!(got.answers(request), expected);
+    }
+    let list = ana.gets(Request::ListSeries, Uuid::nil()).await;
+    let created =
+        json!({"id": id, "kind": "NC", "code": code, "cash_vat": false, "training": true});
+    assert!(list["items"].as_array().unwrap().contains(&created));
+    assert_eq!(list["to_create"], Value::Null);
+
+    let (_, _, other) = create(id, "OUTRO");
+    let got = chefe.ask_about(request, id, other).await;
+    got.refuses(request, Code::SeriesAlreadyCreated);
+    let (_, again, mut wrong) = create(Uuid::now_v7(), &code.to_lowercase());
+    let got = chefe.ask_about(request, again, wrong.clone()).await;
+    let problem = got.refuses(request, Code::InvalidFields);
+    assert_eq!(json!(problem.errors[0].code), "series_code_taken");
+    wrong["validation_code"] = json!("ABCD2345");
+    let got = chefe.ask_about(request, again, wrong).await;
+    let problem = got.refuses(request, Code::InvalidFields);
+    assert_eq!(pointers(&problem), ["/validation_code"]);
+    // One is enough for the same documents, and the screen goes on with it.
+    let (_, second, body) = create(Uuid::now_v7(), "OUTRO");
+    let got = chefe.ask_about(request, second, body).await;
+    let problem = got.refuses(request, Code::InvalidFields);
+    assert_eq!(pointers(&problem), ["/kind"]);
+    assert_eq!(json!(problem.errors[0].code), "series_already_open");
+    assert_eq!(problem.errors[0].value, Some(code));
+}
