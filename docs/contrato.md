@@ -628,7 +628,7 @@ A pergunta é **"Já usou este código noutro programa, ou antes de repor uma c�
 |---|---|---|
 | Até novembro de 2026 | 5 do mês seguinte | [Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 2, na redação da Lei n.º 12/2022 |
 | Dezembro de 2026, comunicados em janeiro de 2027 | 5, por precaução | A regra nova já está em vigor nesse dia, mas não encontrámos nada que diga se vale para documentos de antes. Não se sabe, por isso usa-se o prazo mais curto |
-| Janeiro de 2027 em diante | 7 do mês seguinte | [Orçamento do Estado para 2027](https://app.parlamento.pt/webutils/docs/doc.pdf?path=c445e5b2-5910-4d64-9897-25d116509b2f&fich=63024757-51ad-4792-a3d2-dc85ccfa198b.docx&Inline=true), artigo 123.º, em vigor a 1 de janeiro de 2027. A 28 de dezembro de 2026 ainda não o encontrámos no Diário da República: confirma-o antes de o pores num ecrã |
+| Janeiro de 2027 em diante | 7 do mês seguinte | [Lei n.º 71-D/2026](https://diariodarepublica.pt/dr/detalhe/lei/71-d-2026-1208661855), o Orçamento do Estado para 2027, artigo 123.º, em vigor a 1 de janeiro de 2027 |
 
 O que se comunica em agosto pode seguir até ao último dia desse mês, sem penalidade ([pergunta frequente 4944](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)). O ecrã mostra o prazo normal e diz isto ao lado.
 
