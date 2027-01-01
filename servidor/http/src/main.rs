@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use open_fatura_servidor_http::{
     Around, Command, Config, Database, Ending, KeyPlace, Options, command as run_command,
-    recover_keys, start, update,
+    recover_keys, start, try_update, update,
 };
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -15,6 +15,7 @@ const USAGE: &str = "\
 Uso:
   open-fatura serve                 Responde aos ecrãs
   open-fatura migrate               Atualiza as tabelas de todas as empresas
+  open-fatura try-update            Experimenta esta versão em cópias das empresas, antes de a instalar
   open-fatura recover-keys          Tira da base de dados as chaves públicas que faltam em OPEN_FATURA_KEYS,
                                     para alguém as confirmar
 
@@ -77,6 +78,7 @@ fn main() -> ExitCode {
                 println!("{said}");
                 Ending::Done
             }),
+        ["try-update"] => KeyPlace::read_for_copies(std::env::vars_os()).and_then(try_update),
         ["recover-keys"] => KeyPlace::read(std::env::vars_os())
             .and_then(recover_keys)
             .map(done),
@@ -100,6 +102,10 @@ fn main() -> ExitCode {
         Ok(Ending::DoneBut(reason)) => {
             say(&reason);
             ExitCode::from(4)
+        }
+        Ok(Ending::DoNotInstall(reason)) => {
+            say(&reason);
+            ExitCode::from(5)
         }
         Err(reason) => {
             say(&reason);

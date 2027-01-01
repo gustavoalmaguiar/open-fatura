@@ -4,7 +4,7 @@
 use super::common::{ADMIN, APP, CHECKS, OWNER};
 use super::*;
 use crate::config::Database;
-use crate::services::{Patience, connect, refused as told, update};
+use crate::services::{Patience, connect, owner, refused as told, update};
 use sqlx::error::{DatabaseError, ErrorKind};
 use sqlx::{AssertSqlSafe, Executor};
 use std::borrow::Cow;
@@ -111,6 +111,33 @@ async fn whoever_is_refused_by_a_busy_postgres_knows_its_code() {
     // It said nothing, so there is no code.
     let lost = told(&sqlx::Error::PoolTimedOut, APP);
     assert!(!lost.contains("código"));
+}
+
+/// The one that is installed again after an update. Nothing is wrong with the documents, so it says which one to install.
+#[tokio::test]
+async fn the_tables_of_a_newer_version_are_left_alone() {
+    let place = Place::new().await;
+    common::Company::new(&place.postgres, 1).await;
+    let mut admin = place.postgres.connect(ADMIN).await;
+    // What a migration leaves: its row, and its number in the function.
+    let newer =
+        "insert into _sqlx_migrations (version, description, success, checksum, execution_time)
+            values (9999, 'newer', true, 'x', 0);
+        create or replace function tables_version() returns bigint language sql immutable
+            as 'select 9999::bigint'";
+    admin.execute(newer).await.unwrap();
+    for reason in [
+        refused(place.outside.clone()).await,
+        update(&place.outside.database).await.unwrap_err(),
+        // The commands of whoever installs the program, such as the one that creates a series.
+        owner(&place.outside.database).await.unwrap_err(),
+    ] {
+        assert!(reason.contains("alguém já a atualizou"), "{reason}");
+        assert!(
+            reason.contains("Instale a versão que a atualizou"),
+            "{reason}"
+        );
+    }
 }
 
 /// It would only say what the migration says, in English and with nothing to do about it.

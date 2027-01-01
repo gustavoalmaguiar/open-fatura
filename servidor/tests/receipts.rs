@@ -796,7 +796,7 @@ async fn only_what_can_be_received_has_receipts() {
              values ('{}', '{cash}', 'FT', 'CX', 'CAIXA00000', true)",
         company.id
     );
-    company.run(&mut it.it.app, &sql).await.unwrap();
+    company.by_owner(&sql).await.unwrap();
     let mut in_cash = company.clone();
     in_cash.series[0] = cash;
     let draft = in_cash.draft(&mut it.it.app).await;
@@ -1270,7 +1270,7 @@ async fn a_closed_series_takes_no_receipts() {
         "update series set closed_at = now() where id = '{}'",
         it.series
     );
-    it.it.company.run(&mut it.it.app, &close).await.unwrap();
+    it.it.company.by_owner(&close).await.unwrap();
     let result = it.issue(&it.content(&[(&invoice, "10")])).await;
     assert_eq!(codes(result), [(Code::SeriesClosed, "series_id", None)]);
     // The one of the cash accounting scheme would be `RC`.
@@ -1279,7 +1279,7 @@ async fn a_closed_series_takes_no_receipts() {
              values ('{}', 'RG', 'X', 'XXXXXXXX', true)",
         it.it.company.id
     );
-    let error = it.it.company.run(&mut it.it.app, &sql).await.unwrap_err();
+    let error = it.it.company.by_owner(&sql).await.unwrap_err();
     assert!(message(error).contains("receipts_outside_cash_vat"));
 }
 
@@ -1298,6 +1298,25 @@ async fn a_draft_in_a_series_of_receipts_stops_nobody() {
         "{result:?}"
     );
     assert!(!it.it.is_stopped().await);
+}
+
+#[tokio::test]
+async fn an_older_version_leaves_the_receipts_alone() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, TOTAL).await;
+    let second = it.it.issue().await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let updated =
+        "create or replace function tables_version() returns bigint language sql immutable
+        as 'select 9999::bigint'";
+    admin.execute(updated).await.unwrap();
+    let result = it.cancel(&receipt).await;
+    let is_it = matches!(result, Err(IssueError::NewerDatabase));
+    assert!(is_it, "{result:?}");
+    let other = it.receive_again(&second, "10").await;
+    let other = format!("{other:?}");
+    assert!(other.contains("NewerDatabase"), "{other}");
 }
 
 /// Our choice, as with invoices. What it settled is outstanding again.

@@ -400,13 +400,10 @@ async fn a_database_that_cannot_be_read_only_stops_new_companies() {
 async fn a_company_with_the_tables_of_another_version_waits_for_the_update() {
     let mut desk = Desk::new().await;
     desk.create().await;
-    // As if the last migration didn't run yet. This is how `is_migrated` knows, and it changes with each one.
-    let library = include_str!("../../../src/lib.rs");
-    let made = library.split_once("const LAST_MADE: &str = \"").unwrap().1;
-    let made = made.split_once('"').unwrap().0;
+    // As if the last migration didn't run yet. This is how `is_migrated` knows.
     let mut admin = desk.postgres.connect(ADMIN).await;
-    let before = format!("alter function {made} rename to not_made_yet");
-    admin.execute(AssertSqlSafe(before)).await.unwrap();
+    let before = "create or replace function tables_version() returns bigint language sql immutable as 'select 1::bigint'";
+    admin.execute(before).await.unwrap();
     let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
     result.unwrap();
     assert!(said.contains("open-fatura migrate"), "{said}");

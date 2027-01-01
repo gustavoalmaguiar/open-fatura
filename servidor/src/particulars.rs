@@ -2,7 +2,7 @@
 //! What some companies and some trades have to say in what they write (Código das Sociedades Comerciais, article 171, and
 //! the laws of each trade, in docs/contrato.md). No document has it yet: the ones for training have who makes the program.
 
-use crate::access::{Access, AccessError, Session, all_right, begin_for};
+use crate::access::{Access, AccessError, Session, all_right, begin_to_change};
 use crate::letters::is_hidden;
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
 use open_fatura_motor::{Decimal, saft::is_company_id};
@@ -388,7 +388,7 @@ impl Access {
         particulars: &Particulars,
         confirms_equity: bool,
     ) -> Result<i64, AccessError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         // If someone else changes it after this, the revision isn't the same any more, and nothing is saved.
         let (now, kept): (i64, Option<Json<Vec<Registration>>>) = sqlx::query_as(
             "select revision, registrations from companies where id = current_company()",

@@ -169,6 +169,19 @@ pub async fn use_restored_copy(
         .map(|it| serde_json::json!({ "kind": it.kind, "code": it.code, "last_number": it.last_number }))
         .collect();
     let number = known.max(copy.before) + 1;
+    // Compared with everything that the copy says. If it's from later than now, the clock is behind, and the time of this says
+    // nothing about what the database that was lost did (`codes_after_a_copy` in the database).
+    let clock_is_right: bool = sqlx::query_scalar(
+        "select clock_timestamp() >= greatest(
+             (select max(at) from audit_log where company_id = current_company()),
+             (select max(saved_at) from documents where company_id = current_company()),
+             (select max(saved_at) from receipts where company_id = current_company()),
+             (select max(at) from restorations where company_id = current_company()),
+             '-infinity'::timestamptz
+         )",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     sqlx::query(
         "insert into restorations (company_id, number, done_by, series)
          values (current_company(), $1, $2, $3)",
@@ -204,12 +217,13 @@ pub async fn use_restored_copy(
     sqlx::query(
         "insert into audit_log (company_id, action, details) values (
              current_company(), 'put back a copy',
-             jsonb_build_object('number', $1, 'done_by', $2, 'series', $3)
+             jsonb_build_object('number', $1, 'done_by', $2, 'series', $3, 'clock_is_right', $4)
          )",
     )
     .bind(number)
     .bind(copy.done_by)
     .bind(Json(&series))
+    .bind(clock_is_right)
     .execute(&mut *tx)
     .await?;
     sqlx::query("select know_this_database()")

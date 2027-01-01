@@ -42,6 +42,7 @@ As ligações estão em [fontes-da-lei.md](fontes-da-lei.md).
 - **Cada cursor precisa de um nome próprio.** O `sqlx` guarda as colunas pelo texto da consulta, e dois `fetch` iguais confundem-se.
 - **Depois de esperar por um bloqueio, volta a ler quem está a pedir.** A sessão pode ter acabado entretanto.
 - **Uma regra de acesso que dá erro só o dá se houver uma linha a esconder.** Sem linhas, a resposta é vazia. Se isso contar, confere a sessão à parte.
+- **Uma migração nova tem sempre um número maior do que a última da `main`.** Uma base de dados que já correu a última conta como atualizada, e o programa arrancava sem avisar que lhe falta outra. O `scripts/check_repository.py` recusa um número mais baixo ou repetido. **Antes de juntar, corre-o outra vez com `origin/main..HEAD`**: o CI só viu a `main` de quando correu.
 - **Quando uma migração substitui uma função**, as sabotagens da antiga deixam de estragar seja o que for. Aponta-as para a nova.
 
 ### Testes

@@ -904,7 +904,7 @@
 "old sessions stay for ever": "old_records_go_away_but_the_log_stays",
 "old type of a product": "customers_and_products_that_changed",
 "older draft from the future": "drafts_from_before_their_checks_can_be_corrected",
-"older tables look ready": "only_the_last_migration_makes_the_tables_ready",
+"older tables look ready": "the_tables_say_which_migration_they_are_of",
 "one person takes every place": "tests::connected::nobody_takes_all_the_places",
 "one person takes many files": "tests::connected::exporting::a_slow_network_gets_the_whole_file",
 "one place too many gives up on everything": "note::tests::a_price_with_too_many_digits_is_no_reason_to_give_up",

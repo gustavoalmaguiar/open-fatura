@@ -198,9 +198,10 @@ O programa dá-o em [`getInstallation`](contrato.md#com-quem-falar). A resposta 
 |---|---|---|
 | `serve` | Responde aos ecrãs | `open_fatura_app` e `open_fatura_checks` |
 | `migrate` | Atualiza as tabelas de todas as empresas. Se uma falhar, as outras seguem | `open_fatura_owner` |
+| `try-update` | [Experimenta esta versão em cópias das empresas](#experimentar-uma-versão), antes de a instalares | `open_fatura_owner` e `open_fatura_checks` |
 | `create-company` | Cria uma empresa, com uma base de dados só para ela, e dá o código do primeiro administrador | `open_fatura_owner` |
 | `invite-administrator` | Dá o código de outro administrador, ou outro código a quem perdeu o primeiro | `open_fatura_owner` |
-| `create-series` | Cria uma série de formação | `open_fatura_owner` |
+| `create-series` | Cria uma série de formação. Um administrador da empresa também a pode criar, sem este comando ([`createSeries`](contrato.md#criar-uma-série)) | `open_fatura_owner` |
 | `reset-access` | Repõe o acesso de quem se esqueceu da palavra-passe, ou se outra pessoa a souber. A antiga deixa logo de servir | `open_fatura_owner` |
 | `expire-password` | Termina as sessões de alguém, que tem de mudar a palavra-passe quando voltar a entrar | `open_fatura_owner` |
 | `use-restored-copy` | [Põe a uso uma base de dados reposta de uma cópia](#repor-uma-cópia), com séries novas | `open_fatura_owner` e `open_fatura_checks` |
@@ -217,7 +218,7 @@ O programa dá-o em [`getInstallation`](contrato.md#com-quem-falar). A resposta 
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe. Se parou depois de criar a base de dados, com ou sem tabelas, acaba essa. Se houver uma base que não se consegue ler, não cria nenhuma empresa, porque ela pode já ter esse NIF. Se o que se perdeu foi o código, `invite-administrator`, com o mesmo código de utilizador, dá outro, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
 
-**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, ou se a empresa a descrever não está parada, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código, escrever no ecrã ou juntar a empresa ao ficheiro de `OPEN_FATURA_COMPANIES`. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
+**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, ou se a empresa a descrever não está parada, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código, escrever no ecrã ou juntar a empresa ao ficheiro de `OPEN_FATURA_COMPANIES`. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`. O `try-update` acaba ainda com `5` se a versão [não se deve instalar](#experimentar-uma-versão).
 
 **Sem ninguém a responder**, as respostas vão num ficheiro JSON e o código fica noutro, que o comando cria e só o dono lê:
 
@@ -460,6 +461,64 @@ pg_archivecleanup /copias/registo <nome>
 
 Um teste emite, pára a outra máquina, apaga o servidor e recupera tudo, a cada mudança do programa (`servidor/tests/second_copy.rs`). As duas máquinas são lá duas pastas: ensaia-o uma vez com as tuas.
 
+### Experimentar uma versão
+
+Uma versão com um defeito na verificação podia dar por alterados documentos que estão certos, e parar todas as empresas ao mesmo tempo. **Antes de cada `migrate`, experimenta a versão nova em cópias.** O `serve` antigo continua a trabalhar. Se só tens empresas inventadas, que podes voltar a criar, podes saltar isto.
+
+**Antes de começar:**
+
+- **O espaço.** É preciso lugar para outra cópia inteira de cada empresa, no disco do Postgres onde as repuseres. O `\l+` do `psql` diz quanto ocupa cada base. Se o disco encher, a instalação a sério também pára. Com uma [segunda máquina](#guardar-tudo-noutra-máquina), as cópias vão também para o disco dela. Na dúvida, usa outro servidor.
+- **O tempo.** Conferir demora cerca de 8 segundos por cada 100 mil documentos, depois do tempo de repor.
+- **Os dados.** As cópias têm nomes, moradas e NIF de clientes. Guarda-as como a base verdadeira, e apaga-as no fim.
+
+1. Faz uma cópia de cada empresa e repõe-na noutra base, com outro começo de nome e o mesmo resto. Como administrador do Postgres, em `bash`, este ciclo trata de todas, no mesmo servidor. Se a tua instalação não começa por `open_fatura`, muda-o nos dois sítios:
+
+   ```text
+   (
+     set -eo pipefail
+     psql -d postgres -Atc "select datname from pg_database where datname ~ '^open_fatura(_[0-9a-f]{32})?$'" |
+     while read -r base; do
+       copia="ensaio${base#open_fatura}"
+       createdb --owner=open_fatura_owner "$copia"
+       pg_dump -Fc "$base" | pg_restore --single-transaction --dbname="$copia"
+     done
+   )
+   ```
+
+2. Com o programa da versão **nova**, a pasta das chaves de sempre e sem `OPEN_FATURA_COMPANIES`, que é da instalação a sério. Liga-te diretamente ao Postgres, e não através do PgBouncer:
+
+   ```text
+   OPEN_FATURA_DATABASE=postgres://localhost/ensaio open-fatura try-update
+   ```
+
+3. Faz o que ele disser, conforme acabar:
+
+   | Acaba com | Quer dizer | O que fazes |
+   |---|---|---|
+   | `0` | A versão lê todos os documentos das cópias, e abria as empresas | Vê se estão lá todas as empresas do `list-companies` **do programa que tens instalado**, com os documentos que esperas, e segue |
+   | `5` | **Não a instales** | A versão que tens continua a servir. Avisa quem produz o programa |
+   | `1` | Ainda não a instales: falta uma cópia, uma chave ou uma palavra-passe, um nome está errado, ou esta compilação não abria a empresa | Corrige e corre-o outra vez |
+
+   **Para avisar,** usa a [comunicação privada do GitHub](https://github.com/gustavoalmaguiar/open-fatura/security/advisories/new), e nunca um issue, que é público. Se não tens conta no GitHub, basta não a instalares e esperares pela versão seguinte. Envia só a parte que começa por `PARA ENVIAR`: não tem NIF, nomes nem números de documentos. Lê-a antes. A parte `SÓ PARA SI` tem-nos.
+
+4. Apaga as cópias, uma de cada vez. O comando diz os nomes, o servidor e a porta, mas nunca as apaga nem escreve como: **noutro servidor, o mesmo nome pode ser o da base verdadeira.** Põe sempre o servidor e a porta que ele disse, e pergunta primeiro se ainda é uma cópia:
+
+   ```text
+   psql -h <servidor> -p <porta> -U open_fatura_owner -d <cópia> -Atc "select t.xmin <> t.written_by or t.itself <> 'public.this_database'::regclass or t.database <> d.oid from this_database t, pg_database d where d.datname = current_database()"
+   dropdb -h <servidor> -p <porta> -U open_fatura_owner -i <cópia>
+   ```
+
+   **Só a apagues se a primeira linha responder `t`** e o nome for um dos que criaste no passo 1. É a mesma pergunta que o comando faz. Se responder `f` ou não responder nada, pode ser a verdadeira: não a apagues. O `-i` mostra o nome e pede que confirmes.
+
+   Se disser que `this_database` não existe, o `pg_restore` não chegou ao fim, ou a cópia é de uma versão muito antiga. Vê com `\dt`: sem nenhuma tabela, podes apagá-la. Com tabelas, só se tiveres a certeza de que foi o passo 1 que a criou. Antes de repetires o passo 1, apaga as que ele já criou.
+5. **Só se acabou com `0`,** [atualiza a sério](#atualizar). A cópia de segurança que conta é a que se faz lá, já com o programa parado.
+
+**Uma empresa que já estava parada prova menos.** Em cada série, a conferência fica na primeira diferença, e não diz o que há depois dela. Vem numa lista à parte.
+
+**Só trabalha em cópias, porque lhes atualiza as tabelas.** Antes de mexer em alguma, confere todas as que têm aquele começo de nome, e volta a conferir cada uma na ligação com que a atualiza. Se uma puder ser a verdadeira, ou se houver alguém ligado a ela, não muda nenhuma. Enquanto atualiza uma, ninguém a consegue pôr a uso. Só dá por cópia a que foi feita com o `pg_restore` ou a partir de outra base. Uma recuperada com os ficheiros do servidor inteiro não conta, porque pode ser a única que resta. Também recusa as de versões de antes de uma base saber dizer se é uma cópia: essas não se conseguem experimentar, e atualizam-se só com a cópia de segurança do passo 3 de [Atualizar](#atualizar).
+
+**O que isto não prova:** esta versão só leu e conferiu os documentos. Não emitiu, não imprimiu nem exportou, e as cópias não têm o que se emitiu depois delas.
+
 ### Repor uma cópia
 
 Quem volta a uma cópia de segurança perde o que se fez depois dela, e as séries voltavam a dar os mesmos números a documentos diferentes. O [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf) manda fechar as séries em uso, abrir outras (2.5.1) e registar quantas vezes isto aconteceu (3.1.3). Um comando trata disso, e **até lá a base de dados não aceita documentos, anulações nem recibos, e ninguém entra**. [Como o descobre](base-de-dados.md#uma-cópia-reposta) está no desenho.
@@ -539,7 +598,9 @@ Só uma instalação com documentos de antes disso pode ficar em dúvida. Como c
 
 As bases de dados mudam com o programa, e só num sentido: uma versão antiga não sabe trabalhar com as tabelas de uma mais nova. **Por isso a ordem conta, e o passo 4 não tem volta.** O programa fica parado do passo 2 ao 5. Quase todo esse tempo é o das cópias.
 
-1. **Compila a versão nova noutra pasta**, como no [passo 1 da instalação](#experimentar), sem mexer na que está a trabalhar.
+1. **Compila a versão nova noutra pasta**, como no [passo 1 da instalação](#experimentar), sem mexer na que está a trabalhar. Se a que tens foi compilada com o produtor fictício, para [emitir faturas de formação](#emitir-uma-fatura-de-formação), compila esta da mesma maneira. O programa fica então em `target/debug/open-fatura`.
+
+   **Antes de parares a antiga,** [experimenta a nova em cópias](#experimentar-uma-versão). Só segues se acabar com `0`. A única exceção são cópias que ele diga serem de uma versão muito antiga, porque não se conseguem experimentar. Uma cópia sem tabelas não ficou reposta: apaga-a e repete o passo 1 de lá.
 2. **Pára a antiga**, com Ctrl-C ou SIGTERM, e espera que escreva `stopped`. Se alguma coisa a arranca sozinha, como o systemd, desliga também isso, em todas as máquinas onde ela esteja. **O programa que assina fica a correr:** o novo fala com ele pelo mesmo socket. Se o parares, o de testes faz outra chave.
 3. **Faz uma [cópia de cada base de dados](#repor-uma-cópia)**, já com o programa parado, para não faltar nenhum documento. Guarda com elas a pasta de `OPEN_FATURA_KEYS` e o ficheiro de `OPEN_FATURA_COMPANIES`.
 4. **Atualiza as tabelas**, com o programa novo e as mesmas variáveis:
@@ -635,6 +696,21 @@ Antes da certificação, todos os documentos são de formação e levam no cabe�
 - **Os documentos não servem para nada**, e o programa di-lo ao arrancar.
 - **Nunca se publica.** Com otimizações, como em `--profile servidor` ou `--release`, nem compila, e o CI confirma-o.
 - **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não abre uma empresa com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando houvesse uma que emitisse, já com outros dados lá dentro.
+
+**Essa compilação também pode fingir que envia emails**, para se ver cada resposta nos ecrãs. Só o faz com `OPEN_FATURA_EXAMPLE_EMAILS=yes`, e di-lo ao arrancar. Nenhuma mensagem sai do computador. Nas outras compilações a variável não existe, e o programa não arranca com ela.
+
+A resposta depende do que está antes da arroba, em endereços acabados em `.example`, que [nunca são de ninguém](https://www.rfc-editor.org/rfc/rfc2606.html). **Em formação, os emails seguem para a própria empresa**, por isso é o endereço dela que conta.
+
+| Endereço | Resposta |
+|---|---|
+| `aceita@loja.example` | `accepted` |
+| `lento@loja.example` | `accepted`, ao fim de 5 segundos |
+| `perde-se@loja.example` | `unknown` |
+| `recusa@loja.example` | `refused`, com `address` |
+| `mais-tarde@loja.example` | `refused`, com `later` |
+| `mensagem@loja.example` | `refused`, com `message` |
+| `instalacao@loja.example` | `refused`, com `installation` |
+| Qualquer outro | `refused`, com `installation`. `detail` diz porquê |
 
 **Se mudar quem produz o programa, abrem-se séries novas**, e os documentos antigos ficam nas deles. É como lemos a resposta da AT ([dúvida 6.14](duvidas-at.md)). **O programa ainda não o faz:** com a mesma base de dados, arranca, continua as séries antigas e só avisa nos registos. E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
 
@@ -1050,6 +1126,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Segue | O Postgres cai com a emissão a meio | `internal_error`, porque ninguém sabe. Quando voltar, repetir emite ou dá o documento que já existe |
 | Segue | O programa de assinatura está parado | `signing_unavailable`. O número não se gasta, e o rascunho fica |
 | Segue | O mesmo, ao passar um recibo, que não tem rascunho | `signing_unavailable`, e nada se grava. O ecrã guarda o que a pessoa escreveu e repete com o mesmo identificador |
+| Encontra | Uma versão antiga do programa com a base de dados de uma mais nova, ao arrancar ou com ele já a correr | Só essa empresa não abre. Os registos dizem que se instale a versão mais nova, e nenhuma empresa fica marcada como parada |
 | Encontra | Atualizar uma base de dados com recibos sem assinatura, de uma compilação para experimentar | `migrate` pára sem mudar nada, e diz o que fazer: muda-se o nome a essa base de dados e cria-se a empresa outra vez |
 | Segue | Não se consegue ler o documento para responder | Nada se emite, e o número não se gasta |
 | Segue | Um administrador retira a pessoa enquanto ela emite | Recebe o documento que emitiu, ou `not_found` e nada saiu |
@@ -1118,7 +1195,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
 - **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8 em cada empresa, e cada empresa só ocupa 16. Mas quatro empresas com muita gente a fazer pedidos lentos ainda podem ocupar os das outras, que recebem `try_again`.
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado, nem ao ver em que empresas entrou ou ao sair de todas. O limite por endereço do servidor web à frente ajuda, mas não o impede.
-- **Uma base de dados de uma versão mais nova** não é recusada. Uma versão de antes de o papel se guardar já não emite nela: responde `internal_error`. Pior, se a nova já tiver emitido, [a antiga pára a empresa](#atualizar) ao conferir os documentos, e ninguém a consegue reabrir.
+- **Uma versão antiga não abre a base de dados que uma mais nova já atualizou.** Só essa empresa deixa de abrir, com `company_unavailable`, e nada fica marcado como parado. Só nas versões com esta proteção: as de antes [param-na](#atualizar). Instala outra vez a versão mais nova. Voltar mesmo à antiga é [repor uma cópia](#repor-uma-cópia), a de antes do `migrate`, com tudo o que isso obriga. As faturas emitidas depois dela já podem estar com os clientes, e têm de ser recuperadas pelos duplicados, uma a uma.
 - **Uma imagem do disco posta de volta não se nota**, nem uma cópia dos ficheiros do Postgres que arranque como se nada fosse. [As outras cópias](#repor-uma-cópia) sim. Só um registo fora da máquina o resolvia, e ainda não há.
 - **Os documentos emitidos depois de uma cópia ainda não se recuperam no programa.** A base de dados já [sabe recuperar faturas](base-de-dados.md#recuperar-uma-fatura-que-a-cópia-perdeu), mas faltam o ecrã, o PDF, as notas e os recibos. O Despacho manda integrá-los a partir dos duplicados, em séries próprias ([2.5.2](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf)). Sem isso, repor uma cópia ainda não serve para faturas verdadeiras.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, isto não serve: pára a antiga primeiro, e segue [os passos por ordem](#atualizar).

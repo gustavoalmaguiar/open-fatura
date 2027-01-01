@@ -20,6 +20,31 @@
         "cash_vat": false,
         "training": true
       }
-    ]
+    ],
+    "to_create": {
+      "asks_if_used": "never",
+      "codes": [
+        {
+          "kind": "FT",
+          "code": "FORM2027"
+        },
+        {
+          "kind": "FR",
+          "code": "FORM2027"
+        },
+        {
+          "kind": "NC",
+          "code": "FORM2027"
+        },
+        {
+          "kind": "ND",
+          "code": "FORM2027"
+        },
+        {
+          "kind": "RG",
+          "code": "FORM2027"
+        }
+      ]
+    }
   }
 }

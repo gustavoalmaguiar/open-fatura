@@ -15,7 +15,7 @@ workspace = true
 name = "open-fatura"
 path = "src/main.rs"
 
-# A made-up producer, to try issuing. Nobody can publish a version with it: it only compiles without
+# A made-up producer, to try issuing, and emails that don't go anywhere. Nobody can publish a version with it: it only compiles without
 # optimizations (src/producer.rs).
 [features]
 example-producer = []
