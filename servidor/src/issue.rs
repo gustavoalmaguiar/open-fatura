@@ -1116,7 +1116,8 @@ pub(crate) async fn refuse_to_save(
 /// Whether the tables are of a newer version of the program. An error, or an answer that takes too long, isn't one: then
 /// everything goes on as if nobody had asked. It's apart, because after an error Postgres does nothing more.
 ///
-/// Ask once in each transaction, after whatever it waits for: Postgres can give the first answer again.
+/// Ask after whatever it waits for. To ask again only works if other tables were opened meanwhile: otherwise Postgres can
+/// give the first answer.
 pub(crate) async fn is_surely_newer(tx: &mut PgConnection) -> Result<bool, sqlx::Error> {
     tx.execute("savepoint version; set local statement_timeout = '2s'")
         .await?;
