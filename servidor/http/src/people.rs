@@ -82,6 +82,8 @@ pub(crate) fn refused(error: AccessError, chosen: &str) -> Failure {
         AccessError::PasswordIsLogin => field(chosen, FieldCode::PasswordIsLogin),
         AccessError::RestoredCopy => Failure::from(Code::CompanyUnavailable)
             .because("the database is a copy that was put back"),
+        AccessError::NewerDatabase => Failure::from(Code::CompanyUnavailable)
+            .because("the tables are of a newer version of the program"),
         AccessError::Busy => busy().because("too many people at the same time"),
         AccessError::Failed(_) => Failure::internal("random numbers or Argon2id failed"),
         AccessError::Database(error) => not_done(&error),

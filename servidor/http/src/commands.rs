@@ -1063,6 +1063,9 @@ impl Terminal<'_> {
                     "O código que o programa ia pôr na série já é de outra. {NOTHING_DONE}"
                 ));
             }
+            Err(SeriesError::NewerDatabase) => {
+                return Err(format!("{}\n{NOTHING_DONE}", crate::services::NEWER));
+            }
             Err(SeriesError::Database(error)) => {
                 let again = "Se a série já existir, o programa di-lo e não cria outra.";
                 return Err(failed(&AccessError::Database(error), again));

@@ -8,8 +8,8 @@ use common::made_up::made_up;
 use common::{ADMIN, APP, OWNER, Setup, dump, hash_of, put_back, setup};
 use open_fatura_servidor::{
     Access, AccessError, CannotSend, DocumentWarning, EmailAnswer, EmailContent, IssueError,
-    RecordError, Restored, RestoredCopy, Session, SessionLimits, is_made, is_same_database,
-    migrate_copy, restorations, series_in_use, use_restored_copy,
+    RecordError, Restored, RestoredCopy, Session, SessionLimits, is_same_database, migrate_copy,
+    restorations, series_in_use, use_restored_copy,
 };
 use sqlx::{AssertSqlSafe, Connection, Executor};
 
@@ -293,10 +293,11 @@ async fn a_copy_from_before_the_rule_for_real_series_goes_on() {
     let file = dump(&it, "yesterday");
     put_back(&it, &file, &["--clean", "--dbname", "open_fatura"]);
     let mut owner = it.server.connect(OWNER).await;
-    let rule = "series_real_with_certificate";
-    assert!(!is_made(&mut owner, rule).await.unwrap());
+    let rule = "select exists (select from pg_constraint
+        where conname = 'series_real_with_certificate' and conrelid = 'series'::regclass and convalidated)";
+    assert!(!it.company.get::<bool>(&mut owner, rule).await);
     migrate_copy(&mut owner).await.unwrap();
-    assert!(is_made(&mut owner, rule).await.unwrap());
+    assert!(it.company.get::<bool>(&mut owner, rule).await);
     let company = it.company.id;
     assert!(it.checker.verify(company).await.unwrap().is_empty());
     assert_eq!(use_it(&it, 0).await.unwrap().number, 1);

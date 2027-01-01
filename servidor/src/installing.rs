@@ -5,6 +5,7 @@
 use crate::access::{
     AccessError, Code, CompanyDetails, CompanyPeople, create_company_of, list_companies,
 };
+use crate::issue::is_surely_newer;
 use crate::letters::is_blank;
 use crate::mode::CERTIFICATE;
 use crate::particulars::{COMPANY_KINDS, check_text};
@@ -239,6 +240,8 @@ pub enum SeriesError {
     CodeTaken,
     /// Another series of the company has it.
     ValidationCodeTaken,
+    /// A newer version of the program updated the tables after this one looked at them.
+    NewerDatabase,
     Database(sqlx::Error),
 }
 
@@ -271,6 +274,10 @@ pub async fn create_series(
     sqlx::query("select from companies where id = current_company() for no key update")
         .execute(&mut *tx)
         .await?;
+    // The tables may have been updated while this waited.
+    if is_surely_newer(&mut tx).await? {
+        return Err(SeriesError::NewerDatabase);
+    }
     // First, because whoever asks again sends the same validation code too. The index would only say one of
     // the two.
     let is_taken: bool = sqlx::query_scalar(

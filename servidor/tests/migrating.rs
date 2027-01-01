@@ -11,7 +11,7 @@ use common::{
 };
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
-    SessionLimits, WrongKey, invite_administrator, is_made, is_migrated, list_companies,
+    SessionLimits, WrongKey, invite_administrator, is_migrated, is_newer, list_companies,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
 use open_fatura_testes::Signer;
@@ -28,6 +28,38 @@ const DOCUMENT: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{se
 /// The local time and the seconds since 1970 of the current transaction.
 const NOW: &str = "select to_char(now() at time zone 'Europe/Lisbon', 'YYYY-MM-DD\"T\"HH24:MI:SS')
     || ' ' || floor(extract(epoch from now()))";
+
+/// Whoever adds a migration makes `tables_version` again in it. Otherwise the program wouldn't know its own tables.
+#[tokio::test]
+async fn the_tables_say_which_migration_they_are_of() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+    let names = std::fs::read_dir(folder).unwrap();
+    let names = names.map(|it| it.unwrap().file_name().into_string().unwrap());
+    let last = names.max().unwrap();
+    let number: i64 = last.split_once('_').unwrap().0.parse().unwrap();
+    let server = Server::new().await;
+    let mut app = server.connect(APP).await;
+    let said: i64 = sqlx::query_scalar("select tables_version()")
+        .fetch_one(&mut app)
+        .await
+        .unwrap();
+    assert_eq!(said, number, "make tables_version() again in {last}");
+    // The one before is too old, and the one after is of another program.
+    let mut owner = server.connect(OWNER).await;
+    for (of, is_ready, is_ahead) in [
+        (number, true, false),
+        (number - 1, false, false),
+        (number + 1, true, true),
+    ] {
+        let make = format!(
+            "create or replace function tables_version() returns bigint language sql immutable
+                 as 'select {of}::bigint'"
+        );
+        owner.execute(AssertSqlSafe(make)).await.unwrap();
+        let said = (is_migrated(&mut app).await, is_newer(&mut app).await);
+        assert_eq!((said.0.unwrap(), said.1.unwrap()), (is_ready, is_ahead));
+    }
+}
 
 /// Copied from a page, with a letter that nobody sees.
 const NIF: &str = "599999993\u{200b}";
@@ -221,26 +253,22 @@ async fn only_the_last_migration_makes_the_tables_ready() {
     assert!(is_migrated(&mut app).await.unwrap());
 }
 
-/// A rule with the same name in another table isn't the one, nor is one that nobody checked yet.
+/// Someone can add a migration with a lower number than the last one that ran, and it writes its own. Nobody could open the
+/// company after that, and updating again would change nothing.
 #[tokio::test]
-async fn only_the_right_rule_makes_the_tables_ready() {
+async fn the_last_word_of_an_update_is_its_last_migration() {
     let server = Server::new().await;
     let mut owner = server.connect(OWNER).await;
-    let made = "series_real_with_certificate";
-    assert!(is_made(&mut owner, made).await.unwrap());
-    let drop = format!("alter table series drop constraint {made}");
-    owner.execute(AssertSqlSafe(drop)).await.unwrap();
-    for (table, checked) in [("drafts", ""), ("series", "not valid")] {
-        let add = format!("alter table {table} add constraint {made} check (true) {checked}");
-        owner.execute(AssertSqlSafe(add)).await.unwrap();
-        assert!(
-            !is_made(&mut owner, made).await.unwrap(),
-            "{table} {checked}"
-        );
-    }
-    let check = format!("alter table series validate constraint {made}");
-    owner.execute(AssertSqlSafe(check)).await.unwrap();
-    assert!(is_made(&mut owner, made).await.unwrap());
+    let lower = "create or replace function tables_version() returns bigint language sql immutable as 'select 1::bigint'";
+    owner.execute(lower).await.unwrap();
+    assert!(!is_migrated(&mut owner).await.unwrap());
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    assert!(is_migrated(&mut owner).await.unwrap());
+    // It never takes a newer one back. Only the row of its migration says that it ran, and here it isn't there.
+    let newer = lower.replace("select 1", "select 9999");
+    owner.execute(AssertSqlSafe(newer)).await.unwrap();
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    assert!(is_newer(&mut owner).await.unwrap());
 }
 
 /// A company that was already there goes on working after every update, and a copy never starts to by being updated.

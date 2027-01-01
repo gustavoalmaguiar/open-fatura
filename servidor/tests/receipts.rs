@@ -1300,6 +1300,25 @@ async fn a_draft_in_a_series_of_receipts_stops_nobody() {
     assert!(!it.it.is_stopped().await);
 }
 
+#[tokio::test]
+async fn an_older_version_leaves_the_receipts_alone() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, TOTAL).await;
+    let second = it.it.issue().await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let updated =
+        "create or replace function tables_version() returns bigint language sql immutable
+        as 'select 9999::bigint'";
+    admin.execute(updated).await.unwrap();
+    let result = it.cancel(&receipt).await;
+    let is_it = matches!(result, Err(IssueError::NewerDatabase));
+    assert!(is_it, "{result:?}");
+    let other = it.receive_again(&second, "10").await;
+    let other = format!("{other:?}");
+    assert!(other.contains("NewerDatabase"), "{other}");
+}
+
 /// Our choice, as with invoices. What it settled is outstanding again.
 #[tokio::test]
 async fn only_an_administrator_cancels_a_receipt() {

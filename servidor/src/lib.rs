@@ -119,11 +119,11 @@ pub use writing::{
     SaveDraft, SavedDraft,
 };
 
-use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
-use sqlx::{PgConnection, SqlSafeStr};
+use sqlx::migrate::{Migrate, MigrateError, Migration, MigrationType, Migrator};
+use sqlx::{AssertSqlSafe, PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 50] = [
+const MIGRATIONS: [(i64, &str, &str); 51] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -314,34 +314,45 @@ const MIGRATIONS: [(i64, &str, &str); 50] = [
         "create series",
         include_str!("../migrations/0051_create_series.sql"),
     ),
+    (
+        95,
+        "tables version",
+        include_str!("../migrations/0095_tables_version.sql"),
+    ),
 ];
 
-/// Something that only the last migration makes: a function with its arguments, or the name of a rule of `series`. Whoever adds
-/// a migration changes this too, and `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "create_series(uuid, text, text, boolean, integer)";
-
-/// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
-/// application uses can't read which migrations ran.
-pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
-    is_made(connection, LAST_MADE).await
-}
-
-/// Whether the tables have this function, or this rule of `series`. Only for [`is_migrated`] and its tests.
-#[doc(hidden)]
-pub async fn is_made(connection: &mut PgConnection, name: &str) -> Result<bool, sqlx::Error> {
-    let is_made = "select to_regprocedure($1) is not null
-        or exists (
-            select from pg_constraint
-            where conname = $1 and conrelid = to_regclass('series') and convalidated
-        )";
-    sqlx::query_scalar(is_made)
-        .bind(name)
+/// Which migration the tables are of, as the last one that ran left it written in `tables_version`. `None` in the ones from
+/// before there was one. Whoever adds a migration makes that function again there, with its number, and
+/// `the_tables_say_which_migration_they_are_of` in `tests/migrating.rs` fails until then.
+async fn tables_version(connection: &mut PgConnection) -> Result<Option<i64>, sqlx::Error> {
+    let there_is = "select to_regprocedure('tables_version()') is not null";
+    if !sqlx::query_scalar(there_is)
+        .fetch_one(&mut *connection)
+        .await?
+    {
+        return Ok(None);
+    }
+    sqlx::query_scalar("select tables_version()")
         .fetch_one(connection)
         .await
 }
 
-pub(crate) fn last_known_migration() -> i64 {
-    MIGRATIONS.last().map_or(0, |(version, _, _)| *version)
+pub(crate) const fn last_known_migration() -> i64 {
+    MIGRATIONS[MIGRATIONS.len() - 1].0
+}
+
+/// Whether [`migrate`] already ran with this version, or with a newer one. Any account can ask, because the ones that the
+/// application uses can't read which migrations ran.
+pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    let version = tables_version(connection).await?;
+    Ok(version.is_some_and(|it| it >= last_known_migration()))
+}
+
+/// Whether a newer version of the program already ran [`migrate`]. This one would take what that one wrote for something
+/// that was changed. Any account that the application uses can ask.
+pub async fn is_newer(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    let version = tables_version(connection).await?;
+    Ok(version.is_some_and(|it| it > last_known_migration()))
 }
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come
@@ -355,6 +366,27 @@ pub async fn migrate(connection: &mut PgConnection) -> Result<(), MigrateError> 
     Migrator::with_migrations(migrations.into())
         .run(&mut *connection)
         .await?;
+    // The same lock as the migrations. Without it, one of a newer version that runs meanwhile fails when it writes its number.
+    connection.lock().await?;
+    let written = write_version(connection).await;
+    connection.unlock().await?;
+    written?;
     similar::add_extension(connection).await;
+    Ok(())
+}
+
+/// Each migration writes its number, and one that was added later can have a lower one than what already ran.
+async fn write_version(connection: &mut PgConnection) -> Result<(), MigrateError> {
+    let last = last_known_migration();
+    let version = tables_version(connection).await;
+    let version = version.map_err(MigrateError::Execute)?;
+    if version.is_none_or(|it| it < last) {
+        let write = format!(
+            "create or replace function tables_version() returns bigint
+                language sql immutable as 'select {last}::bigint'"
+        );
+        let written = sqlx::query(AssertSqlSafe(write)).execute(&mut *connection);
+        written.await.map_err(MigrateError::Execute)?;
+    }
     Ok(())
 }
