@@ -1519,7 +1519,7 @@ test('a note is of the kind that its series says, also when the page is older th
     const answer = await route.fetch()
     asked += 1
     // Nobody had created it when the page opened.
-    if (asked === 1) await route.fulfill({ response: answer, json: { items: items.filter(({ kind }) => kind !== 'ND') } })
+    if (asked === 1) await route.fulfill({ response: answer, json: { ...(await answer.json()), items: items.filter(({ kind }) => kind !== 'ND') } })
     else await route.fulfill({ response: answer })
   })
   await someone.goes(`${home(someone)}/rascunhos/${id}`)

@@ -447,7 +447,7 @@ async fn a_cancellation_outlives_who_made_it_and_the_series() {
     let first = it.issue().await;
     let second = it.issue().await;
     let close = "update series set closed_at = now() where code = 'A'";
-    it.company.run(&mut it.app, close).await.unwrap();
+    it.company.by_owner(close).await.unwrap();
     let cancellation = it.cancel(&first).await.unwrap();
     let leave = "update memberships set removed_at = now() where role = 'admin'";
     it.as_owner(leave).await;

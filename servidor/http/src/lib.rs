@@ -35,6 +35,7 @@ mod session;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod trying;
 mod work;
 
 pub use commands::{Command, Ending, Options};
@@ -86,6 +87,18 @@ pub async fn command(
     let place = database.clone();
     let doing = commands::run(command, options, database, around);
     let result = tell_if_stuck(&place, STUCK, doing, tell).await;
+    log::finish();
+    result
+}
+
+/// Tries this version in copies of the companies, and says if it can be installed. The reason why it can't is in Portuguese.
+#[tokio::main]
+pub async fn try_update(place: KeyPlace) -> Result<Ending, String> {
+    log::hide_panic_messages();
+    log::start().map_err(no_log)?;
+    let producer = producer::producer();
+    let doing = trying::try_all(&place, &producer);
+    let result = tell_if_stuck(&place.database, STUCK, doing, tell).await;
     log::finish();
     result
 }

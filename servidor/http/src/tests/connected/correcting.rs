@@ -543,3 +543,29 @@ async fn a_note_over_a_paid_invoice_says_what_to_give_back() {
     assert_eq!(got.status, 200);
     assert_eq!(owed(&mut chefe, invoice).await, json!(["0.00", "3.10"]));
 }
+
+/// Whoever asks hears that the company isn't there for now, and not that someone changed a document.
+#[tokio::test]
+async fn what_a_newer_version_wrote_stops_nobody() {
+    // The others share theirs.
+    let place = Arc::new(Place::new().await);
+    let server = Connected::start_in(place, Limits::default(), Screens::default()).await;
+    let invoice = Issuing::new(&server).await.issue().await.id;
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let newer = "set session_replication_role = replica;
+        update documents set customer_name = 'Outro';
+        create or replace function tables_version() returns bigint
+            language sql immutable as 'select 9999::bigint'";
+    admin.execute(newer).await.unwrap();
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let got = ana
+        .ask_about(Request::GetDocument, invoice, Value::Null)
+        .await;
+    got.refuses(Request::GetDocument, Code::CompanyUnavailable);
+    let stopped = "select count(*) from integrity_failures";
+    let stopped: i64 = sqlx::query_scalar(stopped)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(stopped, 0);
+}

@@ -1300,7 +1300,7 @@ async fn a_draft_that_can_not_be_issued_says_why() {
     let seen = ana.seen(draft).await;
     let series = server.company.series[0];
     let close = format!("update series set closed_at = now() where id = '{series}'");
-    server.company.run(app, &close).await.unwrap();
+    server.company.by_owner(&close).await.unwrap();
     let got = ana.issue(draft, &seen).await;
     got.refuses(Request::IssueDraft, Code::SeriesClosed);
 }

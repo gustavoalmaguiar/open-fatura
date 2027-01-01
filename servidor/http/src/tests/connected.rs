@@ -13,6 +13,7 @@ mod replacing;
 mod restoring;
 mod second_copy;
 mod sending;
+mod trying;
 
 pub(super) use self::second_copy::at_the_lock;
 use super::common::made_up::made_up;
@@ -184,7 +185,10 @@ async fn someone_new_comes_in_and_leaves() {
     let got = rita.ask(Request::GetCompany, Value::Null).await;
     assert_eq!(got.answers(Request::GetCompany)["id"], json!(company));
     let got = rita.ask(Request::ListSeries, Value::Null).await;
-    assert_eq!(got.answers(Request::ListSeries), json!({"items": []}));
+    let series = got.answers(Request::ListSeries);
+    assert_eq!(series["items"], json!([]));
+    // Whoever starts a company creates the first one, and nobody has to run a command.
+    assert_eq!(series["to_create"]["asks_if_used"], "never");
 
     for (current, new, code) in [
         (other, made_up("third"), Code::WrongPassword),
@@ -509,15 +513,14 @@ async fn a_company_is_only_for_its_people() {
     let expected = json!({"items": [
         {"id": id(0), "kind": "FT", "code": "A", "cash_vat": false, "training": true},
         {"id": id(1), "kind": "FT", "code": "B", "cash_vat": false, "training": true},
-    ]});
+    ], "to_create": null});
     assert_eq!(series, expected);
     // Nobody can issue in one that is closed.
-    let app = &mut server.place.postgres.connect(APP).await;
     let close = format!(
         "update series set closed_at = now() where id = '{}'",
         server.company.series[0]
     );
-    server.company.run(app, &close).await.unwrap();
+    server.company.by_owner(&close).await.unwrap();
     let got = ana.ask(Request::ListSeries, Value::Null).await;
     let series = got.answers(Request::ListSeries);
     assert_eq!(series["items"].as_array().unwrap().len(), 1);

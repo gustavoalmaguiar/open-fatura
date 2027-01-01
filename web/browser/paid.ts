@@ -487,11 +487,11 @@ test('another answer goes back to the series where they were, and never to one o
   // As a company that has one of each, and the one of cash accounting comes first.
   await page.route(`**${someone.company}/series`, async (route) => {
     const response = await route.fetch()
-    const { items } = (await response.json()) as { items: { id: string; kind: string; code: string; cash_vat: boolean }[] }
+    const { items, ...rest } = (await response.json()) as { items: { id: string; kind: string; code: string; cash_vat: boolean }[] }
     const invoices = items.find((it) => it.kind === 'FT') ?? assert.fail('no series')
     const cash = { ...invoices, id: randomUUID(), code: 'CAIXA', cash_vat: true }
     const other = { ...invoices, id: randomUUID(), code: 'OUTRA' }
-    await route.fulfill({ response, json: { items: [cash, other, ...items] } })
+    await route.fulfill({ response, json: { ...rest, items: [cash, other, ...items] } })
   })
   await page.reload()
   const series = page.getByRole('combobox', { name: 'Série' })
