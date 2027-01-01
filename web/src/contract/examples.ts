@@ -2975,7 +2975,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   company_unavailable: {
     "code": "company_unavailable",
-    "detail": "Esta empresa não está disponível, e tentar outra vez não resolve. Avise quem gere este programa: o motivo está nos registos.",
+    "detail": "Esta empresa não está disponível, e tentar outra vez não resolve. Copie o que escreveu: pode não estar gravado. Avise quem gere este programa: o motivo está nos registos. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     "errors": [],
     "retry_after": null,
     "status": 503,

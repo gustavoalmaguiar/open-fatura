@@ -15,7 +15,8 @@ use open_fatura_motor::{PublicKey, SignatureError};
 use open_fatura_servidor::{
     Access, CheckError, Checker, CompanyPeople, Description, IssueError, Issuer, Keys, Passwords,
     PrintingProgram, Producer, SecondCopy, SessionLimits, SigningProgram, WrongKey, finds_mistakes,
-    has_signed, is_migrated, migrate, migrate_copy, registered_keys, restorations, second_copy,
+    has_signed, is_migrated, is_newer, migrate, migrate_copy, registered_keys, restorations,
+    second_copy,
 };
 use open_fatura_servidor_contract::Code;
 use sqlx::migrate::MigrateError;
@@ -352,6 +353,9 @@ pub(crate) struct Done {
     pub wrong: Option<String>,
 }
 
+pub(crate) const NEWER: &str = "Este programa é mais antigo do que a base de dados: alguém já a atualizou. Nada se perdeu, e \
+                     nenhuma empresa ficou parada por isto. Instale a versão que a atualizou, ou uma mais recente, \
+                     e a empresa volta a abrir.";
 const RESTORED: &str = "Foi reposta de uma cópia, e não sabe o que se emitiu depois dela. Enquanto não a puser a uso, não \
                         emite nada, para nenhum número se repetir. Corra: open-fatura use-restored-copy";
 /// Its people only find it by what the program already knew, because the database doesn't say whose it is.
@@ -430,6 +434,10 @@ impl Check {
     /// Why nobody can use this company, if there is a reason. It's the same when it opens and when its documents
     /// are checked.
     async fn what_is_wrong(&self) -> Result<Option<String>, Error> {
+        // First, because this version may not understand the rest.
+        if self.checker.is_newer().await? {
+            return Ok(Some(NEWER.into()));
+        }
         if self.checker.has_lost_its_company().await? {
             return Ok(Some(LOST_COMPANY.into()));
         }
@@ -533,6 +541,11 @@ impl Check {
                         log::stopped(company.company, problems.len());
                     }
                 }
+                // What is wrong with the company says it.
+                Err(IssueError::NewerDatabase) => log::not_checked(
+                    company.company,
+                    &"the tables are of a newer version of the program".into(),
+                ),
                 // Asking again soon changes nothing.
                 Err(IssueError::UnknownKey(_)) => log::not_checked(
                     company.company,
@@ -744,6 +757,10 @@ pub(crate) async fn describe(
 
 fn not_updated(result: Result<(), MigrateError>) -> Result<(), String> {
     result.map_err(|error| {
+        // One that ran, and that this version doesn't have.
+        if let MigrateError::VersionMissing(_) = &error {
+            return NEWER.into();
+        }
         if let MigrateError::ExecuteMigration(why, _) = &error {
             let rule = why.as_database_error().and_then(|it| it.constraint());
             if rule == Some("only_one_company") {
@@ -916,7 +933,11 @@ async fn are_ready(connection: &mut PgConnection, account: &str) -> Result<(), S
     check_encoding(connection, account).await?;
     let are_ready = is_migrated(connection).await;
     if are_ready.map_err(|error| refused(&error, account))? {
-        return Ok(());
+        let is_newer = is_newer(connection).await;
+        return match is_newer.map_err(|error| refused(&error, account))? {
+            true => Err(NEWER.into()),
+            false => Ok(()),
+        };
     }
     Err(
         "A base de dados não tem as tabelas desta versão. Faça uma cópia de segurança e corra: \

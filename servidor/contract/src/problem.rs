@@ -154,7 +154,7 @@ codes! {
     TryAgain 503 "O servidor está ocupado, e este pedido não foi feito. Repita-o tal como estava.",
     /// Its database can't be used, and the ones of the others can. Asking again doesn't help: someone has to look at
     /// it. With a NIF this is never said (`SignInByNif`).
-    CompanyUnavailable 503 "Esta empresa não está disponível, e tentar outra vez não resolve. Avise quem gere este programa: o motivo está nos registos.",
+    CompanyUnavailable 503 "Esta empresa não está disponível, e tentar outra vez não resolve. Copie o que escreveu: pode não estar gravado. Avise quem gere este programa: o motivo está nos registos. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     /// Postgres waits for another machine to also have each document, and that machine stopped. Nothing is saved until
     /// it comes back, and everything can still be seen. Like `TryAgain`, it says nothing about an earlier request.
     SecondCopyStopped 503 "Este pedido não foi feito. Enquanto a cópia noutra máquina estiver parada, nada se grava, para não se perderem documentos. Avise quem gere este programa e, depois, repita-o tal como estava.",

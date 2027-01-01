@@ -49,6 +49,8 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         // Asking again changes nothing, and the log of the next look says what to do.
         IssueError::RestoredCopy => Failure::from(Code::CompanyUnavailable)
             .because("the database is a copy that was put back"),
+        IssueError::NewerDatabase => Failure::from(Code::CompanyUnavailable)
+            .because("the tables are of a newer version of the program"),
         IssueError::Busy => busy().because("something else is changing the same data"),
         IssueError::Database(error) => not_done(&error),
         IssueError::CannotShow(why) => Failure::internal(why),

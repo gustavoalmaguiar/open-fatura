@@ -395,7 +395,9 @@ impl Found {
         company: Uuid,
     ) -> Result<Vec<String>, IssueError> {
         for problem in &self.problems {
-            stop(&mut tx, company, problem).await?;
+            if !stop(&mut tx, company, problem).await? {
+                return Err(IssueError::NewerDatabase);
+            }
         }
         tx.commit().await?;
         // Only now, so that an error half way doesn't hide what was already found.
@@ -608,6 +610,11 @@ impl Checker {
             .fetch_all(&self.pool)
             .await?;
         Ok(companies.into_iter().flatten().collect())
+    }
+
+    /// Whether the tables are of a newer version, as [`is_newer`](crate::is_newer) says.
+    pub async fn is_newer(&self) -> Result<bool, sqlx::Error> {
+        crate::is_newer(&mut *self.pool.acquire().await?).await
     }
 
     /// Whether there is something in the tables, and not the company that it is of.
