@@ -17,7 +17,7 @@ workspace = true
 checks = ["dep:hayro", "dep:open-fatura-motor", "dep:pdf-extract", "dep:rqrr"]
 
 [dependencies]
-hayro = { version = "=0.7.1", optional = true }
+hayro = { version = "=0.10.0", optional = true }
 open-fatura-motor = { path = "../../motor", optional = true }
 pdf-extract = { version = "=0.12.1", optional = true }
 rqrr = { version = "=0.11.0", default-features = false, optional = true }
