@@ -385,6 +385,7 @@ async fn answer(
     let Services { access, issuer, .. } = &**services;
     let mailer = companies.mailer();
     let post = (mailer, mailing);
+    let can_send = mailer.is_some();
     // Away from the stack, because it has room for the largest request and is moved some times until it starts.
     let doing = Box::pin(async {
         match request {
@@ -430,7 +431,7 @@ async fn answer(
             Request::DeleteDraft => drafts::delete_draft(issuer, &asked).await,
             Request::CheckDraft => drafts::check_draft(issuer, &asked).await,
             Request::IssueDraft => drafts::issue_draft(issuer, &asked).await,
-            Request::ListDocuments => documents::list_documents(issuer, &asked).await,
+            Request::ListDocuments => documents::list_documents(issuer, can_send, &asked).await,
             Request::GetDocument => documents::get_document(issuer, &asked).await,
             Request::PrintDocument => documents::print_document(services, &asked).await,
             Request::GetDocumentEmails => {
@@ -438,6 +439,9 @@ async fn answer(
             }
             Request::SendDocument => sending::send_document(services, post, &asked).await,
             Request::MarkEmailMistake => sending::mark_email_mistake(issuer, &asked).await,
+            Request::TakeBackEmailMistake => sending::take_back_email_mistake(issuer, &asked).await,
+            Request::ListEmails => sending::list_emails(issuer, &asked).await,
+            Request::SettleEmail => sending::settle_email(issuer, &asked).await,
             Request::EraseSentAddress => sending::erase_sent_address(issuer, &asked).await,
             Request::GetReceiptEmails => sending::get_receipt_emails(issuer, mailer, &asked).await,
             Request::SendReceipt => sending::send_receipt(services, post, &asked).await,
@@ -449,7 +453,7 @@ async fn answer(
             }
             Request::CheckReceipt => receipts::check_receipt(issuer, &asked).await,
             Request::IssueReceipt => receipts::issue_receipt(issuer, &asked).await,
-            Request::ListReceipts => receipts::list_receipts(issuer, &asked).await,
+            Request::ListReceipts => receipts::list_receipts(issuer, can_send, &asked).await,
             Request::GetReceipt => receipts::get_receipt(issuer, &asked).await,
             Request::CancelReceipt => receipts::cancel_receipt(issuer, &asked).await,
             Request::ListOutstanding => receipts::list_outstanding(issuer, &asked).await,

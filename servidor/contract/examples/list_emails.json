@@ -1,0 +1,76 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/emails",
+  "revision": null,
+  "query": {
+    "customer_id": null,
+    "after": null,
+    "limit": 50
+  },
+  "body": null,
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "document_id": "01980000-0000-7000-a000-00000000000b",
+        "is_receipt": false,
+        "document_number": "FT FORMACAO/8",
+        "customer_id": "01980000-0000-7000-b000-000000000001",
+        "customer_name": "Cliente de Exemplo, Lda.",
+        "customer_nif": "599999993",
+        "sent": {
+          "id": "01980000-0000-7000-f000-000000000003",
+          "to": "geral@empresa.example",
+          "revision": 2,
+          "user_code": "ana",
+          "at": 1798453020,
+          "is_original": true,
+          "outcome": "refused",
+          "refused": {
+            "because": "address",
+            "detail": "O servidor de email respondeu 550 5.1.1."
+          },
+          "mistake": null,
+          "marks": [],
+          "erase_from": "2037-01-01",
+          "erased": null
+        },
+        "needs": "customer",
+        "settled": []
+      },
+      {
+        "document_id": "01980000-0000-7000-a000-000000000001",
+        "is_receipt": false,
+        "document_number": "FT FORMACAO/7",
+        "customer_id": "01980000-0000-7000-b000-000000000001",
+        "customer_name": "Cliente de Exemplo, Lda.",
+        "customer_nif": "599999993",
+        "sent": {
+          "id": "01980000-0000-7000-f000-000000000002",
+          "to": "geral@empresa.example",
+          "revision": 2,
+          "user_code": "ana",
+          "at": 1798453020,
+          "is_original": true,
+          "outcome": "accepted",
+          "refused": null,
+          "mistake": {
+            "user_code": "chefe",
+            "at": 1798456560
+          },
+          "marks": [
+            {
+              "is_mistake": true,
+              "user_code": "chefe",
+              "at": 1798456560
+            }
+          ],
+          "erase_from": "2029-12-28",
+          "erased": null
+        },
+        "needs": "mistake",
+        "settled": []
+      }
+    ],
+    "next": null
+  }
+}

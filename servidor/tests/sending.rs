@@ -6,11 +6,12 @@ mod common;
 
 use common::{ADMIN, APP, IssueAsSeen, OWNER, Setup, setup};
 use open_fatura_servidor::{
-    CancelReceiptRequest, CancelRequest, Document, EmailAnswer, EmailContent, EmailOutcome,
-    EmailProblem, Emails, Handed, IssueError, Issuer, Mailer, Message, PrintRequest,
-    PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine, ReceiptContentPayment,
-    ReceiptRequest, ReceiptWarning, Refusal, RefusedBecause, SendRequest, SentEmail, Session,
-    ToSend,
+    Access, CancelReceiptRequest, CancelRequest, Document, EmailAnswer, EmailContent, EmailNeeds,
+    EmailOutcome, EmailProblem, EmailStep, Emails, Handed, IssueError, Issuer, ListedEmail, Mailer,
+    Message, PrintRequest, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine,
+    ReceiptContentPayment, ReceiptRequest, ReceiptWarning, Refusal, RefusedBecause, RestoredCopy,
+    SendRequest, SentEmail, Session, SessionLimits, Settles, ToSend, WhichEmails,
+    use_restored_copy,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sqlx::Executor;
@@ -321,6 +322,16 @@ impl Sender {
     async fn prints_the_original(&self, document: Uuid) -> bool {
         let printed = self.it.issuer.print(&self.program, self.of(document));
         printed.await.unwrap().is_original
+    }
+
+    async fn sends_receipt(&self, receipt: Uuid) {
+        let seen = self.receipt_emails(receipt).await.fingerprint;
+        let request = self.request(receipt, &seen);
+        let sent = self
+            .it
+            .issuer
+            .send_receipt(&self.program, Some(&*self.post), request);
+        sent.await.unwrap();
     }
 
     async fn receive(&mut self, receipt: Uuid, invoice: &Document, amount: &str) -> Receipt {
@@ -964,7 +975,7 @@ async fn an_address_that_was_a_mistake_is_not_known() {
     it.send(document.id).await;
     let wrong = it.send(document.id).await;
     assert!(!it.emails(document.id).await.next.unwrap().is_new_address);
-    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id);
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id, 0);
     marked.await.unwrap();
     let emails = it.emails(document.id).await;
     assert!(emails.next.unwrap().is_new_address);
@@ -991,7 +1002,7 @@ async fn a_mistake_without_its_address_still_counts() {
     let document = it.it.issue().await;
     it.send(document.id).await;
     let wrong = it.send(document.id).await;
-    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id);
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id, 0);
     marked.await.unwrap();
     let erased = issuer.erase_sent_address(company.id, &company.chefe, wrong.id, true);
     assert_eq!(erased.await.unwrap().to, None);
@@ -1031,7 +1042,7 @@ async fn an_address_marked_while_it_is_drawn_has_to_be_confirmed() {
         while !drawing.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id);
+        let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
         marked.await.unwrap();
         fs::remove_file(&drawing).unwrap();
     };
@@ -1044,6 +1055,625 @@ async fn an_address_marked_while_it_is_drawn_has_to_be_confirmed() {
     );
     assert_eq!(it.got().len(), 1);
     assert_eq!(it.emails(document.id).await.sent, []);
+}
+
+impl Sender {
+    async fn steps(&self, documents: &[Uuid]) -> Vec<Option<(EmailStep, bool)>> {
+        let company = &self.it.company;
+        let states =
+            self.it
+                .issuer
+                .document_email_states(company.id, &company.ana, documents, true);
+        let states = states.await.unwrap();
+        let of = |id| states.get(id).map(|it| (it.step, it.needs_someone));
+        documents.iter().map(of).collect()
+    }
+
+    async fn list(&self, which: WhichEmails) -> Vec<ListedEmail> {
+        let company = &self.it.company;
+        let list = self
+            .it
+            .issuer
+            .list_emails(company.id, &company.ana, which, None, 50);
+        list.await.unwrap().items
+    }
+
+    async fn to_settle(&self) -> Vec<(Uuid, EmailNeeds)> {
+        let list = self.list(WhichEmails::ToSettle).await;
+        list.iter()
+            .map(|it| (it.document, it.needs.unwrap()))
+            .collect()
+    }
+
+    async fn settle(&self, session: &Session, id: Uuid, what: Settles) -> Result<(), IssueError> {
+        let company = self.it.company.id;
+        self.it
+            .issuer
+            .settle_email(company, session, id, what)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn the_list_of_documents_has_the_last_email_of_each_one() {
+    let mut it = sender().await;
+    let mut documents = Vec::new();
+    for how in [
+        Some(How::Accepts),
+        Some(How::Refuses(RefusedBecause::Later)),
+        Some(How::Loses),
+        // The third one at the same time is refused, and nothing is written down about it.
+        None,
+    ] {
+        let id = it.it.issue().await.id;
+        if let Some(how) = how {
+            it.next(how);
+            it.send(id).await;
+        }
+        documents.push(id);
+    }
+    assert_eq!(
+        it.steps(&documents).await,
+        [
+            Some((EmailStep::Accepted, false)),
+            Some((EmailStep::Refused, true)),
+            Some((EmailStep::Unknown, true)),
+            Some((EmailStep::ToSend, false)),
+        ]
+    );
+    let needed = [
+        (documents[2], EmailNeeds::Customer),
+        (documents[1], EmailNeeds::Customer),
+    ];
+    assert_eq!(it.to_settle().await, needed);
+    it.send(documents[1]).await;
+    it.send(documents[2]).await;
+    it.next(How::Refuses(RefusedBecause::Address));
+    it.send(documents[0]).await;
+    let steps = it.steps(&documents[..3]).await;
+    let accepted = Some((EmailStep::Accepted, false));
+    assert_eq!(
+        steps,
+        [Some((EmailStep::Refused, true)), accepted, accepted]
+    );
+    assert_eq!(it.to_settle().await, [(documents[0], EmailNeeds::Customer)]);
+    // Still going.
+    let goes = Arc::new(Notify::new());
+    it.next(How::Waits(Arc::clone(&goes)));
+    let sending = it.start(documents[0], Uuid::new_v4()).await;
+    assert_eq!(
+        it.steps(&documents[..1]).await,
+        [Some((EmailStep::Sending, false))]
+    );
+    assert_eq!(it.to_settle().await, []);
+    goes.notify_one();
+    sending.await.unwrap().unwrap();
+    // Without a mail server.
+    let company = &it.it.company;
+    let issuer = &it.it.issuer;
+    let states = issuer.document_email_states(company.id, &company.ana, &documents, false);
+    assert!(!states.await.unwrap().contains_key(&documents[3]));
+    // After its PDF.
+    assert!(it.prints_the_original(documents[3]).await);
+    assert_eq!(it.steps(&documents[3..]).await, [None]);
+}
+
+#[tokio::test]
+async fn only_what_came_after_the_customer_accepted_is_to_be_sent() {
+    let mut it = sender().await;
+    let first = it.it.issue().await.id;
+    let to_send = [Some((EmailStep::ToSend, false))];
+    assert_eq!(it.steps(&[first]).await, to_send);
+    // Another address, after the document. They accepted before it, and it can go there.
+    it.customer_email(Some(1), "outro@cliente.example", EmailAnswer::Word)
+        .await;
+    let later = "update customer_emails set at = at + interval '1 minute' where revision = ";
+    it.it.tamper(&format!("{later}2")).await;
+    assert_eq!(it.steps(&[first]).await, to_send);
+    // They refused, and accepted again after the document.
+    for (revision, answer) in [(2, EmailAnswer::Refused), (3, EmailAnswer::Word)] {
+        it.customer_email(Some(revision), "outro@cliente.example", answer)
+            .await;
+    }
+    it.it.tamper(&format!("{later}4")).await;
+    assert_eq!(it.steps(&[first]).await, [None]);
+    let earlier = "update customer_emails set at = at - interval '2 minutes' where revision = 4";
+    it.it.tamper(earlier).await;
+    let second = it.it.issue().await.id;
+    assert_eq!(it.steps(&[second]).await, to_send);
+    // After a copy of the database was put back.
+    let restored = "insert into restorations (company_id, number, done_by, series)
+        select id, 1, 'chefe', '[]' from companies";
+    it.it.tamper(restored).await;
+    assert_eq!(it.steps(&[second]).await, [None]);
+    // Someone confirmed the address, and the documents from before may already have gone.
+    it.customer_email(Some(4), "outro@cliente.example", EmailAnswer::Word)
+        .await;
+    let after = it.it.issue().await.id;
+    // Not in the second in which it was confirmed.
+    let earlier = "update documents set saved_at = saved_at - interval '1 minute' where id = ";
+    it.it.tamper(&format!("{earlier}'{second}'")).await;
+    assert_eq!(it.steps(&[second, after]).await, [None, to_send[0]]);
+    it.customer_email(Some(5), "outro@cliente.example", EmailAnswer::Refused)
+        .await;
+    let third = it.it.issue().await.id;
+    assert_eq!(it.steps(&[third]).await, [None]);
+}
+
+#[tokio::test]
+async fn each_way_of_settling_an_email_takes_it_out_of_the_list() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let reader = company.invite(&mut it.it.app, "leitor", "reader").await;
+    let document = it.it.issue().await.id;
+    it.next(How::Loses);
+    let sent = it.send(document).await;
+    let has_it = Settles::CustomerHasIt;
+    // Whoever only reads.
+    let issuer = Arc::clone(&it.it.issuer);
+    let seen = issuer.list_emails(company.id, &reader, WhichEmails::ToSettle, None, 50);
+    assert_eq!(seen.await.unwrap().items.len(), 1);
+    let error = it.settle(&reader, sent.id, has_it).await.unwrap_err();
+    assert!(matches!(error, IssueError::NotAllowed), "{error:?}");
+    let nothing = it.settle(&company.ana, Uuid::new_v4(), has_it).await;
+    assert!(matches!(nothing.unwrap_err(), IssueError::NotFound));
+    let error = it.settle(&company.chefe, sent.id, Settles::MistakeHandled);
+    let error = error.await.unwrap_err();
+    assert!(matches!(error, IssueError::NothingToSettle), "{error:?}");
+    for _ in 0..2 {
+        it.settle(&company.ana, sent.id, has_it).await.unwrap();
+    }
+    assert_eq!(it.to_settle().await, []);
+    assert_eq!(
+        it.steps(&[document]).await,
+        [Some((EmailStep::Unknown, false))]
+    );
+    // The next one that fails is in the list.
+    it.next(How::Refuses(RefusedBecause::Later));
+    it.send(document).await;
+    assert_eq!(it.to_settle().await, [(document, EmailNeeds::Customer)]);
+    let accepted = it.send(document).await;
+    assert_eq!(it.to_settle().await, []);
+    let error = it.settle(&company.ana, accepted.id, has_it).await;
+    assert!(matches!(error.unwrap_err(), IssueError::NothingToSettle));
+
+    // The original was refused, and someone took its PDF.
+    let document = it.it.issue().await.id;
+    it.next(How::Refuses(RefusedBecause::Message));
+    it.send(document).await;
+    assert_eq!(it.to_settle().await.len(), 1);
+    assert!(it.prints_the_original(document).await);
+    assert_eq!(it.to_settle().await, []);
+    // The PDF of a second copy doesn't count.
+    it.next(How::Refuses(RefusedBecause::Message));
+    it.send(document).await;
+    assert!(!it.prints_the_original(document).await);
+    assert_eq!(it.to_settle().await.len(), 1);
+    // Cancelled.
+    let request = CancelRequest {
+        original_printed: true,
+        original_recovered: true,
+        ..company.cancel_request(document, "Engano")
+    };
+    it.it.issuer.cancel(request).await.unwrap();
+    assert_eq!(it.to_settle().await, []);
+    assert_eq!(it.steps(&[document]).await, [None]);
+}
+
+/// The customer still doesn't have it, whatever happened to the email that went to someone else.
+#[tokio::test]
+async fn a_mistake_that_was_settled_can_still_need_another_email() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    for how in [
+        How::Refuses(RefusedBecause::Address),
+        How::Loses,
+        How::Accepts,
+    ] {
+        let document = it.it.issue().await.id;
+        it.next(how);
+        let sent = it.send(document).await;
+        let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
+        marked.await.unwrap();
+        let handled = it.settle(&company.chefe, sent.id, Settles::MistakeHandled);
+        handled.await.unwrap();
+        assert_eq!(it.to_settle().await, [(document, EmailNeeds::Customer)]);
+        assert_eq!(
+            it.steps(&[document]).await,
+            [Some((EmailStep::Mistake, true))]
+        );
+        it.settle(&company.ana, sent.id, Settles::CustomerHasIt)
+            .await
+            .unwrap();
+        assert_eq!(it.to_settle().await, []);
+    }
+    // What was said before the mark was about the wrong person.
+    let document = it.it.issue().await.id;
+    it.next(How::Loses);
+    let sent = it.send(document).await;
+    it.settle(&company.ana, sent.id, Settles::CustomerHasIt)
+        .await
+        .unwrap();
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
+    marked.await.unwrap();
+    it.settle(&company.chefe, sent.id, Settles::MistakeHandled)
+        .await
+        .unwrap();
+    assert_eq!(it.to_settle().await, [(document, EmailNeeds::Customer)]);
+    it.send(document).await;
+    assert_eq!(it.to_settle().await, []);
+}
+
+impl Sender {
+    /// The last email went to the wrong person, and an administrator dealt with it.
+    async fn settles_the_last_one_as_a_mistake(&self, emails: Emails) {
+        let company = &self.it.company;
+        let last = emails.sent.last().unwrap().id;
+        let issuer = &self.it.issuer;
+        let marked = issuer.mark_email_mistake(company.id, &company.chefe, last, 0);
+        marked.await.unwrap();
+        self.settle(&company.chefe, last, Settles::MistakeHandled)
+            .await
+            .unwrap();
+    }
+}
+
+/// Only a second copy went to the wrong person.
+#[tokio::test]
+async fn a_customer_who_got_an_email_needs_no_other_after_a_mistake() {
+    let mut it = sender().await;
+    let document = it.it.issue().await;
+    let first = it.send(document.id).await.id;
+    it.send(document.id).await;
+    let emails = it.emails(document.id).await;
+    it.settles_the_last_one_as_a_mistake(emails).await;
+    assert_eq!(it.to_settle().await, []);
+    assert_eq!(
+        it.steps(&[document.id]).await,
+        [Some((EmailStep::Mistake, false))]
+    );
+    let receipt = it.receive(document.id, &document, "10.00").await.id;
+    for _ in 0..2 {
+        it.sends_receipt(receipt).await;
+    }
+    let emails = it.receipt_emails(receipt).await;
+    it.settles_the_last_one_as_a_mistake(emails).await;
+    assert_eq!(it.to_settle().await, []);
+    // The first one was also for someone else, so nobody has it.
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, first, 0);
+    marked.await.unwrap();
+    it.settle(&company.chefe, first, Settles::MistakeHandled)
+        .await
+        .unwrap();
+    assert_eq!(it.to_settle().await, [(document.id, EmailNeeds::Customer)]);
+}
+
+/// The same, with the original on paper.
+#[tokio::test]
+async fn a_customer_who_got_the_paper_needs_no_email_after_a_mistake() {
+    let mut it = sender().await;
+    let document = it.it.issue().await;
+    assert!(it.prints_the_original(document.id).await);
+    it.send(document.id).await;
+    let emails = it.emails(document.id).await;
+    it.settles_the_last_one_as_a_mistake(emails).await;
+    assert_eq!(it.to_settle().await, []);
+    let receipt = it.receive(document.id, &document, "10.00").await.id;
+    let issuer = Arc::clone(&it.it.issuer);
+    let printed = issuer.print_receipt(&it.program, it.of(receipt)).await;
+    assert!(printed.unwrap().is_original);
+    it.sends_receipt(receipt).await;
+    let emails = it.receipt_emails(receipt).await;
+    it.settles_the_last_one_as_a_mistake(emails).await;
+    assert_eq!(it.to_settle().await, []);
+}
+
+/// Then the log says that every original left, so that the next PDF is a second copy. Nobody gave those to anyone.
+#[tokio::test]
+async fn a_copy_that_was_put_back_keeps_who_still_needs_an_email() {
+    let mut it = sender().await;
+    let needs = EmailNeeds::Customer;
+    let refuses = || How::Refuses(RefusedBecause::Address);
+    let mut expected = Vec::new();
+    for how in [How::Accepts, refuses()] {
+        let is_mistake = matches!(how, How::Accepts);
+        let document = it.it.issue().await;
+        it.next(how);
+        it.send(document.id).await;
+        if is_mistake {
+            let emails = it.emails(document.id).await;
+            it.settles_the_last_one_as_a_mistake(emails).await;
+        }
+        expected.insert(0, (document.id, needs));
+        let receipt = it.receive(document.id, &document, "10.00").await.id;
+        if !is_mistake {
+            it.next(refuses());
+        }
+        it.sends_receipt(receipt).await;
+        if is_mistake {
+            let emails = it.receipt_emails(receipt).await;
+            it.settles_the_last_one_as_a_mistake(emails).await;
+        }
+        expected.insert(0, (receipt, needs));
+    }
+    assert_eq!(it.to_settle().await, expected);
+
+    let login = format!("chefe-{}", it.it.company.id);
+    let copy = RestoredCopy {
+        company: it.it.company.id,
+        done_by: "Quem gere",
+        administrator: &login,
+        before: 0,
+        // As after putting back an image of the whole disk.
+        looks_original: true,
+    };
+    let mut owner = it.it.server.connect(OWNER).await;
+    let restored = use_restored_copy(&mut owner, copy).await.unwrap().unwrap();
+    let access = Access::new(it.it.server.pool(APP).await, SessionLimits::default());
+    let access = access.await.unwrap();
+    let password = common::made_up::made_up("right");
+    access.recover(&restored.code, password).await.unwrap();
+    let session = access.sign_in(&login, password).await.unwrap();
+    it.it.company.ana = session.clone();
+    it.it.company.chefe = session;
+    assert_eq!(it.to_settle().await, expected);
+    // The one that was refused.
+    assert!(!it.prints_the_original(expected[1].0).await);
+}
+
+/// The same three ways out as a document: another email, the PDF of the original and the cancellation.
+#[tokio::test]
+async fn a_receipt_leaves_the_list_as_a_document_does() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let needs = EmailNeeds::Customer;
+    let mut receipts = Vec::new();
+    // If the first one was refused, the next one would count as the original that was given.
+    let refused = || How::Refuses(RefusedBecause::Message);
+    for how in [How::Loses, refused(), refused()] {
+        let document = it.it.issue().await;
+        // An email of the invoice isn't one of the receipt, which has its identifier.
+        it.send(document.id).await;
+        let receipt = it.receive(document.id, &document, "10.00").await.id;
+        it.next(how);
+        it.sends_receipt(receipt).await;
+        assert_eq!(it.to_settle().await[0], (receipt, needs));
+        receipts.push(receipt);
+    }
+    it.sends_receipt(receipts[0]).await;
+    let left = [(receipts[2], needs), (receipts[1], needs)];
+    assert_eq!(it.to_settle().await, left);
+    let printed = issuer.print_receipt(&it.program, it.of(receipts[1])).await;
+    assert!(printed.unwrap().is_original);
+    assert_eq!(it.to_settle().await, left[..1]);
+    let request = CancelReceiptRequest {
+        company: company.id,
+        session: &company.chefe,
+        receipt: receipts[2],
+        reason: "Engano",
+        original_printed: false,
+        original_recovered: false,
+        confirmed: &[],
+    };
+    issuer.cancel_receipt(request).await.unwrap();
+    assert_eq!(it.to_settle().await, []);
+}
+
+/// Someone marks it while another person says that the customer has it.
+#[tokio::test]
+async fn settling_waits_for_a_change_of_the_email() {
+    let mut it = sender().await;
+    let document = it.it.issue().await.id;
+    it.next(How::Loses);
+    let sent = it.send(document).await.id;
+    let mut holding = it.it.server.connect(ADMIN).await;
+    let mark = "begin; set local session_replication_role = replica;
+        update sent_emails set mistake_by = 'chefe', mistake_at = clock_timestamp(), marks = 1";
+    holding.execute(mark).await.unwrap();
+    let (issuer, company) = (Arc::clone(&it.it.issuer), it.it.company.clone());
+    let settling = tokio::spawn(async move {
+        let what = Settles::CustomerHasIt;
+        issuer
+            .settle_email(company.id, &company.ana, sent, what)
+            .await
+    });
+    let mut looking = it.it.server.connect(ADMIN).await;
+    let waits = "select exists (
+        select from pg_stat_activity where wait_event_type = 'Lock' and usename = 'open_fatura_app')";
+    for tries in 0.. {
+        let waits = sqlx::query_scalar(waits).fetch_one(&mut looking);
+        if waits.await.unwrap() {
+            break;
+        }
+        assert!(!settling.is_finished() && tries < 1000, "nobody waits");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    holding.execute("commit").await.unwrap();
+    let error = settling.await.unwrap().unwrap_err();
+    assert!(matches!(error, IssueError::NothingToSettle), "{error:?}");
+}
+
+/// Another email doesn't settle it.
+#[tokio::test]
+async fn only_an_administrator_settles_a_mistake() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let document = it.it.issue().await.id;
+    // Unknown, so only the mark refuses `CustomerHasIt` below.
+    it.next(How::Loses);
+    let sent = it.send(document).await;
+    let handled = Settles::MistakeHandled;
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
+    marked.await.unwrap();
+    let waits = [(document, EmailNeeds::Mistake)];
+    assert_eq!(it.to_settle().await, waits);
+    assert_eq!(
+        it.steps(&[document]).await,
+        [Some((EmailStep::Mistake, true))]
+    );
+    // After another one was accepted.
+    it.send(document).await;
+    assert_eq!(it.to_settle().await, waits);
+    let error = it.settle(&company.ana, sent.id, handled).await;
+    assert!(matches!(error.unwrap_err(), IssueError::NotAllowed));
+    let error = it
+        .settle(&company.ana, sent.id, Settles::CustomerHasIt)
+        .await;
+    assert!(matches!(error.unwrap_err(), IssueError::NothingToSettle));
+    it.settle(&company.chefe, sent.id, handled).await.unwrap();
+    assert_eq!(it.to_settle().await, []);
+    // The mark goes away, and another one comes.
+    let right = issuer.take_back_email_mistake(company.id, &company.chefe, sent.id, 1);
+    right.await.unwrap();
+    assert_eq!(it.to_settle().await, []);
+    let again = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 2);
+    again.await.unwrap();
+    assert_eq!(it.to_settle().await, waits);
+    it.settle(&company.chefe, sent.id, handled).await.unwrap();
+    assert_eq!(it.to_settle().await, []);
+    // Nobody changes who said it, and the application can't say that it was someone else.
+    let mut owner = it.it.server.connect(OWNER).await;
+    for change in [
+        "update settled_emails set user_code = 'ana'",
+        "delete from settled_emails",
+    ] {
+        assert!(company.run(&mut owner, change).await.is_err(), "{change}");
+    }
+    let someone_else = "insert into settled_emails (company_id, email_id, what, user_code)
+        select company_id, id, 'mistake_handled', 'rui' from sent_emails";
+    let refused = company.run(&mut it.it.app, someone_else).await.unwrap_err();
+    assert!(common::message(refused).contains("permission denied"));
+    // Not even past the application.
+    let past = "insert into settled_emails (company_id, email_id, what)
+        select company_id, id, 'mistake_handled' from sent_emails where mistake_at is not null";
+    let refused = company.run(&mut it.it.app, past).await.unwrap_err();
+    assert!(common::message(refused).contains("only an administrator"));
+}
+
+#[tokio::test]
+async fn everything_that_went_to_a_customer_is_in_one_place() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let document = it.it.issue().await;
+    let first = it.send(document.id).await;
+    let receipt = it.receive(document.id, &document, "10.00").await;
+    let seen = it.receipt_emails(receipt.id).await.fingerprint;
+    it.next(How::Loses);
+    let request = it.request(receipt.id, &seen);
+    let of_receipt = request.id;
+    let issuer = Arc::clone(&it.it.issuer);
+    issuer
+        .send_receipt(&it.program, Some(&*it.post), request)
+        .await
+        .unwrap();
+    // The receipt has the identifier of its invoice, and each one has its own.
+    let ids = [document.id];
+    let states = issuer.receipt_email_states(company.id, &company.ana, &ids, true);
+    assert_eq!(states.await.unwrap()[&document.id].step, EmailStep::Unknown);
+    assert_eq!(it.steps(&ids).await, [Some((EmailStep::Accepted, false))]);
+    it.settle(&company.ana, of_receipt, Settles::CustomerHasIt)
+        .await
+        .unwrap();
+    let list = it.list(WhichEmails::OfCustomer(company.customer)).await;
+    let found: Vec<_> = list
+        .iter()
+        .map(|it| (it.sent.id, it.is_receipt, it.document_number.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(of_receipt, true, "RG R/1"), (first.id, false, "FT A/1")]
+    );
+    assert_eq!(list[0].customer_nif, "599999993");
+    assert_eq!(list[0].customer_name, "Cliente de Exemplo");
+    assert_eq!(list[1].sent, first);
+    let settled: Vec<_> = list[0]
+        .settled
+        .iter()
+        .map(|it| (it.what, it.user_code.as_str()))
+        .collect();
+    assert_eq!(settled, [(Settles::CustomerHasIt, "ana")]);
+    assert_eq!(list[1].settled, []);
+    assert_eq!(it.list(WhichEmails::OfCustomer(Uuid::new_v4())).await, []);
+    // One page at a time.
+    let which = WhichEmails::OfCustomer(company.customer);
+    let page = issuer.list_emails(company.id, &company.ana, which, None, 1);
+    let page = page.await.unwrap();
+    assert_eq!(page.items, list[..1]);
+    let next = page.next.as_deref();
+    let page = issuer.list_emails(company.id, &company.ana, which, next, 1);
+    let page = page.await.unwrap();
+    assert_eq!((page.items.as_slice(), page.next), (&list[1..], None));
+    let wrong = issuer.list_emails(company.id, &company.ana, which, Some("x"), 1);
+    assert!(matches!(
+        wrong.await.unwrap_err(),
+        IssueError::InvalidCursor
+    ));
+}
+
+/// With 5000 that were accepted.
+#[tokio::test]
+async fn what_is_missing_does_not_read_everything_that_went() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let document = it.it.issue().await.id;
+    let accepted = it.send(document).await;
+    let other = it.it.issue().await.id;
+    it.next(How::Loses);
+    it.send(other).await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let many = format!(
+        "insert into sent_emails select (jsonb_populate_record(e, jsonb_build_object(
+                 'id', gen_random_uuid(), 'document_id', gen_random_uuid(), 'customer_id', gen_random_uuid()))).*
+             from sent_emails e, generate_series(1, 5000) where e.id = '{}'",
+        accepted.id
+    );
+    admin
+        .execute("set session_replication_role = replica")
+        .await
+        .unwrap();
+    company.run(&mut admin, &many).await.unwrap();
+    admin.execute("vacuum analyze").await.unwrap();
+    admin.execute(common::TELL_WHAT_IT_READ).await.unwrap();
+    let pool = it.it.server.pool_of(APP, 1).await;
+    let keys = open_fatura_servidor::Keys::from([(1, it.it.signing.key())]);
+    let issuer = Issuer::new(
+        pool.clone(),
+        keys,
+        it.it.signing.program(),
+        common::producer(),
+    );
+    let issuer = issuer.await.unwrap();
+    let mut before = it.it.rows_read_by(&pool).await;
+    for what in ["states", "to settle", "of a customer"] {
+        let found = match what {
+            "states" => {
+                let ids = [document, other];
+                let states = issuer.document_email_states(company.id, &company.ana, &ids, true);
+                states.await.unwrap().len()
+            }
+            _ => {
+                let which = match what {
+                    "to settle" => WhichEmails::ToSettle,
+                    _ => WhichEmails::OfCustomer(company.customer),
+                };
+                let list = issuer.list_emails(company.id, &company.ana, which, None, 50);
+                list.await.unwrap().items.len()
+            }
+        };
+        assert_eq!(found, if what == "to settle" { 1 } else { 2 }, "{what}");
+        let now = it.it.rows_read_by(&pool).await;
+        assert!(
+            (1..1000).contains(&(now - before)),
+            "{what}: {}",
+            now - before
+        );
+        before = now;
+    }
 }
 
 /// Each function of what is sent by email says where it looks for the tables.
@@ -1426,7 +2056,7 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     let issuer = Arc::clone(&it.it.issuer);
     let document = it.it.issue().await;
     let sent = it.send(document.id).await;
-    let mark = |session| issuer.mark_email_mistake(company.id, session, sent.id);
+    let mark = |session| issuer.mark_email_mistake(company.id, session, sent.id, 0);
     let erase = |session, early| issuer.erase_sent_address(company.id, session, sent.id, early);
     // Only administrators, also when there is nothing.
     for error in [
@@ -1435,7 +2065,7 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     ] {
         assert!(matches!(error, IssueError::NotAllowed), "{error:?}");
     }
-    let nothing = issuer.mark_email_mistake(company.id, &company.chefe, Uuid::new_v4());
+    let nothing = issuer.mark_email_mistake(company.id, &company.chefe, Uuid::new_v4(), 0);
     assert!(matches!(nothing.await.unwrap_err(), IssueError::NotFound));
     let nothing = issuer.erase_sent_address(company.id, &company.chefe, Uuid::new_v4(), true);
     assert!(matches!(nothing.await.unwrap_err(), IssueError::NotFound));
@@ -1490,7 +2120,7 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     assert!(!it.prints_the_original(document.id).await);
     // Before its day, if they say that they know it.
     let sent = it.send(document.id).await;
-    let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id);
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
     marked.await.unwrap();
     let erased = issuer.erase_sent_address(company.id, &company.chefe, sent.id, true);
     assert_eq!(erased.await.unwrap().to, None);
@@ -1499,6 +2129,143 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     assert_eq!(it.count(log).await, 4);
     let addresses = format!("audit_log where details::text like '%{COMPANY}%'");
     assert_eq!(it.count(&addresses).await, 0);
+}
+
+#[tokio::test]
+async fn whoever_marked_the_wrong_one_can_say_that_it_was_right() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let document = it.it.issue().await;
+    let sent = it.send(document.id).await;
+    assert_eq!(sent.marks, []);
+    let mark = |seen| issuer.mark_email_mistake(company.id, &company.chefe, sent.id, seen);
+    let take_back =
+        |session, seen| issuer.take_back_email_mistake(company.id, session, sent.id, seen);
+    let erase = |early| issuer.erase_sent_address(company.id, &company.chefe, sent.id, early);
+    // With nothing to take back, nothing changes.
+    assert_eq!(take_back(&company.chefe, 0).await.unwrap(), sent);
+    let marked = mark(0).await.unwrap();
+    assert!(it.emails(document.id).await.next.unwrap().is_new_address);
+    let error = take_back(&company.ana, 1).await.unwrap_err();
+    assert!(matches!(error, IssueError::NotAllowed), "{error:?}");
+    let nothing = issuer.take_back_email_mistake(company.id, &company.chefe, Uuid::new_v4(), 0);
+    assert!(matches!(nothing.await.unwrap_err(), IssueError::NotFound));
+
+    let right = take_back(&company.chefe, 1).await.unwrap();
+    let said = |it: &SentEmail| {
+        let marks = it.marks.iter();
+        marks
+            .map(|it| (it.is_mistake, it.user_code.clone()))
+            .collect::<Vec<_>>()
+    };
+    let chefe = |is_mistake| (is_mistake, "chefe".to_string());
+    assert_eq!(said(&marked), [chefe(true)]);
+    assert_eq!(said(&right), [chefe(true), chefe(false)]);
+    let as_before = SentEmail {
+        marks: Vec::new(),
+        ..right.clone()
+    };
+    assert_eq!(as_before, sent);
+    assert!(!it.emails(document.id).await.next.unwrap().is_new_address);
+    let error = erase(true).await.unwrap_err();
+    assert!(
+        matches!(&error, IssueError::NotAMistake(until) if *until == sent.erase_from),
+        "{error:?}"
+    );
+    // Asking again, because the answer got lost.
+    assert_eq!(take_back(&company.chefe, 1).await.unwrap(), right);
+
+    // Marked again, with a date of its own.
+    let error = mark(0).await.unwrap_err();
+    assert!(matches!(error, IssueError::MarkedMeanwhile), "{error:?}");
+    let again = mark(2).await.unwrap();
+    assert_eq!(said(&again), [chefe(true), chefe(false), chefe(true)]);
+    assert_eq!(again.erase_from, marked.erase_from);
+    // That lost answer doesn't undo what someone said since then.
+    let error = take_back(&company.chefe, 1).await.unwrap_err();
+    assert!(matches!(error, IssueError::MarkedMeanwhile), "{error:?}");
+    assert_eq!(it.emails(document.id).await.sent, [again]);
+    // Nobody does it without a word, nor changes anything else with it.
+    let quietly = "update sent_emails set mistake_by = null, mistake_at = null, marks = marks + 1";
+    let refused = company.run(&mut it.it.app, quietly).await.unwrap_err();
+    assert!(common::message(refused).contains("permission denied"));
+    let mut owner = it.it.server.connect(OWNER).await;
+    for more in [
+        format!("{quietly}, is_original = false"),
+        "update sent_emails set mistake_by = null, mistake_at = null, marks = 1".into(),
+        "update sent_emails set marks = marks + 2".into(),
+    ] {
+        let refused = company.run(&mut owner, &more).await.unwrap_err();
+        assert!(
+            common::message(refused).contains("doesn't change"),
+            "{more}"
+        );
+    }
+    // Without the address, nobody knows any longer.
+    let erased = erase(true).await.unwrap();
+    let error = take_back(&company.chefe, 3).await.unwrap_err();
+    assert!(matches!(error, IssueError::AddressErased), "{error:?}");
+    let refused = company.run(&mut owner, quietly).await.unwrap_err();
+    assert!(common::message(refused).contains("doesn't change"));
+    assert_eq!(it.emails(document.id).await.sent, [erased]);
+}
+
+#[tokio::test]
+async fn an_address_is_not_erased_while_someone_says_that_it_was_right() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let document = it.it.issue().await;
+    let sent = it.send(document.id).await;
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
+    marked.await.unwrap();
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let right = "begin; update sent_emails set mistake_by = null, mistake_at = null, marks = 2";
+    admin.execute(right).await.unwrap();
+    let erasing = tokio::spawn({
+        let (company, issuer) = (company.clone(), Arc::clone(&issuer));
+        async move {
+            let erasing = issuer.erase_sent_address(company.id, &company.chefe, sent.id, true);
+            erasing.await
+        }
+    });
+    let waits = "select exists (
+        select from pg_stat_activity where pg_backend_pid() = any(pg_blocking_pids(pid)))";
+    for tries in 0.. {
+        let again = "select pg_stat_clear_snapshot()";
+        admin.execute(again).await.unwrap();
+        let waits = sqlx::query_scalar(waits).fetch_one(&mut admin);
+        if waits.await.unwrap() {
+            break;
+        }
+        assert!(tries < 1000, "nobody waits");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    admin.execute("commit").await.unwrap();
+    let error = erasing.await.unwrap().unwrap_err();
+    assert!(
+        matches!(&error, IssueError::NotAMistake(until) if *until == sent.erase_from),
+        "{error:?}"
+    );
+
+    // At the same time, neither has to ask again.
+    for _ in 0..8 {
+        let sent = it.send(document.id).await;
+        let marked = issuer.mark_email_mistake(company.id, &company.chefe, sent.id, 0);
+        marked.await.unwrap();
+        let (erased, right) = tokio::join!(
+            issuer.erase_sent_address(company.id, &company.chefe, sent.id, true),
+            issuer.take_back_email_mistake(company.id, &company.chefe, sent.id, 1),
+        );
+        assert!(
+            matches!(
+                (&erased, &right),
+                (Ok(_), Err(IssueError::AddressErased)) | (Err(IssueError::NotAMistake(_)), Ok(_))
+            ),
+            "{erased:?} {right:?}"
+        );
+    }
 }
 
 /// Decreto-Lei n.º 28/2019, article 19(1), and RGPD, articles 5(1)(e) and 17(3). The address goes with the document that went
@@ -1575,7 +2342,7 @@ async fn nobody_rewrites_what_was_sent() {
         "user_code = 'chefe'",
         "revision = 2",
         "document_date = '2000-01-01'",
-        "mistake_by = 'chefe', mistake_at = now(), user_code = 'chefe'",
+        "mistake_by = 'chefe', mistake_at = now(), marks = 1, user_code = 'chefe'",
     ] {
         let change = format!("update sent_emails set {change} where id = '{}'", sent.id);
         let refused = company.run(&mut owner, &change).await.unwrap_err();
@@ -1675,6 +2442,13 @@ async fn an_email_does_not_read_all_the_others() {
         .await
         .unwrap();
     company.run(&mut admin, &many).await.unwrap();
+    // A long log, and only some mistakes in it.
+    let marks = "insert into audit_log (company_id, user_code, action, details)
+        select company_id, 'chefe', case when n <= 20 then 'marked an email as a mistake' else 'changed' end,
+            jsonb_build_object('email_id', id)
+        from (select *, row_number() over (order by id = $id$ID$id$ desc) as n from sent_emails) e";
+    let marks = marks.replace("ID", &sent.id.to_string());
+    company.run(&mut admin, &marks).await.unwrap();
     admin.execute("vacuum analyze").await.unwrap();
     admin.execute(common::TELL_WHAT_IT_READ).await.unwrap();
     let pool = it.it.server.pool_of(APP, 1).await;
@@ -1688,7 +2462,8 @@ async fn an_email_does_not_read_all_the_others() {
     );
     let issuer = issuer.await.unwrap();
     let emails = issuer.document_emails(Some(&*it.post), it.of(document.id));
-    assert_eq!(emails.await.unwrap().sent.len(), 1);
+    let emails = emails.await.unwrap();
+    assert_eq!((emails.sent.len(), emails.sent[0].marks.len()), (1, 1));
     let rows = it.it.rows_read_by(&pool).await - before;
     assert!((1..1000).contains(&rows), "{rows} rows");
 }

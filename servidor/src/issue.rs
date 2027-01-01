@@ -88,6 +88,13 @@ pub enum IssueError {
     NotAMistake(String),
     /// The address is kept until this day.
     TooSoonToErase(String),
+    /// The mark of a mistake can't be taken away from an email without its address.
+    AddressErased,
+    /// The email has no mark, for `MistakeHandled`. For `CustomerHasIt`, it was accepted, is still going, or its
+    /// mark isn't settled.
+    NothingToSettle,
+    /// The email has another number of marks by now.
+    MarkedMeanwhile,
     /// The invoice with this number came after this credit note, in the place of the one that was wrong. The sale
     /// would have two invoices without the note.
     HasReplacement(String),
@@ -298,6 +305,9 @@ impl fmt::Display for IssueError {
                 )
             }
             Self::TooSoonToErase(day) => write!(f, "the address is kept until {day}"),
+            Self::AddressErased => f.write_str("the address was erased"),
+            Self::NothingToSettle => f.write_str("nobody has to do anything about it"),
+            Self::MarkedMeanwhile => f.write_str("someone else said something about it"),
             Self::DraftDeleted => f.write_str("the draft was deleted"),
             Self::CustomerMissing => f.write_str("nobody chose the customer"),
             Self::SeriesClosed => f.write_str("the series is closed"),

@@ -264,6 +264,10 @@ async fn every_number_is_read_as_text() {
             "sent_emails",
             "happens after it was issued, which stays as it was",
         ),
+        (
+            "settled_emails",
+            "is about an email, and the document stays as it was",
+        ),
     ];
     let mut admin = it.server.connect(ADMIN).await;
     // Also what only has something of one of their lines.

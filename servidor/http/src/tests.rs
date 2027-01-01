@@ -625,6 +625,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::CreateSeries
             | Request::CancelReceipt
             | Request::MarkEmailMistake
+            | Request::TakeBackEmailMistake
             | Request::EraseSentAddress
             | Request::ExportSaft => "not_allowed",
             Request::GetCustomer
@@ -649,6 +650,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::SendDocument
             | Request::GetReceiptEmails
             | Request::SendReceipt
+            | Request::SettleEmail
             | Request::GetCorrectable
             | Request::CancelDocument
             | Request::GetReceipt => "not_found",
@@ -666,6 +668,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::ListProducts
             | Request::ListDrafts
             | Request::ListDocuments
+            | Request::ListEmails
             | Request::CheckReceipt
             | Request::CheckReplacement
             | Request::ListReceipts

@@ -11,9 +11,9 @@ use sqlx::{AssertSqlSafe, Connection, Executor};
 const REAL: &str = "open_fatura";
 const COPY: &str = "ensaio";
 
-/// As the version before this one left them. Only whoever updates them makes the function again.
+/// As a version left them from before they said which one they are of. Only whoever updates them makes the function again.
 const OLDER: &str = "drop function tables_version;
-    delete from _sqlx_migrations where version = (select max(version) from _sqlx_migrations)";
+    delete from _sqlx_migrations where description = 'tables version'";
 
 struct Trying {
     machine: Machine,

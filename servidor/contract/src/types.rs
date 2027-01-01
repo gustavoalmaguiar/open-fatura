@@ -894,8 +894,10 @@ pub struct SentEmail {
     pub outcome: EmailOutcome,
     /// Only with `refused`.
     pub refused: Option<EmailRefusal>,
-    /// Someone said that it went to the wrong person.
+    /// Someone said that it went to the wrong person, and nobody took it back since then.
     pub mistake: Option<EmailMistake>,
+    /// Everything that someone said about it, the first one first. `mistake` is the last one, if it was one.
+    pub marks: Vec<EmailMark>,
     /// From this day on, nothing asks for the address any longer, and an administrator can erase it: ten whole years after the
     /// one of the document, or three years after someone said that it was a mistake (docs/base-de-dados.md).
     pub erase_from: Day,
@@ -949,6 +951,17 @@ pub struct EmailMistake {
     pub at: i64,
 }
 
+/// What someone said about where an email went. It never goes away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EmailMark {
+    /// If not, that it was right.
+    pub is_mistake: bool,
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ErasedAddress {
@@ -969,6 +982,100 @@ pub struct SendByEmail {
     pub fingerprint: String,
     /// The person said that the address is right. Only needed with `is_new_address`.
     pub address_confirmed: bool,
+}
+
+/// The last email of a document or of a receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EmailState {
+    pub step: EmailStep,
+    /// Seconds since 1970 (UTC). `null` with `to_send`.
+    pub at: Option<i64>,
+    /// This email has `ListedEmail::needs`.
+    pub needs_someone: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum EmailStep {
+    /// There is no email yet, and the original can go. Without a mail server, it's `null` instead.
+    ToSend,
+    Sending,
+    Accepted,
+    Refused,
+    Unknown,
+    /// It has `SentEmail::mistake`, whatever its outcome.
+    Mistake,
+}
+
+/// What goes in the address to list emails.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ListEmails {
+    /// All of this customer. Without it, only the ones with `ListedEmail::needs`.
+    pub customer_id: Option<Uuid>,
+    /// The `next` of the page before.
+    pub after: Option<String>,
+    /// From 1 to 200. Without it, 50.
+    pub limit: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ListedEmail {
+    /// Or the receipt.
+    pub document_id: Uuid,
+    pub is_receipt: bool,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+    pub customer_id: Uuid,
+    /// `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+    pub customer_name: Option<String>,
+    pub customer_nif: String,
+    pub sent: SentEmail,
+    /// `null` if there is nothing to settle.
+    pub needs: Option<EmailNeeds>,
+    /// The first one first.
+    pub settled: Vec<SettledEmail>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum EmailNeeds {
+    /// The last email of the document was refused, is unknown, or is a mistake that is already settled and no other was
+    /// accepted, nor the original taken on paper.
+    Customer,
+    /// It's marked as a mistake. Another email doesn't end it.
+    Mistake,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Settles {
+    /// For an email that was refused, is unknown, or is a mistake that is already settled.
+    CustomerHasIt,
+    /// For one that is marked as a mistake. Only for administrators.
+    MistakeHandled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SettledEmail {
+    pub what: Settles,
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SettleEmail {
+    pub what: Settles,
 }
 
 /// Erases the address of something that was sent.
@@ -1848,6 +1955,8 @@ pub struct DocumentSummary {
     /// As in `Document`.
     pub outstanding: Option<Decimal>,
     pub to_return: Option<Decimal>,
+    /// `null` if there is nothing to say.
+    pub email: Option<EmailState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2540,6 +2649,8 @@ pub struct ReceiptSummary {
     pub of_document: Option<Decimal>,
     /// Whoever shows it has to say so.
     pub is_cancelled: bool,
+    /// `null` if there is nothing to say.
+    pub email: Option<EmailState>,
 }
 
 /// Which documents to list. The two are never together, because one is money to ask for and the other is

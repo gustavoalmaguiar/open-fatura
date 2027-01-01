@@ -795,6 +795,10 @@ export type DocumentSummary = {
    */
   outstanding: Decimal | null,
   to_return: Decimal | null,
+  /**
+   * `null` if there is nothing to say.
+   */
+  email: EmailState | null,
 };
 
 /**
@@ -1080,6 +1084,21 @@ export type EmailAnswer = "not_asked"
   | "writing"
   | "contract";
 
+/**
+ * What someone said about where an email went. It never goes away.
+ */
+export type EmailMark = {
+  /**
+   * If not, that it was right.
+   */
+  is_mistake: boolean,
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
+};
+
 export type EmailMistake = {
   user_code: string,
   /**
@@ -1087,6 +1106,9 @@ export type EmailMistake = {
    */
   at: number,
 };
+
+export type EmailNeeds = "customer"
+  | "mistake";
 
 export type EmailOutcome = "sending"
   | "accepted"
@@ -1104,6 +1126,28 @@ export type EmailRefusal = {
    */
   detail: string,
 };
+
+/**
+ * The last email of a document or of a receipt.
+ */
+export type EmailState = {
+  step: EmailStep,
+  /**
+   * Seconds since 1970 (UTC). `null` with `to_send`.
+   */
+  at: number | null,
+  /**
+   * This email has `ListedEmail::needs`.
+   */
+  needs_someone: boolean,
+};
+
+export type EmailStep = "to_send"
+  | "sending"
+  | "accepted"
+  | "refused"
+  | "unknown"
+  | "mistake";
 
 /**
  * The equity of the last balance that was approved, against half of the capital.
@@ -1330,6 +1374,8 @@ export type FieldCode = "required"
   | "being_sent"
   | "address_not_confirmed"
   | "not_a_mistake"
+  | "nothing_to_settle"
+  | "address_erased"
   | "too_soon_to_erase"
   | "series_code_characters"
   | "series_code_of_the_at"
@@ -1602,6 +1648,24 @@ export type ListDocuments = {
 };
 
 /**
+ * What goes in the address to list emails.
+ */
+export type ListEmails = {
+  /**
+   * All of this customer. Without it, only the ones with `ListedEmail::needs`.
+   */
+  customer_id: string | null,
+  /**
+   * The `next` of the page before.
+   */
+  after: string | null,
+  /**
+   * From 1 to 200. Without it, 50.
+   */
+  limit: number | null,
+};
+
+/**
  * What goes in the address to list what is outstanding.
  */
 export type ListOutstanding = {
@@ -1644,6 +1708,33 @@ export type ListReceipts = {
    * From 1 to 200. Without it, 50.
    */
   limit: number | null,
+};
+
+export type ListedEmail = {
+  /**
+   * Or the receipt.
+   */
+  document_id: string,
+  is_receipt: boolean,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+  customer_id: string,
+  /**
+   * `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+   */
+  customer_name: string | null,
+  customer_nif: string,
+  sent: SentEmail,
+  /**
+   * `null` if there is nothing to settle.
+   */
+  needs: EmailNeeds | null,
+  /**
+   * The first one first.
+   */
+  settled: Array<SettledEmail>,
 };
 
 /**
@@ -2423,6 +2514,10 @@ export type ReceiptSummary = {
    * Whoever shows it has to say so.
    */
   is_cancelled: boolean,
+  /**
+   * `null` if there is nothing to say.
+   */
+  email: EmailState | null,
 };
 
 export type ReceiptTotals = {
@@ -2929,9 +3024,13 @@ export type SentEmail = {
    */
   refused: EmailRefusal | null,
   /**
-   * Someone said that it went to the wrong person.
+   * Someone said that it went to the wrong person, and nobody took it back since then.
    */
   mistake: EmailMistake | null,
+  /**
+   * Everything that someone said about it, the first one first. `mistake` is the last one, if it was one.
+   */
+  marks: Array<EmailMark>,
   /**
    * From this day on, nothing asks for the address any longer, and an administrator can erase it: ten whole years after the
    * one of the document, or three years after someone said that it was a mistake (docs/base-de-dados.md).
@@ -3031,6 +3130,10 @@ export type Sessions = {
   unanswered: Array<string>,
 };
 
+export type SettleEmail = {
+  what: Settles,
+};
+
 /**
  * How many cents a credit note has more than its lines, or less if it's below zero. If all are zero, the cents
  * only go from one VAT rate to another.
@@ -3046,6 +3149,18 @@ export type Settled = {
    */
   gross: Decimal,
 };
+
+export type SettledEmail = {
+  what: Settles,
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
+};
+
+export type Settles = "customer_has_it"
+  | "mistake_handled";
 
 export type SignIn = {
   login: string,

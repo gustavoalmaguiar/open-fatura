@@ -30,7 +30,12 @@
         },
         "is_credited": false,
         "outstanding": null,
-        "to_return": null
+        "to_return": null,
+        "email": {
+          "step": "refused",
+          "at": 1798475000,
+          "needs_someone": true
+        }
       },
       {
         "id": "01980000-0000-7000-a000-000000000001",
@@ -49,7 +54,12 @@
         "corrects": null,
         "is_credited": false,
         "outstanding": "591.48",
-        "to_return": "0.00"
+        "to_return": "0.00",
+        "email": {
+          "step": "to_send",
+          "at": null,
+          "needs_someone": false
+        }
       },
       {
         "id": "01980000-0000-7000-a000-000000000009",
@@ -68,7 +78,12 @@
         "corrects": null,
         "is_credited": true,
         "outstanding": "0.00",
-        "to_return": "55.35"
+        "to_return": "55.35",
+        "email": {
+          "step": "accepted",
+          "at": 1798453022,
+          "needs_someone": false
+        }
       }
     ],
     "next": "eyJhIjoxfQ"

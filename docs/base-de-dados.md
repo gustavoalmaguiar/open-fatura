@@ -22,7 +22,8 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `receipts`, `receipt_lines`, `receipt_payments`, `receipt_withholdings` | Recibos emitidos: que documentos liquidam, como se recebeu e o que o cliente reteve | **Nunca** |
 | `receipt_cancellations` | O mesmo que `cancellations`, para os recibos | Nunca. Só se acrescenta |
-| `sent_emails` | Cada documento e cada recibo que alguém enviou por email, para que endereço, e o que o servidor de email respondeu | Só para gravar a resposta, marcar um engano e apagar o endereço quando já nada o pede, uma vez cada |
+| `sent_emails` | Cada documento e cada recibo que alguém enviou por email, para que endereço, e o que o servidor de email respondeu | Só para gravar a resposta, marcar um engano, tirar essa marca e apagar o endereço quando já nada o pede |
+| `settled_emails` | Os envios que alguém deu por resolvidos (`settleEmail`), com quem e quando | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
 | `signing_keys` | Que chave é cada versão, com a própria chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos, e quem fechou cada uma | Uma vez, para fechar com um relatório |
@@ -810,12 +811,16 @@ O PDF de um documento ou de um recibo envia-se com a sessão de quem pede. Quem 
 - **Se a sessão de quem envia acabar a meio**, o programa já não pode gravar a resposta, e lê-se que pode ter seguido.
 - **Não se guarda a mensagem nem o PDF**, porque os dois se fazem outra vez. O endereço não vai para o `audit_log` nem para os registos do programa.
 
+**`Issuer::list_emails` e `Issuer::document_email_states` não leem os envios todos.** A primeira usa o índice `sent_emails_to_settle`. A segunda procura os dos documentos da página. `settled_emails` guarda o que se resolveu sem mudar o envio.
+
 **O endereço fica com o envio**, porque diz para onde foi o documento, e não se guarda para sempre ([RGPD](fontes-da-lei.md), artigo 5.º, n.º 1, alínea e)):
 
 - **Num envio certo, dez anos completos depois do ano do documento.** É o prazo dos livros, dos registos e do que lhes serve de suporte ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 19.º, n.º 1). Que isso inclui o endereço de um envio é leitura nossa. Até lá, pode recusar-se um pedido para o apagar (RGPD, artigo 17.º, n.º 3, alínea b)). O de um documento de 2026 pode apagar-se a partir de 1 de janeiro de 2037, à hora da empresa.
 - **Num envio para a pessoa errada, três anos depois de um administrador o marcar** (`Issuer::mark_email_mistake`). O endereço é de alguém que não é cliente. A empresa tem de documentar o que aconteceu (RGPD, artigo 33.º, n.º 5), e a lei não diz que tem de guardar o endereço: é leitura nossa, porque sem ele não se sabe para quem foi. Os três anos são os que quem foi lesado tem para pedir uma indemnização ([Código Civil, artigo 498.º](https://www.pgdlisboa.pt/leis/lei_mostra_articulado.php?artigo_id=775A0498&nid=775&tabela=leis), n.º 1).
 
 A partir desse dia, um administrador apaga-o (`Issuer::erase_sent_address`). O de um engano também antes, se disser que sabe o que perde. **Nada se apaga sozinho**, e o resto da linha fica.
+
+**A marca tira-se com `Issuer::take_back_email_mistake`**, enquanto houver endereço. `mistake_by` e `mistake_at` ficam vazios e `marks` sobe um: é ímpar quando há marca, e uma restrição confirma-o. Cada passo deixa uma linha no `audit_log`.
 
 ## Antes de haver certificado
 

@@ -15,7 +15,7 @@ use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, FieldCode, NewSecret};
 
 /// The one that whoever asks had read.
-fn read_revision(asked: &Asked) -> Result<i64, Failure> {
+pub(crate) fn read_revision(asked: &Asked) -> Result<i64, Failure> {
     match asked.revision.ok_or(Code::PreconditionRequired)? {
         Revision::Read(revision) => Ok(revision),
         // Neither a person nor a company is created here.

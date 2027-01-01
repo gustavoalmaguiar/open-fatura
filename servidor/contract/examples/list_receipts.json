@@ -26,7 +26,12 @@
           "withheld": "111.74"
         },
         "of_document": "591.48",
-        "is_cancelled": false
+        "is_cancelled": false,
+        "email": {
+          "step": "accepted",
+          "at": 1798474900,
+          "needs_someone": false
+        }
       },
       {
         "id": "01980000-0000-7000-e000-000000000002",
@@ -43,7 +48,8 @@
           "withheld": "0.00"
         },
         "of_document": "591.48",
-        "is_cancelled": true
+        "is_cancelled": true,
+        "email": null
       }
     ],
     "next": null

@@ -852,7 +852,10 @@ pub async fn migrate_before(owner: &mut PgConnection, migration: &str) {
     let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
     files.sort();
     let before = files.iter().position(|it| it.ends_with(migration)).unwrap();
-    let migrations = (1..).zip(&files[..before]).map(|(version, file)| {
+    // The numbers have gaps.
+    let number = |file: &Path| file.file_name()?.to_str()?.split_once('_')?.0.parse().ok();
+    let migrations = files[..before].iter().map(|file| {
+        let version = number(file).unwrap();
         let sql = AssertSqlSafe(fs::read_to_string(file).unwrap()).into_sql_str();
         Migration::new(version, "".into(), MigrationType::Simple, sql, false)
     });

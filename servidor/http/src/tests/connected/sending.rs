@@ -364,6 +364,75 @@ async fn messages_on_their_way_leave_a_connection_for_whoever_looks() {
     wait_for(postgres, "").await;
 }
 
+#[tokio::test]
+async fn the_lists_have_the_last_email_and_what_to_settle() {
+    let post = Arc::<Post>::default();
+    let server = with(&post).await;
+    let mut it = Receiving::new(&server).await;
+    let (first, second) = (it.it.issue().await.id, it.it.issue().await.id);
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let step = |list: &Value, id: Uuid| {
+        let items = list["items"].as_array().unwrap();
+        let item = items.iter().find(|it| it["id"] == json!(id)).unwrap();
+        item["email"]["step"].clone()
+    };
+    let documents = Request::ListDocuments;
+    let list = ana.gets(documents, Uuid::nil()).await;
+    assert_eq!(step(&list, first), "to_send");
+    let get = Request::GetDocumentEmails;
+    let seen = ana.ask_about(get, first, Value::Null).await.did(get);
+    post.goes.notify_one();
+    let send = Request::SendDocument;
+    let sent = ana.ask_about(send, first, agreed(&seen)).await.did(send);
+    let email: Uuid = sent["sent"][0]["id"].as_str().unwrap().parse().unwrap();
+    let list = ana.gets(documents, Uuid::nil()).await;
+    assert_eq!(step(&list, first), "accepted");
+    assert_eq!(step(&list, second), "to_send");
+    // The receipts have their own, and nobody tried with this one.
+    let body = it.body(&[(first, "10.00")], "10.00");
+    receiving::issue(&mut ana, first, body)
+        .await
+        .did(Request::IssueReceipt);
+    let list = ana.gets(Request::ListReceipts, Uuid::nil()).await;
+    assert_eq!(step(&list, first), "to_send");
+
+    let emails = Request::ListEmails;
+    let list = ana.gets(emails, Uuid::nil()).await;
+    assert_eq!(list["items"], json!([]));
+    let mark = Request::MarkEmailMistake;
+    let marked = chefe.save_as(mark, email, Some(0), &Value::Null).await;
+    marked.did(mark);
+    let list = ana.gets(emails, Uuid::nil()).await;
+    assert_eq!(list["items"][0]["document_id"], json!(first));
+    assert_eq!(list["items"][0]["needs"], "mistake");
+    let settle = Request::SettleEmail;
+    let has_it = json!({"what": "customer_has_it"});
+    let refused = ana.ask_about(settle, email, has_it.clone()).await;
+    let problem = refused.refuses(settle, Code::InvalidFields);
+    assert_eq!(json!(problem.errors[0].code), "nothing_to_settle");
+    let handled = json!({"what": "mistake_handled"});
+    let refused = ana.ask_about(settle, email, handled.clone()).await;
+    refused.refuses(settle, Code::NotAllowed);
+    let done = chefe.ask_about(settle, email, handled).await;
+    assert_eq!(done.status, 204);
+    // Nothing else went, so the customer still doesn't have it.
+    let list = ana.gets(emails, Uuid::nil()).await;
+    assert_eq!(list["items"][0]["needs"], "customer");
+    let done = ana.ask_about(settle, email, has_it).await;
+    assert_eq!(done.status, 204);
+    let list = ana.gets(emails, Uuid::nil()).await;
+    assert_eq!(list["items"], json!([]));
+    let customer = server.company.customer;
+    let ask = ana.asking(emails, Uuid::nil(), &Value::Null);
+    let list = server
+        .send(&ask.query(&format!("customer_id={customer}")))
+        .await;
+    let list = list.did(emails);
+    assert_eq!(list["items"][0]["settled"][0]["what"], "mistake_handled");
+    assert_eq!(list["items"][0]["settled"][0]["user_code"], "chefe");
+}
+
 /// From the page of a document until its address is gone.
 #[tokio::test]
 async fn a_document_goes_by_email() {
@@ -410,10 +479,25 @@ async fn a_document_goes_by_email() {
     let problem = problem.refuses(erase, Code::InvalidFields);
     assert_eq!(json!(problem.errors[0].code), "not_a_mistake");
     let mark = Request::MarkEmailMistake;
-    let refused = ana.ask_about(mark, email, Value::Null).await;
+    let nothing = Value::Null;
+    let refused = ana.save_as(mark, email, Some(0), &nothing).await;
     refused.refuses(mark, Code::NotAllowed);
-    let marked = chefe.ask_about(mark, email, Value::Null).await.did(mark);
+    let marked = chefe.save_as(mark, email, Some(0), &nothing).await;
+    let marked = marked.did(mark);
     assert_eq!(marked["mistake"]["user_code"], "chefe");
+    let take_back = Request::TakeBackEmailMistake;
+    let refused = ana.save_as(take_back, email, Some(1), &nothing).await;
+    refused.refuses(take_back, Code::NotAllowed);
+    let right = chefe.save_as(take_back, email, Some(1), &nothing).await;
+    let right = right.did(take_back);
+    assert_eq!(right["mistake"], Value::Null);
+    let said = right["marks"].as_array().unwrap().iter();
+    let said: Vec<_> = said.map(|it| &it["is_mistake"]).collect();
+    assert_eq!(said, [&json!(true), &json!(false)]);
+    let late = chefe.save_as(mark, email, Some(0), &nothing).await;
+    late.refuses(mark, Code::ChangedMeanwhile);
+    let marked = chefe.save_as(mark, email, Some(2), &nothing).await;
+    let marked = marked.did(mark);
     let problem = chefe.ask_about(erase, email, later).await;
     let problem = problem.refuses(erase, Code::InvalidFields);
     assert_eq!(pointers(&problem), ["/before_the_day"]);
@@ -422,6 +506,9 @@ async fn a_document_goes_by_email() {
     let erased = chefe.ask_about(erase, email, now).await.did(erase);
     assert_eq!(erased["to"], Value::Null);
     assert_eq!(erased["erased"]["user_code"], "chefe");
+    let problem = chefe.save_as(take_back, email, Some(3), &nothing).await;
+    let problem = problem.refuses(take_back, Code::InvalidFields);
+    assert_eq!(json!(problem.errors[0].code), "address_erased");
 }
 
 #[tokio::test]

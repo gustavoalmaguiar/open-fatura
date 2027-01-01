@@ -210,7 +210,40 @@ Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mens
 
 > "Já não é possível fazer voltar a mensagem. Contacte quem a recebeu e peça que a apague. Se isto puder prejudicar alguém, tem 72 horas para avisar a CNPD, contadas desde que o soube. Se o risco para o seu cliente for elevado, avise-o também, sem demora. Aponte o que se passou e o que fez."
 
+**`takeBackEmailMistake` tira a marca**, e é só de administradores. `mistake` volta a `null`, e `marks` ganha mais uma linha. **A revisão deste pedido e a de `markEmailMistake` é o número de linhas de `marks`.** Com outra, a resposta é `changed_meanwhile`. Sem endereço, é `address_erased`.
+
 **Cada envio guarda o endereço até `erase_from`:** dez anos completos depois do ano do documento ou, num engano, três anos depois de alguém o marcar. A partir desse dia, um administrador pode apagá-lo (`eraseSentAddress`), e o ecrã propõe-lho. O de um engano também se apaga antes, com `before_the_day` a `true`. Sem isso, responde `too_soon_to_erase`. O dos outros, antes do dia, responde sempre `not_a_mistake`, com a data. O resto do registo fica.
+
+### Listar os envios
+
+**Nos documentos e nos recibos**, cada linha de `listDocuments` e de `listReceipts` traz `email`, só sobre o envio mais recente:
+
+- `step` tem os valores de `outcome` e mais dois: `mistake`, se esse envio estiver marcado, e `to_send`.
+- `to_send` quer dizer que se podia enviar o original e ainda não houve nenhuma tentativa gravada. Uma tentativa recusada com `try_again` não se grava. O servidor só o responde se tiver servidor de email, se o cliente já aceitava email quando o documento se emitiu, mesmo que o endereço tenha mudado depois, e se, depois dele, nenhuma cópia de segurança tiver sido reposta.
+- `needs_someone` diz se o envio também está em `listEmails`.
+- Sem nada a dizer, `email` é `null`. É sempre assim num documento anulado.
+
+**`listEmails` sem `customer_id`** devolve os envios com `needs`, por ordem decrescente de `at`:
+
+| `needs` | Está lá | Deixa de estar |
+|---|---|---|
+| `customer` | O último envio do documento, com `refused` ou `unknown`. Também um marcado como engano e já com `mistake_handled`, se nenhum outro foi aceite sem marca nem o original saiu em papel | Com um envio mais recente que não falhe, com a anulação ou com `customer_has_it`. Com `refused`, também quando `printDocument` ou `printReceipt` entrega o original |
+| `mistake` | Qualquer envio marcado, mesmo que não seja o último | Só com `mistake_handled`, ou com `takeBackEmailMistake`. Se for o último do documento, pode passar a `customer` |
+
+**Depois de repor uma cópia**, os originais contam como entregues para o PDF, mas não para esta lista.
+
+**A resposta não traz quantos são.** Para dizer "3" ou "mais de 99", pede-se `limit=100` e contam-se.
+
+**Com `customer_id`**, devolve todos os envios desse cliente, com o que já se disse de cada um em `settled`.
+
+**`settleEmail`** grava quem o pediu e quando, e não altera o envio. Pedi-lo outra vez não junta nada.
+
+| `what` | Quem pode | Em que envios |
+|---|---|---|
+| `customer_has_it` | Administradores e quem passa documentos | Com `refused` ou `unknown`, ou marcados e já com `mistake_handled` |
+| `mistake_handled` | Administradores | Marcados. Vale para essa marca: se for tirada e posta de novo, `needs` volta |
+
+Nos outros, a resposta é `nothing_to_settle`.
 
 ### Um cliente que só dá o NIF
 
