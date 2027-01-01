@@ -55,7 +55,7 @@ impl Trying {
         let result = try_each(&place, producer).await;
         let (Ok(Tried::Install(said) | Tried::DoNotInstall(said)) | Err(said)) = &result;
         // Whoever reads it can be in another server, where the same name is the real one.
-        for command in ["dropdb", "drop database", "delete from", "rm "] {
+        for command in ["dropdb", "drop database", "delete from", "rm ", "apague-a"] {
             assert!(!said.to_lowercase().contains(command), "{said}");
         }
         result
@@ -175,6 +175,11 @@ async fn the_real_one_is_never_updated() {
     it.refuses(REAL, "é a base de dados verdadeira").await;
     it.change(REAL, "delete from this_database").await;
     it.refuses(REAL, "é a base de dados verdadeira").await;
+    it.change(REAL, "alter table companies rename to others")
+        .await;
+    it.refuses(REAL, "não há a certeza do que é").await;
+    it.change(REAL, "alter table others rename to companies")
+        .await;
     it.change(REAL, "alter table this_database rename to another")
         .await;
     it.refuses(REAL, "não sabe dizer se é uma cópia").await;
@@ -499,10 +504,7 @@ async fn a_copy_that_was_not_put_back_is_not_an_old_one() {
     let empty = format!("create database {COPY} owner {OWNER}");
     it.machine.admin(&empty).await;
     let reason = it.run(COPY).await.unwrap_err();
-    assert!(
-        reason.contains("o pg_restore não chegou ao fim"),
-        "{reason}"
-    );
+    assert!(reason.contains("não tem tabelas: o pg_restore"), "{reason}");
     assert!(!reason.contains("muito antiga"), "{reason}");
 }
 

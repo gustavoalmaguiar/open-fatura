@@ -115,10 +115,18 @@ async fn why_not_now(
     place: &Database,
 ) -> Result<Option<&'static str>, sqlx::Error> {
     // Postgres only keeps all of it or nothing, with `--single-transaction`.
-    let is_whole = "select to_regclass('public.companies') is not null";
-    if !sqlx::query_scalar(is_whole).fetch_one(&mut *owner).await? {
+    let has_any = "select exists (select from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p'))";
+    if !sqlx::query_scalar(has_any).fetch_one(&mut *owner).await? {
         return Ok(Some(
-            "não tem tabelas, e o pg_restore não chegou ao fim. Apague-a e reponha-a outra vez",
+            "não tem tabelas: o pg_restore não chegou ao fim, ou ainda está a correr. Veja Experimentar uma versão, em \
+             docs/servidor-http.md",
+        ));
+    }
+    // Something else, or a real one that someone changed.
+    let is_ours = "select to_regclass('public.companies') is not null";
+    if !sqlx::query_scalar(is_ours).fetch_one(&mut *owner).await? {
+        return Ok(Some(
+            "não há a certeza do que é, porque lhe falta a tabela companies. Não mexa nela",
         ));
     }
     let knows = "select to_regclass('public.this_database') is not null";
