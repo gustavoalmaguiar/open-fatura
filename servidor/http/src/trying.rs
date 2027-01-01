@@ -134,9 +134,9 @@ async fn why_not_now(
             "é a base de dados verdadeira, ou não há a certeza de que não seja",
         ));
     }
-    Ok(is_in_use(owner, place)
-        .await?
-        .then_some("há alguém ligado a ela, ou o programa"))
+    Ok(is_in_use(owner, place).await?.then_some(
+        "há uma ligação aberta a ela, de alguém ou do programa. Feche-a e corra outra vez",
+    ))
 }
 
 /// Updates it only if it's still a copy, and nobody can put it to use before the end: whoever tries has to write in the table
@@ -375,8 +375,8 @@ pub(crate) async fn try_each(place: &KeyPlace, producer: &Producer) -> Result<Tr
     }
     if !right.is_empty() {
         said.push(format!(
-            "Esta versão lê todos os documentos destas {}. Confirme com open-fatura list-companies, na instalação, que \
-             não falta nenhuma empresa:\n{}",
+            "Esta versão lê todos os documentos destas {}. Confirme com o list-companies do programa que tem \
+             instalado, e não com o desta versão, que não falta nenhuma empresa:\n{}",
             right.len(),
             right.join("\n")
         ));
@@ -389,15 +389,33 @@ pub(crate) async fn try_each(place: &KeyPlace, producer: &Producer) -> Result<Tr
         ));
     }
     said.push(NOT_PROVED.into());
+    // Now, and not when it started: meanwhile someone can have put one of them to use.
+    let (mut copies, mut others) = (Vec::new(), Vec::new());
+    for copy in &places {
+        match connect_to_copy(copy).await {
+            Ok(owner) => {
+                let _ = owner.close().await;
+                copies.push(copy.name());
+            }
+            Err(why) => others.push(format!("  {}: {why}.", copy.name())),
+        }
+    }
+    if !others.is_empty() {
+        said.push(format!(
+            "NÃO APAGUE ESTAS sem saber o que são: já não é certo que sejam cópias, ou alguém as está a usar:\n{}",
+            others.join("\n")
+        ));
+    }
     // Never how to delete them. This doesn't know where whoever reads it is going to write, and the real ones can have the same
     // names in another server.
-    let names: Vec<_> = places.iter().map(Database::name).collect();
-    said.push(format!(
-        "As cópias que experimentou ainda lá estão, {}, com dados de clientes: {}. Quando já não precisar delas, veja como as \
-         apagar em docs/servidor-http.md, em Experimentar uma versão.",
-        place.database.server(),
-        names.join(", ")
-    ));
+    if !copies.is_empty() {
+        said.push(format!(
+            "As cópias que experimentou ainda lá estão, {}, com dados de clientes: {}. Quando já não precisar delas, veja em \
+             docs/servidor-http.md, em Experimentar uma versão, como confirmar que ainda são cópias e como as apagar.",
+            place.database.server(),
+            copies.join(", ")
+        ));
+    }
     let said = said.join("\n\n");
     match (wrong.is_empty(), unknown.is_empty()) {
         (false, _) => Ok(Tried::DoNotInstall(said)),

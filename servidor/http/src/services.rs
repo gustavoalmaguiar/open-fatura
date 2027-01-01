@@ -764,6 +764,9 @@ async fn made_by(checker: &Checker, producer: &Producer, keys: &Keys) -> Result<
     producer::check(&before, producer, keys)
 }
 
+const OTHER_BUILD: &str = "Os documentos são de um produtor fictício e esta compilação não, ou ao contrário. Compile esta versão como a \
+                           que tem instalada: se foi com --features example-producer, para emitir faturas de formação, esta também.";
+
 /// Why `serve` wouldn't open this copy once it was in use. It asks what [`Check::keys_and_producer`] asks.
 pub(crate) async fn would_open(
     copy: &Database,
@@ -781,7 +784,14 @@ pub(crate) async fn would_open(
     let asking = async {
         match what_is_wrong(&checker, true).await.map_err(failed)? {
             Some(reason) => Err(reason),
-            None => made_by(&checker, producer, &keys).await,
+            None => {
+                // `serve` tells to begin somewhere else, and here it's only the wrong build.
+                let before = checker.producers().await.map_err(failed)?;
+                if producer::is_of_another_kind(&before, producer) {
+                    return Err(OTHER_BUILD.into());
+                }
+                producer::check(&before, producer, &keys)
+            }
         }
     };
     let result = asking.await;

@@ -203,7 +203,7 @@ async fn a_copy_where_the_program_is_isnt_tried() {
     // Also whoever is in a terminal, or making a copy of it.
     for account in [common::APP, CHECKS, OWNER, ADMIN] {
         let there = postgres.connect_to(COPY, account).await;
-        it.refuses(COPY, "há alguém ligado a ela").await;
+        it.refuses(COPY, "há uma ligação aberta a ela").await;
         drop(there);
         it.machine.empty(COPY).await;
     }
@@ -357,7 +357,7 @@ async fn a_version_of_someone_else_is_not_right() {
     for part in [
         "AINDA NÃO A INSTALE",
         "não abria a empresa",
-        "produtor fictício",
+        "Compile esta versão como a que tem instalada",
     ] {
         assert!(reason.contains(part), "{part}: {reason}");
     }
@@ -420,6 +420,35 @@ async fn a_copy_that_is_put_to_use_before_its_turn_is_not_updated() {
     let expected = format!("{second}: é a base de dados verdadeira");
     assert!(reason.contains(&expected), "{reason}");
     assert!(it.is_updated(COPY).await && !it.is_updated(&second).await);
+}
+
+/// By the end, the first one is the real one. Whoever believed this would delete a company.
+#[tokio::test]
+async fn a_copy_that_is_put_to_use_afterwards_is_no_longer_called_one() {
+    let it = Trying::new().await;
+    let second = format!("{COPY}_{:032x}", 7);
+    it.copy_to(COPY).await;
+    it.copy_to(&second).await;
+    it.holds(&second).await;
+    let change = async {
+        it.is_held().await;
+        it.change(COPY, "select know_this_database()").await;
+        it.lets_go().await;
+    };
+    let (result, ()) = tokio::join!(it.run(COPY), change);
+    let Ok(Tried::Install(said)) = result else {
+        panic!("{result:?}");
+    };
+    let (_, last) = said.split_once("NÃO APAGUE ESTAS").unwrap();
+    let (kept, copies) = last.split_once("ainda lá estão").unwrap();
+    assert!(
+        kept.contains(&format!("{COPY}: é a base de dados verdadeira")),
+        "{said}"
+    );
+    assert!(
+        copies.contains(&format!("com dados de clientes: {second}.")),
+        "{said}"
+    );
 }
 
 /// Nor while it's being updated.

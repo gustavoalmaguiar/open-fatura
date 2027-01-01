@@ -458,7 +458,7 @@ Uma versão com um defeito na verificação podia dar por alterados documentos q
 
    | Acaba com | Quer dizer | O que fazes |
    |---|---|---|
-   | `0` | A versão lê todos os documentos das cópias, e abria as empresas | Vê se estão lá todas as empresas do `list-companies`, com os documentos que esperas, e segue |
+   | `0` | A versão lê todos os documentos das cópias, e abria as empresas | Vê se estão lá todas as empresas do `list-companies` **do programa que tens instalado**, com os documentos que esperas, e segue |
    | `5` | **Não a instales** | A versão que tens continua a servir. Avisa quem produz o programa |
    | `1` | Ainda não a instales: falta uma cópia, uma chave ou uma palavra-passe, um nome está errado, ou esta compilação não abria a empresa | Corrige e corre-o outra vez |
 
@@ -467,16 +467,18 @@ Uma versão com um defeito na verificação podia dar por alterados documentos q
 4. Apaga as cópias, uma de cada vez. O comando diz os nomes, o servidor e a porta, mas nunca as apaga nem escreve como: **noutro servidor, o mesmo nome pode ser o da base verdadeira.** Põe sempre o servidor e a porta que ele disse, e pergunta primeiro se ainda é uma cópia:
 
    ```text
-   psql -h localhost -p 5432 -d ensaio -Atc "select is_same_database()"
-   dropdb -h localhost -p 5432 -i ensaio
+   psql -h <servidor> -p <porta> -U open_fatura_owner -d <cópia> -Atc "select is_same_database()"
+   dropdb -h <servidor> -p <porta> -U open_fatura_owner -i <cópia>
    ```
 
-   **Só a apagues se a primeira linha responder `f`** e o nome for o que lhe deste no passo 1. Se responder `t`, alguém a pôs a uso, e é a verdadeira. O `-i` mostra o nome e pede que confirmes.
-5. **Só se acabou com `0`,** faz outra cópia de segurança e [atualiza a sério](#atualizar).
+   **Só a apagues se a primeira linha responder `f`** e o nome for um dos que criaste no passo 1. Se responder `t`, alguém a pôs a uso, e é a verdadeira. O `-i` mostra o nome e pede que confirmes. Num servidor recuperado pelos ficheiros, não apagues nada antes do [`use-restored-copy`](#repor-uma-cópia): a verdadeira também responde `f`.
+
+   Se disser que a função não existe, o `pg_restore` não chegou ao fim, ou a cópia é de uma versão muito antiga. Vê com `\dt`: sem nenhuma tabela, podes apagá-la. Com tabelas, só se tiveres a certeza de que foi o passo 1 que a criou. Antes de repetires o passo 1, apaga as que ele já criou.
+5. **Só se acabou com `0`,** [atualiza a sério](#atualizar). A cópia de segurança que conta é a que se faz lá, já com o programa parado.
 
 **Uma empresa que já estava parada prova menos.** Em cada série, a conferência fica na primeira diferença, e não diz o que há depois dela. Vem numa lista à parte.
 
-**Só trabalha em cópias, porque lhes atualiza as tabelas.** Antes de mexer em alguma, confere todas as que têm aquele começo de nome, e volta a conferir cada uma na ligação com que a atualiza. Se uma puder ser a verdadeira, ou se houver alguém ligado a ela, não muda nenhuma. Enquanto atualiza uma, ninguém a consegue pôr a uso. Só dá por cópia a que foi feita com o `pg_restore` ou a partir de outra base. Uma recuperada com os ficheiros do servidor inteiro não conta, porque pode ser a única que resta. Também recusa as de versões de antes de uma base saber dizer se é uma cópia.
+**Só trabalha em cópias, porque lhes atualiza as tabelas.** Antes de mexer em alguma, confere todas as que têm aquele começo de nome, e volta a conferir cada uma na ligação com que a atualiza. Se uma puder ser a verdadeira, ou se houver alguém ligado a ela, não muda nenhuma. Enquanto atualiza uma, ninguém a consegue pôr a uso. Só dá por cópia a que foi feita com o `pg_restore` ou a partir de outra base. Uma recuperada com os ficheiros do servidor inteiro não conta, porque pode ser a única que resta. Também recusa as de versões de antes de uma base saber dizer se é uma cópia: essas não se conseguem experimentar, e atualizam-se só com a cópia de segurança do passo 3 de [Atualizar](#atualizar).
 
 **O que isto não prova:** esta versão só leu e conferiu os documentos. Não emitiu, não imprimiu nem exportou, e as cópias não têm o que se emitiu depois delas.
 
@@ -559,9 +561,9 @@ Só uma instalação com documentos de antes disso pode ficar em dúvida. Como c
 
 As bases de dados mudam com o programa, e só num sentido: uma versão antiga não sabe trabalhar com as tabelas de uma mais nova. **Por isso a ordem conta, e o passo 4 não tem volta.** O programa fica parado do passo 2 ao 5. Quase todo esse tempo é o das cópias.
 
-1. **Compila a versão nova noutra pasta**, como no [passo 1 da instalação](#experimentar), sem mexer na que está a trabalhar.
+1. **Compila a versão nova noutra pasta**, como no [passo 1 da instalação](#experimentar), sem mexer na que está a trabalhar. Se a que tens foi compilada com o produtor fictício, para [emitir faturas de formação](#emitir-uma-fatura-de-formação), compila esta da mesma maneira. O programa fica então em `target/debug/open-fatura`.
 
-   **Antes de parares a antiga,** [experimenta a nova em cópias](#experimentar-uma-versão). Só segues se acabar com `0`.
+   **Antes de parares a antiga,** [experimenta a nova em cópias](#experimentar-uma-versão). Só segues se acabar com `0`, ou se ele disser que a base é de uma versão muito antiga.
 2. **Pára a antiga**, com Ctrl-C ou SIGTERM, e espera que escreva `stopped`. Se alguma coisa a arranca sozinha, como o systemd, desliga também isso, em todas as máquinas onde ela esteja. **O programa que assina fica a correr:** o novo fala com ele pelo mesmo socket. Se o parares, o de testes faz outra chave.
 3. **Faz uma [cópia de cada base de dados](#repor-uma-cópia)**, já com o programa parado, para não faltar nenhum documento. Guarda com elas a pasta de `OPEN_FATURA_KEYS` e o ficheiro de `OPEN_FATURA_COMPANIES`.
 4. **Atualiza as tabelas**, com o programa novo e as mesmas variáveis:
