@@ -2125,18 +2125,21 @@ test('the menu of the right button does not silence what a field has to say', as
 test('a wrong date that is no longer in the field keeps nobody from going on', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
+  // Never written down: a day before the last document of the series keeps them from going on, and it's another one tomorrow.
+  const format = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Lisbon', dateStyle: 'short' })
+  const [today, tomorrow] = [format.format(Date.now()), format.format(Date.now() + 24 * 60 * 60 * 1000)]
   await opens(someone, await someone.makes(await lineOf(someone, '10.00')))
   await page.getByRole('button', { name: 'Escolher outra data' }).click()
   const date = page.getByLabel('Data da fatura')
-  await date.fill('30/12/2026')
+  await date.fill(today)
   // Something else in between, so that each date is a step of its own.
   await page.getByRole('textbox', { name: 'Preço sem IVA' }).fill('11')
-  await date.fill('31/12/2026')
+  await date.fill(tomorrow)
   await date.fill('nada disto')
   await page.keyboard.press(TAB)
   const undo = page.getByRole('button', { name: /^Desfazer/ })
   await undo.click()
-  assert.equal(await date.inputValue(), '30/12/2026')
+  assert.equal(await date.inputValue(), today)
   await page.getByRole('button', { name: 'Rever' }).click()
   await page.waitForTimeout(1_000)
   await someone.title(REVIEW)
