@@ -172,7 +172,7 @@ pub async fn open_failures(
 pub const SERIES_KINDS: [&str; 5] = ["FT", "FR", "NC", "ND", RECEIPT];
 
 /// How the validation code starts when the AT gave none. Nobody can write one like this, or it would look like
-/// one that the program made, and could take the place of the next one.
+/// one that the program made, and could take the place of the next one. The function `add_series` of the database writes it.
 const FOR_TRAINING: &str = "FORMACAO";
 
 /// A series to be created. Every series is for training until the AT certifies the program (Despacho n.º
@@ -200,7 +200,16 @@ pub fn check_series(series: NewSeries<'_>) -> Vec<FieldProblem> {
     if series.code.is_empty() {
         problems.push(FieldProblem::new(ProblemCode::Required, "code"));
     } else if !is_series_identifier(series.code) {
-        problems.push(FieldProblem::new(ProblemCode::Invalid, "code"));
+        // The person has to know what to change. The identifier itself is still the one that decides.
+        let start = series.code.get(..2).unwrap_or_default();
+        let why = if start.eq_ignore_ascii_case("AT") {
+            ProblemCode::SeriesCodeOfTheAt
+        } else if series.code.chars().count() > 35 {
+            ProblemCode::TooLong
+        } else {
+            ProblemCode::SeriesCodeCharacters
+        };
+        problems.push(FieldProblem::new(why, "code"));
     }
     if let Some(given) = series.validation_code {
         // The most that the tables take, or the QR code would have no room for the ATCUD.
@@ -278,37 +287,17 @@ pub async fn create_series(
         tx.rollback().await?;
         return Err(SeriesError::CodeTaken);
     }
-    let id: Uuid = sqlx::query_scalar(
-        "insert into series (company_id, kind, code, validation_code, cash_vat, recovers, recovers_year,
-             certificate)
-         values (current_company(), $1, $2, coalesce($3, (
-             -- At random, because a copy that was put back doesn't know the ones that were made after it.
-             select $5 || $1 || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
-         )), $4, case when $6::smallint is not null then 'duplicates' end, $6, $7)
-         returning id",
-    )
-    .bind(series.kind)
-    .bind(series.code)
-    .bind(series.validation_code)
-    .bind(series.cash_vat)
-    .bind(FOR_TRAINING)
-    .bind(series.recovers_year)
-    .bind(i32::from(CERTIFICATE))
-    .fetch_one(&mut *tx)
-    .await?;
-    sqlx::query(
-        "insert into audit_log (company_id, action, details) values (
-             current_company(), 'created a series',
-             -- The check compares all of it with the series. The names are the ones of its columns.
-             (select jsonb_build_object('series_id', id, 'kind', kind, 'code', code, 'training', training,
-                 'validation_code', validation_code, 'cash_vat', cash_vat, 'recovers', recovers,
-                 'recovers_year', recovers_year, 'certificate', certificate)
-              from series where company_id = current_company() and id = $1)
-         )",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
+    let id = Uuid::now_v7();
+    sqlx::query("select add_series($1, null, $2, $3, $4, $5, $6, $7)")
+        .bind(id)
+        .bind(series.kind)
+        .bind(series.code)
+        .bind(series.validation_code)
+        .bind(series.cash_vat)
+        .bind(series.recovers_year)
+        .bind(i32::from(CERTIFICATE))
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(id)
 }

@@ -398,7 +398,11 @@ async fn a_company_with_the_tables_of_another_version_waits_for_the_update() {
     let made = library.split_once("const LAST_MADE: &str = \"").unwrap().1;
     let made = made.split_once('"').unwrap().0;
     let mut admin = desk.postgres.connect(ADMIN).await;
-    let before = format!("alter function {made} rename to not_made_yet");
+    let before = if made.ends_with(')') {
+        format!("alter function {made} rename to not_made_yet")
+    } else {
+        format!("alter table series rename constraint {made} to not_made_yet")
+    };
     admin.execute(AssertSqlSafe(before)).await.unwrap();
     let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
     result.unwrap();

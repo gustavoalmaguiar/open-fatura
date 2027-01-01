@@ -120,6 +120,8 @@ codes! {
     /// What would go, or what was already sent, isn't what the person saw. This request sent nothing, and an identifier that
     /// was already used never gets this. Read it again, and show it.
     EmailChanged 409 "Alguma coisa mudou desde que abriu esta mensagem: o documento, o endereço, o texto ou o que já seguiu. Nada foi enviado agora. Veja outra vez antes de enviar.",
+    /// With another kind or another code. The first request got here, and its answer was lost.
+    SeriesAlreadyCreated 409 "Esta série já foi criada, com outro tipo ou outro código. Veja as séries da empresa antes de criar outra.",
     /// It doesn't come back.
     DraftDeleted 410 "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
     /// It's a document now, with the same identifier.
@@ -466,6 +468,16 @@ field_codes! {
     NotAMistake "Este endereço guarda-se até {}, com o documento que seguiu para lá. Antes disso, só se apaga o de um envio marcado como engano.",
     /// `value` is the day.
     TooSoonToErase "Este endereço guarda-se até {}, para se saber para quem foi. Se o apagar já, deixa de se saber.",
+    // Only in a new series.
+    SeriesCodeCharacters "Só pode ter letras sem acentos e algarismos, com um ponto, um hífen ou um traço em baixo entre eles.",
+    /// The AT keeps these for its own programs, and doesn't take them from others.
+    SeriesCodeOfTheAt "Não pode começar por AT, que é das Finanças. Escolha outro começo.",
+    /// Open or closed, or of a document that was recovered.
+    SeriesCodeTaken "A empresa já usou este código para este tipo de documento, e um código nunca se repete. Escolha outro.",
+    /// `value` has its code. Nobody can delete a series, so the screen never makes a second one for the same documents.
+    SeriesAlreadyOpen "Já há uma série aberta para estes documentos: {}.",
+    MayHaveBeenUsed "A empresa foi reposta de uma cópia, que não sabe que códigos se usaram depois dela. Confirme que este nunca foi usado, ou escolha outro.",
+    OnlyWithCertificate "Uma série de formação não leva o código da AT. Deixe em branco.",
 }
 
 impl FieldCode {
@@ -497,6 +509,7 @@ impl FieldCode {
                 | Self::PaidTooMuch
                 | Self::MayPayInvoice
                 | Self::RepeatedPayment
+                | Self::SeriesAlreadyOpen
         )
     }
 

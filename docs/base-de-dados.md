@@ -63,7 +63,8 @@ Os documentos antigos ficam com o código de quem os emitiu.
 
 ## Proteções
 
-- **Só séries de formação, sem certificado.** `series.training` só aceita verdadeiro, e `series.certificate` só aceita `0`. Para emitir faturas reais, depois da certificação, é preciso uma migração nova.
+- **A aplicação cria séries por uma função,** `create_series`, e não escreve na tabela. A função pergunta à sessão quem é o administrador e de que empresa, espera por quem esteja a criar outra ou a repor uma cópia, e grava a série e o registo ao mesmo tempo. O comando grava pela mesma.
+- **Só séries de formação, sem certificado.** `series.training` só aceita verdadeiro, e `series.certificate` só aceita `0`. Para emitir faturas reais, depois da certificação, é preciso uma migração nova. Uma terceira regra fica quando essas duas saírem: uma série que não seja de formação tem sempre um certificado (`series_real_with_certificate`).
 - **O que um documento diz de si vem da série, e não do programa que o imprime** (`servidor/src/mode.rs`): o aviso e a marca de formação, de quem são os dados do cabeçalho, e o certificado do QR. A série guarda o certificado que o programa tinha quando a criou, e isso nunca muda. Assim, a 2.ª via repete o original (Despacho, 2.2.15). O programa só conhece um caso, a formação sem certificado: se alguém mudar a série na base de dados, nada se emite, imprime nem exporta. O que falta está em [Antes de haver certificado](#antes-de-haver-certificado).
 - **Numeração sem falhas.** Um documento só entra se levar o número a seguir ao último da sua série, e é essa entrada que faz avançar a série. Vale para qualquer conta.
 - **Documentos que não mudam.** Um gatilho recusa alterar, apagar ou esvaziar as tabelas, seja qual for a conta. Outro recusa juntar linhas a um documento que já existe.

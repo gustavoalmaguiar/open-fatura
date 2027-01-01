@@ -316,9 +316,24 @@ export const listSeries = (entry: string, company: string, signal?: AbortSignal)
     method: 'GET',
     address: path`/app/companies/${company}/series`,
     statuses: [200],
-    fields: ['items'],
+    fields: ['items', 'to_create'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
     entry, signal,
+  })
+
+/**
+ * Only for administrators. Today it's always a series for training. Whoever creates it chooses the identifier. If the
+ * answer gets lost, ask again: with the same content it's the same series, and with another one it's
+ * `series_already_created`. Nobody can delete or change a series, and its code never serves again for that kind.
+ */
+export const createSeries = (entry: string, company: string, id: string, body: T.CreateSeries, signal?: AbortSignal) =>
+  call<T.Series>()({
+    method: 'PUT',
+    address: path`/app/companies/${company}/series/${id}`,
+    statuses: [200],
+    fields: ['id', 'kind', 'code', 'cash_vat', 'training'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'series_already_created'],
+    entry, id, body, signal,
   })
 
 /**

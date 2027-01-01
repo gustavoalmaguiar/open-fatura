@@ -8,8 +8,8 @@ use common::made_up::made_up;
 use common::{ADMIN, APP, OWNER, Setup, dump, hash_of, put_back, setup};
 use open_fatura_servidor::{
     Access, AccessError, CannotSend, DocumentWarning, EmailAnswer, EmailContent, IssueError,
-    RecordError, Restored, RestoredCopy, Session, SessionLimits, is_same_database, migrate_copy,
-    restorations, series_in_use, use_restored_copy,
+    RecordError, Restored, RestoredCopy, Session, SessionLimits, is_made, is_same_database,
+    migrate_copy, restorations, series_in_use, use_restored_copy,
 };
 use sqlx::{AssertSqlSafe, Connection, Executor};
 
@@ -278,6 +278,29 @@ async fn an_old_copy_still_has_to_say_that_it_is_one() {
     admin.execute(before).await.unwrap();
     open_fatura_servidor::migrate(&mut owner).await.unwrap();
     assert!(is_same(&it).await);
+}
+
+/// The rule for real series refuses nothing that a company already had: the update passes over its series, and the daily
+/// check finds nothing.
+#[tokio::test]
+async fn a_copy_from_before_the_rule_for_real_series_goes_on() {
+    let mut it = setup().await;
+    it.issue().await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let yesterday = "alter table series drop constraint series_real_with_certificate;
+        delete from _sqlx_migrations where description = 'real series'";
+    admin.execute(sqlx::raw_sql(yesterday)).await.unwrap();
+    let file = dump(&it, "yesterday");
+    put_back(&it, &file, &["--clean", "--dbname", "open_fatura"]);
+    let mut owner = it.server.connect(OWNER).await;
+    let rule = "series_real_with_certificate";
+    assert!(!is_made(&mut owner, rule).await.unwrap());
+    migrate_copy(&mut owner).await.unwrap();
+    assert!(is_made(&mut owner, rule).await.unwrap());
+    let company = it.company.id;
+    assert!(it.checker.verify(company).await.unwrap().is_empty());
+    assert_eq!(use_it(&it, 0).await.unwrap().number, 1);
+    assert!(it.checker.verify(company).await.unwrap().is_empty());
 }
 
 /// It may be out already, with a number that this copy doesn't know.

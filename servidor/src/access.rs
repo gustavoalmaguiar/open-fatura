@@ -70,6 +70,8 @@ pub enum AccessError {
     InvitationUsed,
     /// Someone else changed it after it was read, and this changed nothing.
     Changed,
+    /// With the same identifier and another kind or another code, such as when an answer got lost and someone corrected it.
+    SeriesAlreadyCreated,
     /// Everything to correct in a person or in a company.
     Fields(Vec<FieldProblem>),
     InvalidNif,
@@ -148,6 +150,7 @@ impl fmt::Display for AccessError {
                 "este convite já foi aceite: se a pessoa não devia ter entrado, retire-a da empresa"
             }
             Self::Changed => "foi alterado entretanto noutro sítio: veja como está agora",
+            Self::SeriesAlreadyCreated => "a série já foi criada, com outro tipo ou outro código",
             Self::Fields(problems) => {
                 let names: Vec<_> = problems.iter().map(|it| name_of(it.field)).collect();
                 return write!(f, "há campos por corrigir: {}", names.join(", "));
@@ -225,6 +228,7 @@ impl From<sqlx::Error> for AccessError {
             ("access_not_invited_yet", _) => Self::AlreadyInvited,
             ("access_of_a_pending_invitation", _) => Self::InvitationUsed,
             ("access_of_the_last_revision", _) => Self::Changed,
+            ("series_created_once", _) => Self::SeriesAlreadyCreated,
             ("companies_nif_check", _) => Self::InvalidNif,
             ("access_not_a_member_yet", _) => Self::AlreadyMember,
             ("access_of_a_member", _) => Self::UnknownMember,
