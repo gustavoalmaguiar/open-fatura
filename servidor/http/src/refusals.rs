@@ -121,6 +121,7 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
             invalid_fields(vec![problem.with_value(&day)])
         }
         IssueError::MarkedMeanwhile => Code::ChangedMeanwhile.into(),
+        IssueError::NothingToSettle => invalid_field("", FieldCode::NothingToSettle),
         IssueError::AddressErased => invalid_field("", FieldCode::AddressErased),
         // Only exporting gives these.
         IssueError::InvalidPeriod => Code::InvalidPeriod.into(),

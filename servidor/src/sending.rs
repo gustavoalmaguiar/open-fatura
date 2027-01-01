@@ -275,7 +275,7 @@ impl fmt::Debug for ReadyEmail<'_> {
 }
 
 /// How a row is read, from a table that is `e`.
-const JSON: &str = "jsonb_build_object(
+pub(crate) const JSON: &str = "jsonb_build_object(
     'id', e.id, 'to', e.email, 'revision', e.revision, 'user_code', e.user_code, 'at', epoch(e.at),
     'is_original', e.is_original,
     'outcome', coalesce(e.outcome, case when waits_for_an_answer(e.outcome, e.at) then 'sending' else 'unknown' end),
@@ -894,7 +894,10 @@ async fn sent(tx: &mut PgConnection, kind: Kind, id: Uuid) -> Result<Vec<SentEma
     Ok(sent.into_iter().map(|Json(it)| it).collect())
 }
 
-async fn one_sent(tx: &mut PgConnection, id: Uuid) -> Result<Option<SentEmail>, sqlx::Error> {
+pub(crate) async fn one_sent(
+    tx: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<SentEmail>, sqlx::Error> {
     // Safe, because the text is always written in the code.
     let sent = AssertSqlSafe(format!(
         "select {JSON} from sent_emails e where e.company_id = current_company() and e.id = $1"

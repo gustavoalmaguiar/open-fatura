@@ -7,6 +7,7 @@ use crate::company::shown_particulars;
 use crate::people::{self, role};
 use crate::records::{USUAL_PAGE, name_of};
 use crate::refusals::{confirmed, refused, refused_cancellation};
+use crate::sending::state;
 use crate::services::Services;
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
@@ -237,7 +238,11 @@ fn cancelled(it: Cancellation) -> contract::Cancellation {
     }
 }
 
-pub(crate) async fn list_documents(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+pub(crate) async fn list_documents(
+    issuer: &Issuer,
+    can_send: bool,
+    asked: &Asked,
+) -> Result<Answer, Failure> {
     let contract::ListDocuments {
         customer_id,
         after,
@@ -249,6 +254,9 @@ pub(crate) async fn list_documents(issuer: &Issuer, asked: &Asked) -> Result<Ans
         .list_documents(company, session, customer_id, after.as_deref(), limit)
         .await;
     let Page { items, next } = page.map_err(|error| refused(error, company))?;
+    let ids: Vec<_> = items.iter().map(|it| it.id).collect();
+    let emails = issuer.document_email_states(company, session, &ids, can_send);
+    let mut emails = emails.await.map_err(|error| refused(error, company))?;
     let items = items.into_iter().map(|it| {
         Ok(contract::DocumentSummary {
             id: it.id,
@@ -265,6 +273,7 @@ pub(crate) async fn list_documents(issuer: &Issuer, asked: &Asked) -> Result<Ans
             gross: Decimal(it.gross),
             is_cancelled: it.is_cancelled,
             corrects: it.corrects.map(reference),
+            email: emails.remove(&it.id).map(state),
             is_credited: it.is_credited,
             outstanding: it.outstanding.map(Decimal),
             to_return: it.to_return.map(Decimal),

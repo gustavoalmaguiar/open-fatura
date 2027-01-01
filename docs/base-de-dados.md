@@ -23,6 +23,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `receipts`, `receipt_lines`, `receipt_payments`, `receipt_withholdings` | Recibos emitidos: que documentos liquidam, como se recebeu e o que o cliente reteve | **Nunca** |
 | `receipt_cancellations` | O mesmo que `cancellations`, para os recibos | Nunca. Só se acrescenta |
 | `sent_emails` | Cada documento e cada recibo que alguém enviou por email, para que endereço, e o que o servidor de email respondeu | Só para gravar a resposta, marcar um engano, tirar essa marca e apagar o endereço quando já nada o pede |
+| `settled_emails` | Os envios que alguém deu por resolvidos (`settleEmail`), com quem e quando | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
 | `signing_keys` | Que chave é cada versão, com a própria chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos, e quem fechou cada uma | Uma vez, para fechar com um relatório |
@@ -809,6 +810,8 @@ O PDF de um documento ou de um recibo envia-se com a sessão de quem pede. Quem 
 - **Repetir o mesmo pedido nunca envia outra vez.** Diz só o que aconteceu ao primeiro.
 - **Se a sessão de quem envia acabar a meio**, o programa já não pode gravar a resposta, e lê-se que pode ter seguido.
 - **Não se guarda a mensagem nem o PDF**, porque os dois se fazem outra vez. O endereço não vai para o `audit_log` nem para os registos do programa.
+
+**`Issuer::list_emails` e `Issuer::document_email_states` não leem os envios todos.** A primeira usa o índice `sent_emails_to_settle`. A segunda procura os dos documentos da página. `settled_emails` guarda o que se resolveu sem mudar o envio.
 
 **O endereço fica com o envio**, porque diz para onde foi o documento, e não se guarda para sempre ([RGPD](fontes-da-lei.md), artigo 5.º, n.º 1, alínea e)):
 

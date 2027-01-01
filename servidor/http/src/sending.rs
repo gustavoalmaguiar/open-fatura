@@ -6,12 +6,14 @@ use crate::asked::Asked;
 use crate::company::read_revision;
 use crate::documents::to_print;
 use crate::people::Places;
+use crate::records::USUAL_PAGE;
 use crate::refusals::{cannot_email, refused};
 use crate::serve::Limits;
 use crate::services::Services;
 use open_fatura_servidor::{
-    EmailMark, EmailMistake, EmailOutcome, Emails, IssueError, Issuer, Mailer, NextEmail, Refusal,
-    RefusedBecause, SendRequest, SentEmail, ToSend,
+    EmailMark, EmailMistake, EmailNeeds, EmailOutcome, EmailState, EmailStep, Emails, IssueError,
+    Issuer, Mailer, NextEmail, Page, Refusal, RefusedBecause, SendRequest, SentEmail, Settles,
+    ToSend, WhichEmails, known_name,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::Day;
@@ -162,6 +164,80 @@ pub(crate) async fn erase_sent_address(issuer: &Issuer, asked: &Asked) -> Result
     let erased = issuer.erase_sent_address(company, asked.session()?, asked.id()?, before_the_day);
     let erased = erased.await.map_err(|error| refused(error, company))?;
     Answer::json(&one(erased))
+}
+
+pub(crate) async fn list_emails(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::ListEmails {
+        customer_id,
+        after,
+        limit,
+    } = asked.query()?;
+    let company = asked.company()?;
+    let which = customer_id.map_or(WhichEmails::ToSettle, WhichEmails::OfCustomer);
+    let limit = limit.unwrap_or(USUAL_PAGE).into();
+    let page = issuer.list_emails(company, asked.session()?, which, after.as_deref(), limit);
+    let Page { items, next } = page.await.map_err(|error| refused(error, company))?;
+    let items = items.into_iter().map(|it| contract::ListedEmail {
+        document_id: it.document,
+        is_receipt: it.is_receipt,
+        document_number: it.document_number,
+        customer_id: it.customer_id,
+        customer_name: known_name(it.customer_name),
+        customer_nif: it.customer_nif,
+        sent: one(it.sent),
+        needs: it.needs.map(|it| match it {
+            EmailNeeds::Customer => contract::EmailNeeds::Customer,
+            EmailNeeds::Mistake => contract::EmailNeeds::Mistake,
+        }),
+        settled: it
+            .settled
+            .into_iter()
+            .map(|it| contract::SettledEmail {
+                what: match it.what {
+                    Settles::CustomerHasIt => contract::Settles::CustomerHasIt,
+                    Settles::MistakeHandled => contract::Settles::MistakeHandled,
+                },
+                user_code: it.user_code,
+                at: it.at,
+            })
+            .collect(),
+    });
+    Answer::json(&contract::Page {
+        items: items.collect(),
+        next,
+    })
+}
+
+pub(crate) async fn settle_email(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::SettleEmail { what } = asked.body()?;
+    let what = match what {
+        contract::Settles::CustomerHasIt => Settles::CustomerHasIt,
+        contract::Settles::MistakeHandled => Settles::MistakeHandled,
+    };
+    let company = asked.company()?;
+    let settled = issuer.settle_email(company, asked.session()?, asked.id()?, what);
+    settled.await.map_err(|error| refused(error, company))?;
+    Ok(Answer::nothing())
+}
+
+pub(crate) fn state(state: EmailState) -> contract::EmailState {
+    let EmailState {
+        step,
+        at,
+        needs_someone,
+    } = state;
+    contract::EmailState {
+        step: match step {
+            EmailStep::ToSend => contract::EmailStep::ToSend,
+            EmailStep::Sending => contract::EmailStep::Sending,
+            EmailStep::Accepted => contract::EmailStep::Accepted,
+            EmailStep::Refused => contract::EmailStep::Refused,
+            EmailStep::Unknown => contract::EmailStep::Unknown,
+            EmailStep::Mistake => contract::EmailStep::Mistake,
+        },
+        at,
+        needs_someone,
+    }
 }
 
 fn to_send<'a>(

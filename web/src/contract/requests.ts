@@ -740,6 +740,32 @@ export const takeBackEmailMistake = (entry: string, company: string, id: string,
   })
 
 /**
+ * The emails with something to settle, or all of a customer, from the newest to the oldest.
+ */
+export const listEmails = (entry: string, company: string, query: T.ListEmails, signal?: AbortSignal) =>
+  call<T.Page<T.ListedEmail>>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/emails`,
+    statuses: [200],
+    fields: ['items', 'next'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
+    entry, query, signal,
+  })
+
+/**
+ * Takes an email out of the ones with something to settle, without sending another. Asking twice gives the same.
+ */
+export const settleEmail = (entry: string, company: string, id: string, body: T.SettleEmail, signal?: AbortSignal) =>
+  call<null>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/emails/${id}/settled`,
+    statuses: [204],
+    fields: [],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
+    entry, body, signal,
+  })
+
+/**
  * Only for administrators, and from `erase_from` on. Of a mistake, also before. Everything else about it stays.
  */
 export const eraseSentAddress = (entry: string, company: string, id: string, body: T.EraseSentAddress, signal?: AbortSignal) =>

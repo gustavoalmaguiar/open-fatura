@@ -6,6 +6,7 @@ use crate::asked::Asked;
 use crate::documents::{known, named, payment, reference};
 use crate::records::{USUAL_PAGE, name_of};
 use crate::refusals::{confirmed, refused, refused_cancellation};
+use crate::sending::state;
 use open_fatura_servidor::{
     CancelReceiptRequest, IssuedReceipt, Issuer, Owed, Page, ReceiptContent, ReceiptContentLine,
     ReceiptContentPayment, ReceiptError, ReceiptFilter, ReceiptProblem, ReceiptProblemCode,
@@ -136,7 +137,11 @@ pub(crate) async fn get_receipt(issuer: &Issuer, asked: &Asked) -> Result<Answer
     Answer::json(&receipt(shown)?)
 }
 
-pub(crate) async fn list_receipts(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+pub(crate) async fn list_receipts(
+    issuer: &Issuer,
+    can_send: bool,
+    asked: &Asked,
+) -> Result<Answer, Failure> {
     let contract::ListReceipts {
         customer_id,
         document_id,
@@ -153,6 +158,9 @@ pub(crate) async fn list_receipts(issuer: &Issuer, asked: &Asked) -> Result<Answ
         .list_receipts(company, asked.session()?, filter, after.as_deref(), limit)
         .await;
     let Page { items, next } = page.map_err(|error| refused(error, company))?;
+    let ids: Vec<_> = items.iter().map(|it| it.id).collect();
+    let emails = issuer.receipt_email_states(company, asked.session()?, &ids, can_send);
+    let mut emails = emails.await.map_err(|error| refused(error, company))?;
     let items = items.into_iter().map(|it| contract::ReceiptSummary {
         id: it.id,
         series_id: it.series_id,
@@ -164,6 +172,7 @@ pub(crate) async fn list_receipts(issuer: &Issuer, asked: &Asked) -> Result<Answ
         customer_nif: it.customer_nif,
         totals: totals(it.totals),
         of_document: it.of_document.map(Decimal),
+        email: emails.remove(&it.id).map(state),
         is_cancelled: it.is_cancelled,
     });
     Answer::json(&contract::Page {

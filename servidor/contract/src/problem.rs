@@ -466,6 +466,8 @@ field_codes! {
     AddressNotConfirmed "Confirme que este endereço está certo.",
     /// `value` is the day.
     NotAMistake "Este endereço guarda-se até {}, com o documento que seguiu para lá. Antes disso, só se apaga o de um envio marcado como engano.",
+    /// Only in `SettleEmail`.
+    NothingToSettle "Neste envio não há nada por resolver. Veja como está agora.",
     /// Only in `TakeBackEmailMistake`.
     AddressErased "A marca de engano só se tira enquanto o envio tem endereço, e o deste já foi apagado.",
     /// `value` is the day.

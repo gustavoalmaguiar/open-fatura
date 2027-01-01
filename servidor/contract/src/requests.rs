@@ -768,6 +768,24 @@ requests! {
             PreconditionRequired, ChangedMeanwhile
         ],
     }
+    /// The emails with something to settle, or all of a customer, from the newest to the oldest.
+    ListEmails: Get "/app/companies/{company}/emails" {
+        effect: Reads,
+        needs_revision: false,
+        query: ListEmails,
+        body: (),
+        answer: [200] Page<ListedEmail>,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
+    }
+    /// Takes an email out of the ones with something to settle, without sending another. Asking twice gives the same.
+    SettleEmail: Post "/app/companies/{company}/emails/{id}/settled" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: SettleEmail,
+        answer: [204] (),
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+    }
     /// Only for administrators, and from `erase_from` on. Of a mistake, also before. Everything else about it stays.
     EraseSentAddress: Post "/app/companies/{company}/emails/{id}/erase" {
         effect: Writes,

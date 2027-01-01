@@ -21,7 +21,7 @@ const NOBODY: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Everything that a company issues, what says that it did, and what its customers agreed to. Nothing in them ever goes
 /// away.
-const TABLES: [&str; 20] = [
+const TABLES: [&str; 21] = [
     "audit_log",
     "cancellations",
     "customer_emails",
@@ -42,6 +42,7 @@ const TABLES: [&str; 20] = [
     "sent_emails",
     "series",
     "series_before_sheets",
+    "settled_emails",
 ];
 
 /// Then nothing says that it's from before the sheets.

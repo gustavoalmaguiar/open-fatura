@@ -1,0 +1,10 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/emails/01980000-0000-7000-f000-000000000003/settled",
+  "revision": null,
+  "query": null,
+  "body": {
+    "what": "customer_has_it"
+  },
+  "status": 204,
+  "answer": null
+}

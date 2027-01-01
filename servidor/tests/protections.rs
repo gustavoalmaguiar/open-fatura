@@ -132,7 +132,7 @@ fn next_receipt() -> String {
 }
 
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 31] = [
+const TABLES: [&str; 32] = [
     "companies",
     "users",
     "memberships",
@@ -160,6 +160,7 @@ const TABLES: [&str; 31] = [
     "series_before_sheets",
     "receipt_cancellations",
     "sent_emails",
+    "settled_emails",
     "audit_log",
     "integrity_failures",
     "failure_reports",
@@ -263,6 +264,7 @@ async fn two_companies() -> Server {
             insert into sent_emails (company_id, id, document_id, document_date, customer_id, revision, email, is_test,
                     is_original, user_code, at, outcome)
                 values ('{C}1', '{C}0', '{C}8', '2026-03-10', '{C}5', 1, 'a@exemplo.pt', true, true, 'u1', now(), 'accepted');
+            insert into settled_emails values ('{C}1', '{C}0', 'customer_has_it', 0, 'u1', now());
             set session_replication_role = origin";
         admin
             .execute(sqlx::raw_sql(AssertSqlSafe(of(company, before))))

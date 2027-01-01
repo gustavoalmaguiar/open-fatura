@@ -1275,6 +1275,11 @@ export const examples = {
           "customer_nif": "599999993",
           "date": "2026-12-28",
           "document_number": "NC FORMACAO/1",
+          "email": {
+            "at": 1798475000,
+            "needs_someone": true,
+            "step": "refused"
+          },
           "gross": "55.35",
           "id": "01980000-0000-7000-a000-000000000002",
           "is_cancelled": false,
@@ -1294,6 +1299,11 @@ export const examples = {
           "customer_nif": "599999993",
           "date": "2026-12-28",
           "document_number": "FT FORMACAO/7",
+          "email": {
+            "at": null,
+            "needs_someone": false,
+            "step": "to_send"
+          },
           "gross": "591.48",
           "id": "01980000-0000-7000-a000-000000000001",
           "is_cancelled": false,
@@ -1313,6 +1323,11 @@ export const examples = {
           "customer_nif": "599999993",
           "date": "2026-12-28",
           "document_number": "FT FORMACAO/6",
+          "email": {
+            "at": 1798453022,
+            "needs_someone": false,
+            "step": "accepted"
+          },
           "gross": "591.48",
           "id": "01980000-0000-7000-a000-000000000009",
           "is_cancelled": false,
@@ -1969,6 +1984,92 @@ export const examples = {
     "revision": 1,
     "status": 200
   } satisfies Example<null, null, T.SentEmail>,
+  listEmails: {
+    "answer": {
+      "items": [
+        {
+          "customer_id": "01980000-0000-7000-b000-000000000001",
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
+          "document_id": "01980000-0000-7000-a000-00000000000b",
+          "document_number": "FT FORMACAO/8",
+          "is_receipt": false,
+          "needs": "customer",
+          "sent": {
+            "at": 1798453020,
+            "erase_from": "2037-01-01",
+            "erased": null,
+            "id": "01980000-0000-7000-f000-000000000003",
+            "is_original": true,
+            "marks": [],
+            "mistake": null,
+            "outcome": "refused",
+            "refused": {
+              "because": "address",
+              "detail": "O servidor de email respondeu 550 5.1.1."
+            },
+            "revision": 2,
+            "to": "geral@empresa.example",
+            "user_code": "ana"
+          },
+          "settled": []
+        },
+        {
+          "customer_id": "01980000-0000-7000-b000-000000000001",
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
+          "document_id": "01980000-0000-7000-a000-000000000001",
+          "document_number": "FT FORMACAO/7",
+          "is_receipt": false,
+          "needs": "mistake",
+          "sent": {
+            "at": 1798453020,
+            "erase_from": "2029-12-28",
+            "erased": null,
+            "id": "01980000-0000-7000-f000-000000000002",
+            "is_original": true,
+            "marks": [
+              {
+                "at": 1798456560,
+                "is_mistake": true,
+                "user_code": "chefe"
+              }
+            ],
+            "mistake": {
+              "at": 1798456560,
+              "user_code": "chefe"
+            },
+            "outcome": "accepted",
+            "refused": null,
+            "revision": 2,
+            "to": "geral@empresa.example",
+            "user_code": "ana"
+          },
+          "settled": []
+        }
+      ],
+      "next": null
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/emails",
+    "query": {
+      "after": null,
+      "customer_id": null,
+      "limit": 50
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.ListEmails, null, T.Page<T.ListedEmail>>,
+  settleEmail: {
+    "answer": null,
+    "body": {
+      "what": "customer_has_it"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/emails/01980000-0000-7000-f000-000000000003/settled",
+    "query": null,
+    "revision": null,
+    "status": 204
+  } satisfies Example<null, T.SettleEmail, null>,
   eraseSentAddress: {
     "answer": {
       "at": 1798453020,
@@ -2222,6 +2323,11 @@ export const examples = {
           "customer_nif": "599999993",
           "date": "2026-12-28",
           "document_number": "RG FORMACAO/3",
+          "email": {
+            "at": 1798474900,
+            "needs_someone": false,
+            "step": "accepted"
+          },
           "id": "01980000-0000-7000-e000-000000000001",
           "is_cancelled": false,
           "of_document": "591.48",
@@ -2239,6 +2345,7 @@ export const examples = {
           "customer_nif": "599999993",
           "date": "2026-12-28",
           "document_number": "RG FORMACAO/2",
+          "email": null,
           "id": "01980000-0000-7000-e000-000000000002",
           "is_cancelled": true,
           "of_document": "591.48",
