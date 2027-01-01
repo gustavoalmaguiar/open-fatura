@@ -467,13 +467,13 @@ Uma versão com um defeito na verificação podia dar por alterados documentos q
 4. Apaga as cópias, uma de cada vez. O comando diz os nomes, o servidor e a porta, mas nunca as apaga nem escreve como: **noutro servidor, o mesmo nome pode ser o da base verdadeira.** Põe sempre o servidor e a porta que ele disse, e pergunta primeiro se ainda é uma cópia:
 
    ```text
-   psql -h <servidor> -p <porta> -U open_fatura_owner -d <cópia> -Atc "select is_same_database()"
+   psql -h <servidor> -p <porta> -U open_fatura_owner -d <cópia> -Atc "select t.xmin <> t.written_by or t.itself <> 'public.this_database'::regclass or t.database <> d.oid from this_database t, pg_database d where d.datname = current_database()"
    dropdb -h <servidor> -p <porta> -U open_fatura_owner -i <cópia>
    ```
 
-   **Só a apagues se a primeira linha responder `f`** e o nome for um dos que criaste no passo 1. Se responder `t`, alguém a pôs a uso, e é a verdadeira. O `-i` mostra o nome e pede que confirmes. Num servidor recuperado pelos ficheiros, não apagues nada antes do [`use-restored-copy`](#repor-uma-cópia): a verdadeira também responde `f`.
+   **Só a apagues se a primeira linha responder `t`** e o nome for um dos que criaste no passo 1. É a mesma pergunta que o comando faz. Se responder `f` ou não responder nada, pode ser a verdadeira: não a apagues. O `-i` mostra o nome e pede que confirmes.
 
-   Se disser que a função não existe, o `pg_restore` não chegou ao fim, ou a cópia é de uma versão muito antiga. Vê com `\dt`: sem nenhuma tabela, podes apagá-la. Com tabelas, só se tiveres a certeza de que foi o passo 1 que a criou. Antes de repetires o passo 1, apaga as que ele já criou.
+   Se disser que `this_database` não existe, o `pg_restore` não chegou ao fim, ou a cópia é de uma versão muito antiga. Vê com `\dt`: sem nenhuma tabela, podes apagá-la. Com tabelas, só se tiveres a certeza de que foi o passo 1 que a criou. Antes de repetires o passo 1, apaga as que ele já criou.
 5. **Só se acabou com `0`,** [atualiza a sério](#atualizar). A cópia de segurança que conta é a que se faz lá, já com o programa parado.
 
 **Uma empresa que já estava parada prova menos.** Em cada série, a conferência fica na primeira diferença, e não diz o que há depois dela. Vem numa lista à parte.

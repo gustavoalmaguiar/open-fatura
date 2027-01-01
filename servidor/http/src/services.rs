@@ -764,6 +764,17 @@ async fn made_by(checker: &Checker, producer: &Producer, keys: &Keys) -> Result<
     producer::check(&before, producer, keys)
 }
 
+/// The same as [`refused`], for a copy. To update is the last thing to do then: whoever obeyed would update the real ones.
+pub(crate) fn refused_in_copy(error: &Error, account: &str) -> String {
+    match code_of(error).as_deref() {
+        Some("42501") => format!(
+            "A conta {account} não tem os direitos de que precisa nesta cópia. Reponha-a outra vez, sem --no-privileges nem \
+             --no-owner: veja docs/servidor-http.md."
+        ),
+        _ => refused(error, account),
+    }
+}
+
 const OTHER_BUILD: &str = "Os documentos são de um produtor fictício e esta compilação não, ou ao contrário. Compile esta versão como a \
                            que tem instalada: se foi com --features example-producer, para emitir faturas de formação, esta também.";
 
@@ -778,7 +789,7 @@ pub(crate) async fn would_open(
         CONNECTIONS_TO_CHECK,
         WAIT_FOR_CONNECTION,
     );
-    let failed = |error| refused(&error, CHECKS);
+    let failed = |error| refused_in_copy(&error, CHECKS);
     let keys = read_keys(keys)?;
     let checker = Checker::new(pool, keys.clone()).await.map_err(failed)?;
     let asking = async {
@@ -807,7 +818,7 @@ pub(crate) async fn problems_in(
 ) -> Result<Vec<String>, String> {
     let options = options(copy, CHECKS)?;
     let pool = pool_with(options, CONNECTIONS_TO_CHECK, WAIT_FOR_CONNECTION);
-    let failed = |error| refused(&error, CHECKS);
+    let failed = |error| refused_in_copy(&error, CHECKS);
     let checker = Checker::new(pool, read_keys(keys)?).await.map_err(failed)?;
     let result = checker.verify_copy(company).await;
     checker.close().await;
@@ -817,7 +828,7 @@ pub(crate) async fn problems_in(
             "Falta em OPEN_FATURA_KEYS a chave pública da versão {version}, ou não é a certa, e sem ela não se pode \
              conferir a cópia."
         )),
-        Err(IssueError::Database(error)) => Err(refused(&error, CHECKS)),
+        Err(IssueError::Database(error)) => Err(refused_in_copy(&error, CHECKS)),
         Err(_) => Err("Não foi possível conferir a cópia.".into()),
     }
 }
@@ -855,7 +866,7 @@ fn not_updated(result: Result<(), MigrateError>) -> Result<(), String> {
                 return "Esta base de dados tem mais do que uma empresa, e agora cada uma precisa da sua. Nada se \
                         apagou, mas esta versão não a consegue usar. Como os dados são inventados, mude-lhe o \
                         nome, como administrador, para um que não comece igual aos outros, como em alter \
-                        database open_fatura rename to antiga. Depois crie cada empresa outra vez, com \
+                        database <nome> rename to antiga. Depois crie cada empresa outra vez, com \
                         open-fatura create-company."
                     .into();
             }
@@ -863,7 +874,7 @@ fn not_updated(result: Result<(), MigrateError>) -> Result<(), String> {
                 return "Esta base de dados tem recibos de antes de serem assinados, e um recibo emitido não se \
                         altera. Nada se apagou, mas esta versão não a consegue usar. Como os dados são \
                         inventados, mude-lhe o nome, como administrador, para um que não comece igual aos \
-                        outros, como em alter database open_fatura rename to antiga. Depois crie a empresa \
+                        outros, como em alter database <nome> rename to antiga. Depois crie a empresa \
                         outra vez, com open-fatura create-company."
                     .into();
             }
@@ -871,7 +882,7 @@ fn not_updated(result: Result<(), MigrateError>) -> Result<(), String> {
                 return "Esta base de dados tem recibos com retenção que não dizem de que fatura ela é, e um \
                         recibo emitido não se altera. Nada se apagou, mas esta versão não a consegue usar. Como \
                         os dados são inventados, mude-lhe o nome, como administrador, para um que não comece \
-                        igual aos outros, como em alter database open_fatura rename to antiga. Depois crie a \
+                        igual aos outros, como em alter database <nome> rename to antiga. Depois crie a \
                         empresa outra vez, com open-fatura create-company."
                     .into();
             }

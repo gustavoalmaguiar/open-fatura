@@ -9,7 +9,7 @@ use crate::commands::Ending;
 use crate::config::{Database, KeyPlace};
 use crate::databases;
 use crate::services::{
-    APP, CHECKS, NotUpdated, OWNER, Patience, SETUP, owner_of_any, problems_in, refused,
+    APP, CHECKS, NotUpdated, OWNER, Patience, SETUP, owner_of_any, problems_in, refused_in_copy,
     update_copy_in, would_open,
 };
 use open_fatura_servidor::{
@@ -46,7 +46,7 @@ const NOT_PROVED: &str = "O QUE ISTO NÃO PROVA:\n  \
 async fn connect_to_copy(place: &Database) -> Result<PgConnection, String> {
     let mut owner = owner_of_any(place).await?;
     let why = why_not(&mut owner, place).await;
-    match why.map_err(|error| refused(&error, OWNER))? {
+    match why.map_err(|error| refused_in_copy(&error, OWNER))? {
         Some(why) => Err(why.into()),
         None => Ok(owner),
     }
@@ -61,7 +61,7 @@ async fn accounts_are_there(owner: &mut PgConnection) -> Result<(), String> {
     .bind([APP, CHECKS, ACCESS])
     .fetch_all(owner)
     .await
-    .map_err(|error| refused(&error, OWNER))?;
+    .map_err(|error| refused_in_copy(&error, OWNER))?;
     match missing.is_empty() {
         true => Ok(()),
         false => Err(format!(
@@ -142,7 +142,7 @@ async fn why_not_now(
 /// Updates it only if it's still a copy, and nobody can put it to use before the end: whoever tries has to write in the table
 /// that is locked here. All of it is one transaction, so it either has everything or stays as it was.
 async fn update_if_copy(owner: &mut PgConnection, place: &Database) -> Result<(), NotUpdated> {
-    let failed = |error| NotUpdated::Other(refused(&error, OWNER));
+    let failed = |error| NotUpdated::Other(refused_in_copy(&error, OWNER));
     wait_for_others(owner, place).await.map_err(failed)?;
     let mut tx = owner.begin().await.map_err(failed)?;
     for sql in [
@@ -217,7 +217,7 @@ async fn try_in(place: &Database, keys: &Path, producer: &Producer) -> Result<Ri
     })?;
     let failed = |error: AccessError| {
         Wrong::Copy(match error {
-            AccessError::Database(error) => refused(&error, OWNER),
+            AccessError::Database(error) => refused_in_copy(&error, OWNER),
             other => other.to_string(),
         })
     };
@@ -240,7 +240,7 @@ async fn try_in(place: &Database, keys: &Path, producer: &Producer) -> Result<Ri
         if !new.is_empty() {
             // What someone can send to another person: only what this program writes, and not what it read from the tables.
             let sent = without_names(&mut owner, company.company, &new).await;
-            let sent = sent.map_err(|error| Wrong::Copy(refused(&error, OWNER)))?;
+            let sent = sent.map_err(|error| Wrong::Copy(refused_in_copy(&error, OWNER)))?;
             let other = || "outra causa".to_string();
             return Err(Wrong::Version {
                 mine: format!("{}\n    {}", company.nif, new.join("\n    ")),
@@ -258,9 +258,9 @@ async fn try_in(place: &Database, keys: &Path, producer: &Producer) -> Result<Ri
     }
     // `serve` refuses it. Here nobody needs its password to know.
     let around = gets_around(&mut owner, Some(APP)).await;
-    if around.map_err(|error| Wrong::Copy(refused(&error, OWNER)))? {
+    if around.map_err(|error| Wrong::Copy(refused_in_copy(&error, OWNER)))? {
         let refusal = Error::Configuration("too many privileges".into());
-        return Err(Wrong::Copy(refused(&refusal, APP)));
+        return Err(Wrong::Copy(refused_in_copy(&refusal, APP)));
     }
     let _ = owner.close().await;
     // Last, because a document that was changed can also look like a wrong key.

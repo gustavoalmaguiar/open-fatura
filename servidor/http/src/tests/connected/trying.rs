@@ -171,6 +171,7 @@ async fn the_real_one_is_never_updated() {
     let recovered = "update this_database set timeline = 0, written_by = pg_current_xact_id()::xid";
     it.change(REAL, recovered).await;
     assert!(!it.get::<bool>(REAL, "select is_same_database()").await);
+    assert!(!it.get::<bool>(REAL, asked_before_deleting()).await);
     it.refuses(REAL, "é a base de dados verdadeira").await;
     it.change(REAL, "delete from this_database").await;
     it.refuses(REAL, "é a base de dados verdadeira").await;
@@ -489,6 +490,42 @@ async fn an_extension_that_is_refused_undoes_nothing() {
     it.change(COPY, refuse).await;
     it.installs(COPY).await;
     assert!(it.is_updated(COPY).await);
+}
+
+/// What the guide asks before someone deletes one.
+fn asked_before_deleting() -> &'static str {
+    let guide = include_str!("../../../../../docs/servidor-http.md");
+    let (_, here) = guide.split_once("### Experimentar uma versão").unwrap();
+    let (_, sql) = here.split_once("-d <cópia> -Atc \"").unwrap();
+    sql.split_once('"').unwrap().0
+}
+
+#[tokio::test]
+async fn the_guide_only_deletes_what_is_still_a_copy() {
+    let it = Trying::new().await;
+    it.copy_to(COPY).await;
+    assert!(it.get::<bool>(COPY, asked_before_deleting()).await);
+    assert!(!it.get::<bool>(REAL, asked_before_deleting()).await);
+    it.change(COPY, "select know_this_database()").await;
+    assert!(!it.get::<bool>(COPY, asked_before_deleting()).await);
+}
+
+/// As with `--no-privileges`. Elsewhere the answer is to update, and here that would be the real ones.
+#[tokio::test]
+async fn a_copy_without_its_rights_is_put_back_and_not_updated() {
+    let it = Trying::new().await;
+    it.copy_to(COPY).await;
+    it.change(
+        COPY,
+        "revoke all on all tables in schema public from open_fatura_checks",
+    )
+    .await;
+    let reason = it.run(COPY).await.unwrap_err();
+    assert!(
+        reason.contains("nesta cópia. Reponha-a outra vez"),
+        "{reason}"
+    );
+    assert!(!reason.contains("open-fatura migrate"), "{reason}");
 }
 
 /// `serve` refuses it, and this has no password to try it with.
