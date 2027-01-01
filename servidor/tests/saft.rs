@@ -122,9 +122,7 @@ fn all<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
 /// The oddest values that can be issued: the longest texts, characters that XML and Windows-1252
 /// don't have, line breaks, many decimal places, other regions and lines without VAT.
 const ODD: &str = "
-    insert into series (company_id, kind, code, validation_code, cash_vat)
-        select id, 'FT', 'CAIXA', 'CAIXA000', true from companies;
-    update drafts set series_id = (select id from series where cash_vat);
+    update drafts set series_id = (select id from series where kind = 'FT' and cash_vat);
     update customers set code = repeat('é', 30), nif = 'ESX-1234567/L', name = repeat('ł', 100),
         address = E'Rua <do> \"Exemplo\" & Filhos, 1\\n2.º Dto. Ж', city = repeat('ã', 50),
         postal_code = '1000-001 LISBOA', country = 'ES';
@@ -145,11 +143,10 @@ async fn the_oddest_documents_fit_in_the_official_schema() {
     let mut it = setup().await;
     let draft = it.company.draft(&mut it.app).await;
     let series = "insert into series (company_id, kind, code, validation_code, cash_vat)
-                   select id, kind, 'CAIXA2', 'CAIXA2' || kind, true
-                   from companies, unnest(array['NC', 'ND']) as kind";
-    for sql in [ODD, series] {
-        it.company.run(&mut it.app, sql).await.unwrap();
-    }
+                   select id, kind, case kind when 'FT' then 'CAIXA' else 'CAIXA2' end, 'CAIXA2' || kind, true
+                   from companies, unnest(array['FT', 'NC', 'ND']) as kind";
+    it.company.by_owner(series).await.unwrap();
+    it.company.run(&mut it.app, ODD).await.unwrap();
     let invoice = issue_draft(&mut it, draft, "2026-01-01", "").await;
     assert_eq!(invoice.lines.len(), 3);
     let reason = format!("Ж <&>\t\n{}", "ł".repeat(43));
@@ -1041,8 +1038,6 @@ async fn whoever_only_reads_can_export_and_nothing_else() {
             select id, 'P9', 'S', '', '' from companies",
         "update products set unit = 'dia'",
         "delete from products",
-        "insert into series (company_id, kind, code, validation_code)
-            select id, 'FT', 'Z', 'ZZZZZZZZ' from companies",
         "update series set closed_at = now()",
         "insert into drafts (company_id, series_id) select company_id, id from series",
         "update drafts set date = null",
@@ -2045,8 +2040,9 @@ async fn an_invoice_receipt_says_how_it_was_paid() {
 #[tokio::test]
 async fn a_customer_has_their_last_email() {
     let mut it = setup().await;
-    it.issue().await;
-    it.issue().await;
+    for _ in 0..2 {
+        issue(&mut it, "2026-01-01", "").await;
+    }
     let (_, file) = export(&it, YEAR).await.unwrap();
     assert!(!file.contains("<Email>"));
     let mut last = None;

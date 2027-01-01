@@ -7,6 +7,7 @@ use crate::document::Document;
 use crate::installing::SERIES_KINDS;
 use crate::integrity::{Checker, Keys, comes_from_the_tables, registered_keys};
 use crate::receipt::{RECEIPT, Receipt};
+use crate::restored::read_alone;
 use open_fatura_motor::{DocumentNumber, SignedFields, is_date, is_series_identifier};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -580,6 +581,17 @@ fn compare(stored: &Value, known: &Value, place: &str, unknown: &mut BTreeSet<St
     }
 }
 
+/// Each problem that the check found, as the program writes it for any company: with `…` for the names, the numbers and the codes,
+/// which can have anything. `None` for what it never writes.
+pub async fn without_names(
+    owner: &mut PgConnection,
+    company: Uuid,
+    problems: &[String],
+) -> Result<Vec<Option<String>>, sqlx::Error> {
+    let known = read_alone(owner, company, Known::read).await?;
+    Ok(problems.iter().map(|it| known.without_names(it)).collect())
+}
+
 /// What a text can name to go in the description.
 #[derive(Default)]
 struct Known {
@@ -637,6 +649,24 @@ impl Known {
     /// The whole text has to be one that the check writes, or it's left out. The documents that it names stay.
     fn say(&self, problem: &str) -> Said {
         let words: Vec<_> = problem.split_whitespace().collect();
+        let (sentence, documents) = self.sentence(&words);
+        Said {
+            text: sentence.map(|_| words.join(" ")),
+            documents,
+        }
+    }
+
+    fn without_names(&self, problem: &str) -> Option<String> {
+        let words: Vec<_> = problem.split_whitespace().collect();
+        let mut sentence = self.sentence(&words).0?.to_string();
+        for place in ["{d}", "{s}", "{u}", "{n}", "{c}"] {
+            sentence = sentence.replace(place, "…");
+        }
+        Some(sentence)
+    }
+
+    /// The one of the program that these words are, and the documents that they name.
+    fn sentence(&self, words: &[&str]) -> (Option<&'static str>, Vec<String>) {
         let (mut place, mut shape, mut documents) = (0, Vec::new(), Vec::new());
         while let Some(word) = words.get(place) {
             place += 1;
@@ -665,11 +695,12 @@ impl Known {
             }
         }
         let shape = shape.join(" ");
-        let is_known = SENTENCES.contains(&&*shape) || self.is_of_another_company(&words);
-        Said {
-            text: is_known.then(|| words.join(" ")),
-            documents,
-        }
+        let known = SENTENCES.iter().copied().find(|it| *it == shape);
+        let of_another = || {
+            self.is_of_another_company(words)
+                .then_some(OF_ANOTHER_COMPANY)
+        };
+        (known.or_else(of_another), documents)
     }
 
     /// A part of the check, as it says it. The name of a series can have anything.
@@ -999,6 +1030,44 @@ mod tests {
                 (None, documents.iter().map(ToString::to_string).collect()),
                 "{text}"
             );
+        }
+    }
+
+    /// Someone can send it to another person. Whoever changes the tables can write anything in them.
+    #[test]
+    fn a_sentence_without_names_has_nothing_that_was_read() {
+        for (problem, sent) in [
+            (
+                "FT A/12: its sheet isn't the one that was issued",
+                Some("…: its sheet isn't the one that was issued"),
+            ),
+            (
+                "the series FT A is at 3, but its last receipt is 2",
+                Some("the series … is at …, but its last receipt is …"),
+            ),
+            (
+                "the series FT A: can't be read to the end (22P02)",
+                Some("the series …: can't be read to the end (…)"),
+            ),
+            (
+                "document_lines: 2 rows aren't of this company",
+                Some("rows aren't of this company"),
+            ),
+            // A series, a document or a table that nobody made.
+            (
+                "FT PADARIA/12: its sheet isn't the one that was issued",
+                None,
+            ),
+            ("FT A: Padaria Silva", None),
+            ("FT A/1: Padaria Silva", None),
+            (
+                "Ana Maria: 599999993: its sheet isn't the one that was issued",
+                None,
+            ),
+            ("padaria: 2 rows aren't of this company", None),
+            ("something new about PADARIA", None),
+        ] {
+            assert_eq!(known().without_names(problem).as_deref(), sent, "{problem}");
         }
     }
 

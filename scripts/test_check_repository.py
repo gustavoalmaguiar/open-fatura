@@ -69,10 +69,10 @@ class CheckRepository(unittest.TestCase):
         self.git("rm", "-q", name)
         self.git("commit", "-q", "-s", "-m", "chore: delete")
 
-    def check(self, *args, title=""):
+    def check(self, *args, title="", folder="."):
         environment = {**os.environ, "PR_TITLE": title}
         return subprocess.run(
-            [SCRIPT, *args], cwd=self.repo, env=environment, capture_output=True, text=True
+            [SCRIPT, *args], cwd=self.repo / folder, env=environment, capture_output=True, text=True
         )
 
     def assert_accepted(self, *args, **options):
@@ -228,6 +228,51 @@ class CheckRepository(unittest.TestCase):
         self.commit({"a.pem": "x"}, sign_off=False)
         self.commit({"b.txt": "b"})
         self.assert_accepted("HEAD~1..HEAD")
+
+    def migration(self, *names):
+        self.commit({f"servidor/migrations/{name}.sql": "select 1;" for name in names})
+
+    def test_rejects_a_migration_that_comes_before_the_last_one(self):
+        self.migration("0001_tables", "0009_issue")
+        for name in ["0008_late", "0009_same", "9_same"]:
+            with self.subTest(name):
+                self.migration(name)
+                self.assert_rejected(f"servidor/migrations/{name}.sql", "HEAD~1..HEAD")
+
+    def test_sees_the_migrations_from_any_folder(self):
+        self.migration("0002_tables")
+        self.migration("0001_late")
+        self.assert_rejected("servidor/migrations/0001_late.sql", "HEAD~1..HEAD", folder="servidor")
+
+    def test_rejects_a_migration_that_changes_its_name(self):
+        self.migration("0001_tables")
+        self.git("mv", "servidor/migrations/0001_tables.sql", "servidor/migrations/0001_other.sql")
+        self.git("commit", "-q", "-s", "-m", "chore: rename")
+        self.assert_rejected("servidor/migrations/0001_other.sql", "HEAD~1..HEAD")
+
+    def test_rejects_a_migration_that_main_already_passed(self):
+        """The branch is from before the last one of main."""
+        self.migration("0001_tables")
+        self.git("checkout", "-q", "-b", "late")
+        self.migration("0002_late")
+        self.assert_accepted("main..late")
+        self.git("checkout", "-q", "main")
+        self.migration("0003_first")
+        self.assert_rejected("servidor/migrations/0002_late.sql", "main..late")
+
+    def test_rejects_two_migrations_with_the_same_number(self):
+        self.migration("0001_tables")
+        self.migration("0002_one", "0002_two")
+        self.assert_rejected("servidor/migrations/0002_two.sql", "HEAD~1..HEAD")
+
+    def test_accepts_the_migrations_that_come_after(self):
+        self.assert_accepted("HEAD..HEAD")
+        self.migration("0001_tables", "0002_issue")
+        self.assert_accepted("HEAD~1..HEAD")
+        # A number that isn't the last one yet, and one that changed.
+        self.migration("0095_draft")
+        self.commit({"servidor/migrations/0001_tables.sql": "select 2;", "other/0001_notes.sql": ""})
+        self.assert_accepted("HEAD~2..HEAD")
 
     def test_fails_when_the_range_does_not_exist(self):
         result = self.check("missing..HEAD")

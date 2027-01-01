@@ -4,12 +4,13 @@
 
 use crate::emails::is_address;
 use crate::installing::{check_administrator, check_details, check_name};
+use crate::issue::is_surely_newer;
 use crate::issue::{begin, refuse_privileges};
 use crate::problem::{FieldProblem, ProblemCode};
 use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
-use sqlx::{PgExecutor, Postgres, Row, Transaction};
+use sqlx::{Connection, PgExecutor, Postgres, Row, Transaction};
 use std::sync::Arc;
 use std::time::Duration;
 use std::{error, fmt};
@@ -70,6 +71,8 @@ pub enum AccessError {
     InvitationUsed,
     /// Someone else changed it after it was read, and this changed nothing.
     Changed,
+    /// With the same identifier and another kind or another code, such as when an answer got lost and someone corrected it.
+    SeriesAlreadyCreated,
     /// Everything to correct in a person or in a company.
     Fields(Vec<FieldProblem>),
     InvalidNif,
@@ -86,6 +89,8 @@ pub enum AccessError {
     OnlyInstallation,
     /// Nobody comes in until [`use_restored_copy`](crate::use_restored_copy).
     RestoredCopy,
+    /// A newer version of the program changed the tables, and this one could leave something out of what it writes.
+    NewerDatabase,
     LastAdministrator,
     UnknownCompany,
     /// The database already has one, and each company has a database of its own (docs/duvidas-at.md, 4.4).
@@ -148,6 +153,7 @@ impl fmt::Display for AccessError {
                 "este convite já foi aceite: se a pessoa não devia ter entrado, retire-a da empresa"
             }
             Self::Changed => "foi alterado entretanto noutro sítio: veja como está agora",
+            Self::SeriesAlreadyCreated => "a série já foi criada, com outro tipo ou outro código",
             Self::Fields(problems) => {
                 let names: Vec<_> = problems.iter().map(|it| name_of(it.field)).collect();
                 return write!(f, "há campos por corrigir: {}", names.join(", "));
@@ -162,6 +168,7 @@ impl fmt::Display for AccessError {
                  a quem gere esta instalação"
             }
             Self::RestoredCopy => "a base de dados foi reposta de uma cópia e ainda não está a uso",
+            Self::NewerDatabase => "uma versão mais nova do programa já atualizou a base de dados",
             Self::OnlyInstallation => {
                 "não é possível mudar o acesso desta pessoa: peça-o a quem gere esta instalação"
             }
@@ -225,6 +232,7 @@ impl From<sqlx::Error> for AccessError {
             ("access_not_invited_yet", _) => Self::AlreadyInvited,
             ("access_of_a_pending_invitation", _) => Self::InvitationUsed,
             ("access_of_the_last_revision", _) => Self::Changed,
+            ("series_created_once", _) => Self::SeriesAlreadyCreated,
             ("companies_nif_check", _) => Self::InvalidNif,
             ("access_not_a_member_yet", _) => Self::AlreadyMember,
             ("access_of_a_member", _) => Self::UnknownMember,
@@ -908,6 +916,7 @@ impl Access {
         self.about(code).await?;
         let new = self.new_password(password).await?;
         let mut tx = begin_alone(&self.pool).await?;
+        refuse_newer(&mut tx).await?;
         let row = sqlx::query("select * from join_company($1, $2, $3, $4, $5, $6, $7)")
             .bind(&code.hash()[..])
             .bind(&login)
@@ -933,6 +942,7 @@ impl Access {
     /// Whoever comes back to a company keeps the user code they had there.
     pub async fn accept(&self, session: &Session, code: &Code) -> Result<String, AccessError> {
         let mut tx = begin_alone(&self.pool).await?;
+        refuse_newer(&mut tx).await?;
         let login = sqlx::query_scalar("select accept_invite($1, $2)")
             .bind(&session.hash()[..])
             .bind(&code.hash()[..])
@@ -973,9 +983,12 @@ impl Access {
     /// Deletes the failed attempts of more than a day ago, and the sessions and codes that ended more
     /// than 90 days ago. Call it once a day.
     pub async fn forget_old(&self) -> Result<(), AccessError> {
+        let mut tx = begin_alone(&self.pool).await?;
+        refuse_newer(&mut tx).await?;
         sqlx::query("select forget_old_access()")
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -1054,7 +1067,7 @@ impl Access {
         person: Invitation<'_>,
     ) -> Result<NewCode, AccessError> {
         let code = Code::new()?;
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         all_right(check_administrator(person.user_code, person.name))?;
         sqlx::query("select invite($1, $2, $3, $4)")
             .bind(&code.hash()[..])
@@ -1074,7 +1087,7 @@ impl Access {
         session: &Session,
         invitation: Uuid,
     ) -> Result<(), AccessError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         sqlx::query("select withdraw_invitation($1)")
             .bind(invitation)
             .execute(&mut *tx)
@@ -1094,7 +1107,7 @@ impl Access {
         name: &str,
         role: Role,
     ) -> Result<i64, AccessError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         all_right(check_name(name).into_iter().collect())?;
         let revision = sqlx::query_scalar("select change_member($1, $2, $3, $4)")
             .bind(user)
@@ -1116,7 +1129,7 @@ impl Access {
         user: Uuid,
         revision: i64,
     ) -> Result<(), AccessError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         sqlx::query("select remove_member($1, $2)")
             .bind(user)
             .bind(revision)
@@ -1135,7 +1148,7 @@ impl Access {
         user: Uuid,
     ) -> Result<NewCode, AccessError> {
         let code = Code::new()?;
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         sqlx::query("select offer_recovery($1, $2)")
             .bind(user)
             .bind(&code.hash()[..])
@@ -1154,7 +1167,7 @@ impl Access {
         session: &Session,
         user: Uuid,
     ) -> Result<(), AccessError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         sqlx::query("select require_new_password($1)")
             .bind(user)
             .execute(&mut *tx)
@@ -1171,7 +1184,7 @@ impl Access {
         revision: i64,
         details: CompanyDetails<'_>,
     ) -> Result<i64, AccessError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         all_right(check_details(details))?;
         let revision = sqlx::query_scalar("select change_company($1, $2, $3, $4, $5, $6)")
             .bind(revision)
@@ -1195,7 +1208,7 @@ impl Access {
         revision: i64,
         email: Option<&str>,
     ) -> Result<i64, AccessError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         if email.is_some_and(|it| !is_address(it)) {
             let problem = FieldProblem::new(ProblemCode::InvalidEmail, "email");
             return Err(AccessError::Fields(vec![problem]));
@@ -1218,7 +1231,7 @@ impl Access {
         session: &Session,
         year: u16,
     ) -> Result<(), AccessError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        let mut tx = begin_to_change(&self.pool, company, session).await?;
         let (is_admin, this_year): (bool, i32) = sqlx::query_as(
             "select (current_session()).role = 'admin',
                  extract(year from statement_timestamp() at time zone time_zone)::integer
@@ -1332,6 +1345,26 @@ pub(crate) async fn begin_for(
     Ok(tx)
 }
 
+/// [`begin_for`], for whoever changes something: every change asks first if the tables are of a newer version, as the documents
+/// and the drafts do.
+pub(crate) async fn begin_to_change(
+    pool: &PgPool,
+    company: Uuid,
+    session: &Session,
+) -> Result<Transaction<'static, Postgres>, AccessError> {
+    let mut tx = begin_for(pool, company, session).await?;
+    refuse_newer(&mut tx).await?;
+    Ok(tx)
+}
+
+/// Someone who comes in with an invitation changes the company too. Whoever only changes a password or signs out doesn't ask.
+pub(crate) async fn refuse_newer(tx: &mut PgConnection) -> Result<(), AccessError> {
+    match is_surely_newer(tx).await? {
+        true => Err(AccessError::NewerDatabase),
+        false => Ok(()),
+    }
+}
+
 /// Until the end of the transaction, and confirms it at once: the tables only ask for a session when there
 /// is something to show. The parameters can also end up in the log of Postgres, so this is the SHA-256 of
 /// the session and never the session.
@@ -1408,13 +1441,16 @@ pub async fn invite_administrator(
 ) -> Result<Code, AccessError> {
     all_right(check_administrator(user_code, name))?;
     let code = Code::new()?;
+    let mut tx = owner.begin().await?;
+    refuse_newer(&mut tx).await?;
     sqlx::query("select invite_administrator($1, $2, $3, $4)")
         .bind(company)
         .bind(&code.hash()[..])
         .bind(user_code)
         .bind(name)
-        .execute(owner)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(code)
 }
 

@@ -510,6 +510,51 @@ pub struct ChangeParticulars {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeriesList {
     pub items: Vec<Series>,
+    /// What the screen needs to create another one. `null` for whoever can't, which is everyone but an administrator.
+    pub to_create: Option<SeriesToCreate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SeriesToCreate {
+    /// When the screen has to ask if the code was ever used. It sends the answer in `confirms_never_used`, and without it
+    /// `createSeries` is refused with `may_have_been_used`.
+    pub asks_if_used: AsksIfUsed,
+    /// A code for each kind that the program can create, to have already written. The person can change it.
+    pub codes: Vec<SeriesCode>,
+}
+
+/// A company that came from a copy doesn't know the codes that were used after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum AsksIfUsed {
+    Never,
+    /// Only if the person doesn't take the code of `codes`. The server knows that it was never used.
+    IfChanged,
+    /// Also about the one of `codes`. The clock was behind when the copy was put back, so not even the server knows.
+    Always,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SeriesCode {
+    pub kind: SeriesKind,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct CreateSeries {
+    pub kind: SeriesKind,
+    pub code: String,
+    /// Always `null` today, or it's refused with `only_with_certificate`. It's the place of the code that the AT gives when
+    /// someone communicates a series, and the ones for training have none.
+    #[serde(deserialize_with = "nullable")]
+    pub validation_code: Option<String>,
+    /// Whether the person said that the company never used this code. It only counts when the screen had to ask.
+    pub confirms_never_used: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

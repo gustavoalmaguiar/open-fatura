@@ -28,6 +28,7 @@ NIF_FIELD = re.compile(
 )
 # The example NIF used by the AT and the generic one for final consumers.
 ALLOWED_NIFS = {"599999993", "999999990"}
+MIGRATION = re.compile(r"servidor/migrations/(\d+)_[^/]*\.sql")
 # https://www.conventionalcommits.org/en/v1.0.0/ only names feat and fix. The rest are the usual ones.
 CONVENTIONAL = re.compile(
     r"(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([\w./-]+\))?!?: \S.*"
@@ -81,6 +82,23 @@ def has_other_nif(field, value):
     return any(re.search(r"\d", nif) and nif not in ALLOWED_NIFS for nif in nifs)
 
 
+def migrations(commit):
+    """The number of each migration that is there, by its path."""
+    names = git("ls-tree", "-z", "--name-only", "--full-tree", commit, "servidor/migrations/").split("\0")
+    return {name: int(found[1]) for name in names if (found := MIGRATION.fullmatch(name))}
+
+
+def low_migrations(commits):
+    """The new ones that don't come after all of the ones that the base has, or that have the number of another one."""
+    base, dots, head = commits.partition("..")
+    if not dots:
+        return set()
+    before, after = migrations(base), migrations(head.lstrip(".") or "HEAD")
+    new = {name: number for name, number in after.items() if name not in before}
+    last, numbers = max(before.values(), default=0), list(after.values())
+    return {name for name, number in new.items() if number <= last or numbers.count(number) > 1}
+
+
 def check(commits, title):
     problems = {
         "files that must never be committed": {n for n in file_names(commits) if SECRET_NAME.search(n)},
@@ -88,8 +106,10 @@ def check(commits, title):
         "SAF-T file with a NIF that isn't an example": set(),
         "commits without Signed-off-by (use: git commit -s)": set(),
         "not a conventional commit (use: type(scope): description)": set(),
+        # Whoever already ran the last one looks up to date, and nobody would hear that this one is missing.
+        "migrations that need a number after the last one of main": low_migrations(commits),
     }
-    _, keys, nifs, unsigned, unconventional = problems.values()
+    _, keys, nifs, unsigned, unconventional, _ = problems.values()
 
     for kind, object_id, path, text in objects(commits):
         if PRIVATE_KEY.search(text):

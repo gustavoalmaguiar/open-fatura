@@ -17,6 +17,7 @@ mod issue;
 mod letters;
 mod list;
 mod mode;
+mod new_series;
 mod note;
 mod paid;
 mod particulars;
@@ -50,7 +51,7 @@ pub use check::{DraftCheck, DraftTotals};
 pub use company_lines::CompanyLines;
 pub use describe::{
     Check, ClosedFailure, Description, Finding, KeyState, NamedDocument, OpenFailure, Restoration,
-    Said, SeriesState, SignatureState, last_migration,
+    Said, SeriesState, SignatureState, last_migration, without_names,
 };
 pub use document::{
     Document, DocumentLine, DocumentTax, DocumentWithholding, Issued, LineAmounts, Settled,
@@ -65,12 +66,14 @@ pub use emails::{
 };
 pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
-    check_kind, check_series, create_company_once, create_series, is_likely_company, open_failures,
+    check_kind, check_series, count_issued, create_company_once, create_series, is_likely_company,
+    open_failures,
 };
 pub use integrity::{CheckError, Checked, Checker, Keys, WrongKey, has_signed, registered_keys};
-pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
+pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer, gets_around};
 pub use letters::is_hidden;
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
+pub use new_series::{AsksIfUsed, SeriesToCreate, WantedSeries};
 pub use note::{
     Correctable, CorrectableLine, LineChange, NoteChange, NoteContent, NoteCorrection, NoteLine,
     NoteVatLine, SaveNote,
@@ -118,11 +121,11 @@ pub use writing::{
     SaveDraft, SavedDraft,
 };
 
-use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
-use sqlx::{PgConnection, SqlSafeStr};
+use sqlx::migrate::{Migrate, MigrateError, Migration, MigrationType, Migrator};
+use sqlx::{AssertSqlSafe, PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 48] = [
+const MIGRATIONS: [(i64, &str, &str); 51] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -303,23 +306,55 @@ const MIGRATIONS: [(i64, &str, &str); 48] = [
         "failure reports",
         include_str!("../migrations/0048_failure_reports.sql"),
     ),
+    (
+        50,
+        "real series",
+        include_str!("../migrations/0050_real_series.sql"),
+    ),
+    (
+        51,
+        "create series",
+        include_str!("../migrations/0051_create_series.sql"),
+    ),
+    (
+        52,
+        "tables version",
+        include_str!("../migrations/0052_tables_version.sql"),
+    ),
 ];
 
-/// Something that only the last migration makes. Whoever adds a migration changes this too, and
-/// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "check_closing_report()";
-
-/// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
-/// application uses can't read which migrations ran.
-pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("select to_regprocedure($1) is not null")
-        .bind(LAST_MADE)
+/// Which migration the tables are of, as the last one that ran left it written in `tables_version`. `None` in the ones from
+/// before there was one. Whoever adds a migration makes that function again there, with its number, and
+/// `the_tables_say_which_migration_they_are_of` in `tests/migrating.rs` fails until then.
+async fn tables_version(connection: &mut PgConnection) -> Result<Option<i64>, sqlx::Error> {
+    let there_is = "select to_regprocedure('tables_version()') is not null";
+    if !sqlx::query_scalar(there_is)
+        .fetch_one(&mut *connection)
+        .await?
+    {
+        return Ok(None);
+    }
+    sqlx::query_scalar("select tables_version()")
         .fetch_one(connection)
         .await
 }
 
-pub(crate) fn last_known_migration() -> i64 {
-    MIGRATIONS.last().map_or(0, |(version, _, _)| *version)
+pub(crate) const fn last_known_migration() -> i64 {
+    MIGRATIONS[MIGRATIONS.len() - 1].0
+}
+
+/// Whether [`migrate`] already ran with this version, or with a newer one. Any account can ask, because the ones that the
+/// application uses can't read which migrations ran.
+pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    let version = tables_version(connection).await?;
+    Ok(version.is_some_and(|it| it >= last_known_migration()))
+}
+
+/// Whether a newer version of the program already ran [`migrate`]. This one would take what that one wrote for something
+/// that was changed. Any account that the application uses can ask.
+pub async fn is_newer(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    let version = tables_version(connection).await?;
+    Ok(version.is_some_and(|it| it > last_known_migration()))
 }
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come
@@ -333,6 +368,30 @@ pub async fn migrate(connection: &mut PgConnection) -> Result<(), MigrateError> 
     Migrator::with_migrations(migrations.into())
         .run(&mut *connection)
         .await?;
+    // The same lock as the migrations. Without it, one of a newer version that runs meanwhile fails when it writes its number.
+    // Whoever does all of it in one transaction keeps the others out in another way: this lock ends before they commit.
+    connection.lock().await?;
+    let written = write_version(connection).await;
+    let unlocked = connection.unlock().await;
+    // First, because after it fails inside of a transaction nothing else works, and that would be what is said.
+    written?;
+    unlocked?;
     similar::add_extension(connection).await;
+    Ok(())
+}
+
+/// Each migration writes its number, and one that was added later can have a lower one than what already ran.
+async fn write_version(connection: &mut PgConnection) -> Result<(), MigrateError> {
+    let last = last_known_migration();
+    let version = tables_version(connection).await;
+    let version = version.map_err(MigrateError::Execute)?;
+    if version.is_none_or(|it| it < last) {
+        let write = format!(
+            "create or replace function tables_version() returns bigint
+                language sql immutable as 'select {last}::bigint'"
+        );
+        let written = sqlx::query(AssertSqlSafe(write)).execute(&mut *connection);
+        written.await.map_err(MigrateError::Execute)?;
+    }
     Ok(())
 }

@@ -310,7 +310,6 @@ async fn says_everything_that_is_wrong_with_a_draft() {
     let mistakes = "
         update customers set name = '', address = repeat('a', 211), country = 'Portugal';
         update products set unit = '';
-        update series set closed_at = now() where code = 'A';
         update drafts set date = '1999-12-31';
         update draft_lines set quantity = null, unit_price = -1, discount_percent = 101,
             vat_percent = 0, tax_point_date = '1999-12-31' where line_number = 1;
@@ -328,6 +327,8 @@ async fn says_everything_that_is_wrong_with_a_draft() {
                 (3, 'ISE', 0, 'M26')) as v(n, category, percent, code)
             where line_number = 1";
     run(&mut it, mistakes).await;
+    let close = "update series set closed_at = now() where code = 'A'";
+    it.company.by_owner(close).await.unwrap();
     let checked = check(&it, draft).await;
     assert_eq!(checked.totals, None);
     let expected = [
@@ -2029,7 +2030,7 @@ async fn whatever_passes_is_issued() {
         from companies, (values (1, 'FT', 'CAIXA'), (2, 'FT', 'FIM'), (3, 'FS', 'S'), (4, 'NC', 'N'))
             as s(n, kind, code);
         update series set closed_at = now() where code = 'FIM'";
-    run(&mut it, more).await;
+    it.company.by_owner(more).await.unwrap();
     for number in 0..900 {
         let rarity = [1000, 40, 12][dice.roll(3)];
         let (draft, customer) = (Uuid::now_v7(), Uuid::now_v7());
@@ -2039,7 +2040,7 @@ async fn whatever_passes_is_issued() {
                 "insert into series (company_id, kind, code, validation_code)
                      values ('{company}', 'FT', 'L{number}', 'LLLLL{number:03}')"
             );
-            run(&mut it, &series).await;
+            it.company.by_owner(&series).await.unwrap();
         }
         let latest = format!("L{}", number / 25 * 25);
         let series = dice.usually(rarity, &[&latest], &["CAIXA", "FIM", "S", "N"]);
@@ -2264,7 +2265,7 @@ async fn whatever_note_passes_is_issued() {
         from companies, (values (1, 'NC', 'CAIXA'), (2, 'NC', 'FIM'), (3, 'NC', 'C'), (4, 'ND', 'D'))
             as s(n, kind, code);
         update series set closed_at = now() where code = 'FIM'";
-    run(&mut it, more).await;
+    it.company.by_owner(more).await.unwrap();
     let mut invoices = Vec::new();
     for number in 0..400 {
         if number % 12 == 0 {

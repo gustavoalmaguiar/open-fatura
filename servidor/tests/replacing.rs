@@ -970,11 +970,8 @@ async fn says_what_keeps_it_from_being_issued() {
         note.reason = "  ".into();
     }
     assert_eq!(told(&it.check(&blank).await)[0].1, "note.new.reason");
-    run(
-        &mut it.it,
-        "update series set closed_at = now() where code = 'N'",
-    )
-    .await;
+    let close = "update series set closed_at = now() where code = 'N'";
+    it.it.company.by_owner(close).await.unwrap();
     assert_eq!(
         told(&it.check(&good).await),
         [("series_closed", "note.new.series_id", "")]

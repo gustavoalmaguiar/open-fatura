@@ -2,7 +2,7 @@
 use crate::access::{Session, begin_for};
 use crate::document::sha256;
 use crate::integrity::{Stored, unless_changed};
-use crate::issue::{IssueError, Issuer, confirm, log_confirmed, refuse};
+use crate::issue::{IssueError, Issuer, confirm, log_confirmed, refuse, refuse_newer};
 use crate::problem::{FieldProblem, ProblemCode, text_in};
 use crate::receipt::check_receipts_of;
 use crate::warning::DocumentWarning;
@@ -100,6 +100,8 @@ impl Issuer {
             .bind(document)
             .fetch_one(&mut *tx)
             .await?;
+        // The tables may have been updated while this waited.
+        refuse_newer(&mut tx).await?;
         let user_code: String = row.try_get("user_code")?;
         if !row.try_get::<bool, _>("is_admin")? {
             return Err(IssueError::NotAllowed);

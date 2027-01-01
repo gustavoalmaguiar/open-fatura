@@ -242,6 +242,19 @@ pub enum ProblemCode {
     CapitalChanged,
     RepeatedRegistration,
     TooManyRegistrations,
+    // In a new series.
+    /// Something besides unaccented letters and digits, with single `.`, `_` or `-` between them.
+    SeriesCodeCharacters,
+    /// It starts with `AT`, as the ones of the programs of the AT.
+    SeriesCodeOfTheAt,
+    /// The company already has, or had, one of this kind with this code.
+    SeriesCodeTaken,
+    /// There is one of this kind that takes the same documents. `value` has its code.
+    SeriesAlreadyOpen,
+    /// The company came from a copy, which doesn't know what was used after it, and nobody confirmed the code.
+    MayHaveBeenUsed,
+    /// Only a real series has it, and the program isn't certified.
+    OnlyWithCertificate,
     /// A newer version of the program saved one, and this one would take it out without knowing what it is.
     UnknownRegistration,
     /// The note doesn't fit in its invoice.
@@ -346,6 +359,12 @@ impl ProblemCode {
             Self::CapitalChanged => "capital_changed",
             Self::RepeatedRegistration => "repeated_registration",
             Self::TooManyRegistrations => "too_many_registrations",
+            Self::SeriesCodeCharacters => "series_code_characters",
+            Self::SeriesCodeOfTheAt => "series_code_of_the_at",
+            Self::SeriesCodeTaken => "series_code_taken",
+            Self::SeriesAlreadyOpen => "series_already_open",
+            Self::MayHaveBeenUsed => "may_have_been_used",
+            Self::OnlyWithCertificate => "only_with_certificate",
             Self::UnknownRegistration => "unknown_registration",
             Self::Correction(why) => why.code(),
         }
@@ -462,6 +481,16 @@ impl fmt::Display for ProblemCode {
             Self::CapitalChanged => "the capital changed, and this has to be answered again",
             Self::RepeatedRegistration => "it's in the list twice",
             Self::TooManyRegistrations => "the list is too long",
+            Self::SeriesCodeCharacters => {
+                "it can only have unaccented letters and digits, with one of . _ - between them"
+            }
+            Self::SeriesCodeOfTheAt => "the codes that start with AT belong to the AT",
+            Self::SeriesCodeTaken => "the company already used this code for this kind of document",
+            Self::SeriesAlreadyOpen => "there is already an open series of this kind",
+            Self::MayHaveBeenUsed => {
+                "a copy was put back, and the code may have been used after it"
+            }
+            Self::OnlyWithCertificate => "only a series of a certified program has it",
             Self::UnknownRegistration => {
                 "there is one that this version doesn't know, and that wasn't sent"
             }
