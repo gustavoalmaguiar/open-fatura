@@ -23,8 +23,8 @@ const NORMAL: VatCategory = VatCategory::Normal;
 /// - Madeira: Decreto Legislativo Regional n.º 20/2026/M, published that day. No article is about VAT, and the one that
 ///   sets the 4% stays.
 /// - Azores: as its parliament approved it on 26 November. To confirm when it's published.
-/// - Mainland: Decreto da Assembleia n.º 124/XVII. It moves some goods to another rate, and foresees 0% for some food
-///   (docs/duvidas-at.md, 3.6). To confirm when it's published.
+/// - Mainland: Lei n.º 71-D/2026, published on 31 December and read on 1 January 2027. It moves some goods to another
+///   rate, and foresees 0% for some food (docs/duvidas-at.md, 3.6).
 #[rustfmt::skip]
 const RATES: [(TaxRegion, VatCategory, &str, i64); 9] = [
     (TaxRegion::MAINLAND, REDUCED,      "2011-01-01", 6),
