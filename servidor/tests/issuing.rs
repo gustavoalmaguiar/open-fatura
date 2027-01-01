@@ -397,7 +397,7 @@ async fn refuses_what_cannot_be_issued() {
     let back = "update memberships set removed_at = null";
     it.as_owner(back).await;
     let close = "update series set closed_at = now() where code = 'A'";
-    it.company.run(&mut it.app, close).await.unwrap();
+    it.company.by_owner(close).await.unwrap();
     assert!(matches!(
         it.try_issue(draft).await,
         Err(IssueError::SeriesClosed)
@@ -591,7 +591,7 @@ async fn only_issues_invoices_and_notes_for_now() {
     let mut it = setup().await;
     let notes = "insert into series (company_id, kind, code, validation_code)
         select id, 'FS', 'N', 'AAAANNNN' from companies";
-    it.company.run(&mut it.app, notes).await.unwrap();
+    it.company.by_owner(notes).await.unwrap();
     let draft = it.company.draft(&mut it.app).await;
     let change = "update drafts set series_id = (select id from series where kind = 'FS')";
     it.company.run(&mut it.app, change).await.unwrap();
@@ -856,7 +856,7 @@ async fn cash_vat_belongs_to_the_series() {
     assert!(!normal.cash_vat);
     let insert = "insert into series (company_id, kind, code, validation_code, cash_vat)
         select id, 'FT', 'CAIXA', 'CAIXA000', true from companies";
-    it.company.run(&mut it.app, insert).await.unwrap();
+    it.company.by_owner(insert).await.unwrap();
     let draft = it.company.draft(&mut it.app).await;
     let change = "update drafts set series_id = (select id from series where cash_vat)";
     it.company.run(&mut it.app, change).await.unwrap();
@@ -2172,10 +2172,10 @@ async fn a_validation_code_leaves_room_for_the_number() {
     let insert = "insert into series (company_id, kind, code, validation_code)
         select id, 'FT', 'Z', '{code}' from companies";
     let too_long = insert.replace("{code}", &"A".repeat(51));
-    let error = it.company.run(&mut it.app, &too_long).await.unwrap_err();
+    let error = it.company.by_owner(&too_long).await.unwrap_err();
     assert!(message(error).contains("validation_code_fits_in_qr"));
     let longest = insert.replace("{code}", &"A".repeat(50));
-    it.company.run(&mut it.app, &longest).await.unwrap();
+    it.company.by_owner(&longest).await.unwrap();
     let draft = it.company.draft(&mut it.app).await;
     let change = "update drafts set series_id = (select id from series where code = 'Z')";
     it.company.run(&mut it.app, change).await.unwrap();

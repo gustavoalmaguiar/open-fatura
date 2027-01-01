@@ -107,7 +107,7 @@ pub(crate) async fn fill_terms(
 /// its identifier took ten times as long.
 const MANY: usize = 500;
 
-/// What to ask of [`vat_of_products`](../migrations/0112_product_terms.sql): only these ones, unless they are many.
+/// What to ask of [`vat_of_products`](../migrations/0056_product_terms.sql): only these ones, unless they are many.
 fn asked(ids: &[Uuid]) -> Option<&[Uuid]> {
     (ids.len() <= MANY).then_some(ids)
 }

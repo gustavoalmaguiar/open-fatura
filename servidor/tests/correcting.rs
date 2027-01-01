@@ -1371,12 +1371,10 @@ async fn invoices_a_final_consumer_and_credits_it() {
 #[tokio::test]
 async fn a_note_is_under_the_vat_scheme_of_its_invoice() {
     let mut it = notes().await;
-    it.run(
-        "insert into series (company_id, kind, code, validation_code, cash_vat)
-             select id, kind, 'CAIXA', 'CAIXA00' || kind, true
-             from companies, unnest(array['FT', 'NC']) as kind",
-    )
-    .await;
+    let cash = "insert into series (company_id, kind, code, validation_code, cash_vat)
+        select id, kind, 'CAIXA', 'CAIXA00' || kind, true
+        from companies, unnest(array['FT', 'NC']) as kind";
+    it.it.company.by_owner(cash).await.unwrap();
     let cash = "select id from series where cash_vat and kind = 'NC'";
     let cash = it.it.company.get::<Uuid>(&mut it.it.app, cash).await;
     let result = it.issue(cash, &EVERYTHING).await;

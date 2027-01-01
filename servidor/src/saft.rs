@@ -7,7 +7,7 @@ use crate::access::{Session, begin_for, set_session};
 use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
 use crate::integrity::{Reach, check_snapshot, snapshot};
-use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
+use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer, refuse_newer};
 use crate::mode::Mode;
 use crate::receipt::{Receipt, ReceiptCancellation, ReceiptPayment, payments_in_saft};
 use crate::rows::Rows;
@@ -109,6 +109,8 @@ impl Issuer {
         let mut tx = snapshot(&self.pool, company).await?;
         set_session(&mut tx, session).await?;
         let scope = Scope::read(&mut tx, request).await?;
+        // The file could leave out something that this version doesn't know.
+        refuse_newer(&mut tx).await?;
         // The header would be blank.
         if !self.producer.is_known() {
             return Err(IssueError::NoProducer);

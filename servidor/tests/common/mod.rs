@@ -918,6 +918,8 @@ pub struct Company {
     pub product: Uuid,
     /// Invoices in series `A`, `B`, and so on.
     pub series: Vec<Uuid>,
+    /// How the owner of the tables gets in.
+    pub owner: PgConnectOptions,
 }
 
 impl Company {
@@ -926,7 +928,7 @@ impl Company {
         let app = &mut server.connect(APP).await;
         let created = create_company(&mut owner, "599999993", DETAILS, "chefe", "Chefe").await;
         let (id, code) = created.unwrap();
-        let mut company = Self::without_people(id, series);
+        let mut company = Self::without_people(server, id, series);
         company.chefe = come_in(app, &code, &format!("chefe-{id}")).await;
         company.ana = company.invite(app, "ana", "member").await;
         let user = |code: &str| format!("select user_id from memberships where code = '{code}'");
@@ -954,8 +956,8 @@ impl Company {
     }
 
     /// A company as they were before people could sign in. The application could write everything.
-    pub async fn before_access(app: &mut PgConnection, series: usize) -> Self {
-        let company = Self::without_people(Uuid::now_v7(), series);
+    pub async fn before_access(server: &Server, app: &mut PgConnection, series: usize) -> Self {
+        let company = Self::without_people(server, Uuid::now_v7(), series);
         let Self {
             id, user, admin, ..
         } = &company;
@@ -985,7 +987,7 @@ impl Company {
         }
     }
 
-    fn without_people(id: Uuid, series: usize) -> Self {
+    fn without_people(server: &Server, id: Uuid, series: usize) -> Self {
         Self {
             id,
             user: Uuid::now_v7(),
@@ -995,6 +997,7 @@ impl Company {
             customer: Uuid::now_v7(),
             product: Uuid::now_v7(),
             series: (0..series).map(|_| Uuid::now_v7()).collect(),
+            owner: server.options("open_fatura", OWNER),
         }
     }
 
@@ -1005,7 +1008,7 @@ impl Company {
             product,
             ..
         } = self;
-        let mut sql = format!(
+        let sql = format!(
             "insert into customers (company_id, id, code, nif, name, address, city, postal_code,
                      country)
                  values ('{id}', '{customer}', 'C1', '599999993', 'Cliente de Exemplo', 'Rua Um',
@@ -1013,23 +1016,24 @@ impl Company {
              insert into products (company_id, id, code, kind, description, unit)
                  values ('{id}', '{product}', 'P1', 'S', 'Consultoria', 'h');"
         );
-        for (series, code) in self.series.iter().zip('A'..) {
-            sql += &format!(
-                "insert into series (company_id, id, kind, code, validation_code)
-                     values ('{id}', '{series}', 'FT', '{code}', 'AAAA{code}{code}{code}{code}');"
-            );
-        }
         self.run(app, &sql).await.unwrap();
+        for (series, code) in self.series.iter().zip('A'..) {
+            let sql = format!(
+                "insert into series (company_id, id, kind, code, validation_code)
+                     values ('{id}', '{series}', 'FT', '{code}', 'AAAA{code}{code}{code}{code}')"
+            );
+            self.by_owner(&sql).await.unwrap();
+        }
     }
 
-    /// A series of another type.
-    pub async fn add_series(&self, app: &mut PgConnection, kind: &str, code: &str) -> Uuid {
+    /// A series of another type. The connection isn't used: the application doesn't write in the table.
+    pub async fn add_series(&self, _: &mut PgConnection, kind: &str, code: &str) -> Uuid {
         let (id, series) = (self.id, Uuid::now_v7());
         let sql = format!(
             "insert into series (company_id, id, kind, code, validation_code)
                  values ('{id}', '{series}', '{kind}', '{code}', '{kind}{code}000000')"
         );
-        self.run(app, &sql).await.unwrap();
+        self.by_owner(&sql).await.unwrap();
         series
     }
 
@@ -1148,6 +1152,19 @@ impl Company {
             seen,
             confirmed: &[],
         }
+    }
+
+    /// Runs statements in one transaction of this company, with the account that owns the tables. Only it writes in the
+    /// series: the application has a function.
+    pub async fn by_owner(&self, sql: &str) -> Result<u64, sqlx::Error> {
+        let mut owner = PgConnection::connect_with(&self.owner).await?;
+        let begin = format!("begin; set local open_fatura.company_id = '{}'", self.id);
+        owner.execute(AssertSqlSafe(begin)).await?;
+        // Without the commit, everything goes away with the connection.
+        let done = owner.execute(AssertSqlSafe(sql.to_string())).await?;
+        owner.execute("commit").await?;
+        owner.close().await?;
+        Ok(done.rows_affected())
     }
 
     /// Runs statements in one transaction of this company, as `ana`.

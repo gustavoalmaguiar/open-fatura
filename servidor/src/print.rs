@@ -2,7 +2,9 @@
 use crate::access::{Session, begin_for};
 use crate::document::{Document, DocumentLine, Issued, Settled, kind_of, totals_add_up};
 use crate::integrity::{OTHER_SHEET, Problem, Stored};
-use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
+use crate::issue::{
+    FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse, refuse_newer,
+};
 use crate::mode::Mode;
 use crate::paid::withholds_income;
 use crate::receipt::{IssuedReceipt, Receipt, ReceiptPayment, StoredReceipt, is_item, sum};
@@ -342,6 +344,9 @@ impl Issuer {
             Kind::Receipt => "select * from lock_receipt($1)",
         };
         let row = sqlx::query(lock).bind(document).fetch_one(&mut *tx).await?;
+        // The paper could leave out something that this version doesn't know, and the tables may have been updated while
+        // this waited.
+        refuse_newer(&mut tx).await?;
         let user_code = row.try_get("user_code")?;
         let checked = match kind {
             Kind::Document => {

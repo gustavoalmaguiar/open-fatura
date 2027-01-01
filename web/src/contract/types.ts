@@ -43,6 +43,13 @@ export type Actor = {
 };
 
 /**
+ * A company that came from a copy doesn't know the codes that were used after it.
+ */
+export type AsksIfUsed = "never"
+  | "if_changed"
+  | "always";
+
+/**
  * Why a document or a receipt is cancelled. It never comes back.
  */
 export type CancelDocument = {
@@ -160,6 +167,7 @@ export type Code = "invalid_request"
   | "already_replaced"
   | "replacement_changed"
   | "email_changed"
+  | "series_already_created"
   | "draft_deleted"
   | "draft_issued"
   | "changed_meanwhile"
@@ -421,6 +429,20 @@ export type CountProducts = {
    * The one of the list, so that the numbers are the ones of what is there. `null` for all of the company.
    */
   q: string | null,
+};
+
+export type CreateSeries = {
+  kind: SeriesKind,
+  code: string,
+  /**
+   * Always `null` today, or it's refused with `only_with_certificate`. It's the place of the code that the AT gives when
+   * someone communicates a series, and the ones for training have none.
+   */
+  validation_code: string | null,
+  /**
+   * Whether the person said that the company never used this code. It only counts when the screen had to ask.
+   */
+  confirms_never_used: boolean,
 };
 
 /**
@@ -1350,7 +1372,13 @@ export type FieldCode = "required"
   | "being_sent"
   | "address_not_confirmed"
   | "not_a_mistake"
-  | "too_soon_to_erase";
+  | "too_soon_to_erase"
+  | "series_code_characters"
+  | "series_code_of_the_at"
+  | "series_code_taken"
+  | "series_already_open"
+  | "may_have_been_used"
+  | "only_with_certificate";
 
 /**
  * One thing to correct, or to look at.
@@ -3019,6 +3047,11 @@ export type Series = {
   training: boolean,
 };
 
+export type SeriesCode = {
+  kind: SeriesKind,
+  code: string,
+};
+
 /**
  * What a series has: the kinds of `DocumentKind`, and receipts.
  */
@@ -3034,6 +3067,22 @@ export type SeriesKind = "FT"
  */
 export type SeriesList = {
   items: Array<Series>,
+  /**
+   * What the screen needs to create another one. `null` for whoever can't, which is everyone but an administrator.
+   */
+  to_create: SeriesToCreate | null,
+};
+
+export type SeriesToCreate = {
+  /**
+   * When the screen has to ask if the code was ever used. It sends the answer in `confirms_never_used`, and without it
+   * `createSeries` is refused with `may_have_been_used`.
+   */
+  asks_if_used: AsksIfUsed,
+  /**
+   * A code for each kind that the program can create, to have already written. The person can change it.
+   */
+  codes: Array<SeriesCode>,
 };
 
 /**

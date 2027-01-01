@@ -178,6 +178,8 @@ async fn products_are_listed_and_counted_by_the_vat_they_have_now() {
         match code {
             "C" => drop(sell(&mut it, id, "2026-12-01", "vat_percent = 23").await),
             "I" => drop(sell(&mut it, id, "2026-12-01", REDUCED).await),
+            // This one has both, and the record wins.
+            "B" => drop(sell(&mut it, id, "2026-12-01", "vat_percent = 23").await),
             _ => {}
         }
     }
@@ -213,6 +215,8 @@ async fn products_are_listed_and_counted_by_the_vat_they_have_now() {
         // What was written is right, and is only in products with another VAT.
         (Some("carvalho"), Some(Some("RED")), "", false),
         (Some("lixa"), Some(None), "", false),
+        // Nor when another one has that VAT and nearly the same name.
+        (Some("cadeirão"), nor, "", false),
         // With a mistake, the ones that look like it also have the VAT that was asked.
         (Some("cadiera"), None, "HI", true),
         (Some("cadiera"), nor, "H", true),

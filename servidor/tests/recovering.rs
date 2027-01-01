@@ -10,8 +10,8 @@ use open_fatura_servidor::{
     Access, CustomerChoice, Document, DocumentTax, DocumentWarning, EmailProblem, ExportRequest,
     Invitation, IssueError, IssueReplacement, IssueRequest, NewNote, NewSeries, Original,
     OriginalError, Period, PrintRequest, PrintingProgram, RecoverRequest, ReplacementContent,
-    ReplacementNote, RestoredCopy, Role, SeriesError, Session, SessionLimits, create_series,
-    use_restored_copy,
+    ReplacementNote, RestoredCopy, Role, SeriesError, Session, SessionLimits, WantedSeries,
+    create_series, use_restored_copy,
 };
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Executor};
@@ -615,6 +615,19 @@ async fn a_series_that_the_copy_does_not_know_has_one_code() {
     let refused = create_series(&mut owner, lost.it.company.id, again).await;
     let taken = matches!(refused, Err(SeriesError::ValidationCodeTaken));
     assert!(taken, "{refused:?}");
+    // Nor in the screen.
+    let access = Access::new(lost.it.server.pool(APP).await, SessionLimits::default());
+    let wanted = WantedSeries {
+        id: Uuid::now_v7(),
+        kind: "FT",
+        code: "z",
+        validation_code: None,
+        confirms_never_used: true,
+    };
+    let refused = access.await.unwrap();
+    let refused = refused.create_series(lost.it.company.id, &lost.it.company.chefe, wanted);
+    let refused = refused.await.unwrap_err().to_string();
+    assert!(refused.contains("code"), "{refused}");
 }
 
 /// Only what was issued after the copy was made, in a series that ended when it was put back.

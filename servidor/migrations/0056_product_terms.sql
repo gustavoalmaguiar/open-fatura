@@ -275,3 +275,5 @@ begin
     end if;
     return null;
 end $$;
+
+create or replace function tables_version() returns bigint language sql immutable as 'select 56::bigint';

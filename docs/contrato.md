@@ -599,12 +599,50 @@ Vários textos mandam falar com quem gere o programa. `getInstallation` diz quem
   | Onde | Quando |
   |---|---|
   | No ecrã de entrada, por baixo de "Esqueceu-se da palavra-passe?" | Sempre |
-  | Falta uma série, de faturas, de notas ou de recibos | Sempre. Só quem gere o programa a pode criar, por agora |
+  | Falta uma série, de faturas, de notas ou de recibos | Só a quem não é administrador, e ao lado de "Peça a um administrador". Um administrador [cria-a ali mesmo](#criar-uma-série) |
   | `code_for_oneself`, `company_unavailable`, `company_stopped`, `key_reused`, `key_not_proved`, `second_copy_stopped`, `series_before_certificate`, `newer_document` e `not_the_same_amount` | Logo, porque só repetir não resolve |
   | `internal_error`, `signing_unavailable` e `month_takes_too_long` | Só quando volta a acontecer. Da primeira vez, basta tentar outra vez |
 
 - **O ecrã é que faz as ligações**, e só duas: `mailto:` seguido do email, com `%2B` em vez de cada `+`, que alguns programas leem como um espaço ([RFC 6068](https://www.rfc-editor.org/rfc/rfc6068.html#section-5)), e `tel:` seguido do telefone sem os espaços. O servidor só aceita caracteres que não mudam nada nelas. O nome é texto, e nunca HTML nem uma ligação.
 - **É o mesmo para todas as empresas da instalação.** O ecrã não o mostra como se fosse da empresa onde a pessoa trabalha.
+
+### Criar uma série
+
+Sem uma série não se emite nada. Uma empresa nova não tem nenhuma, e uma que se repôs de uma cópia tem-nas todas fechadas. Um administrador cria-a no ecrã, com `createSeries`, e as outras pessoas não podem. **Hoje são sempre séries de formação.**
+
+`listSeries` traz em `to_create` o que o ecrã precisa, e `null` a quem não as pode criar.
+
+**Quem tem uma empresa não sabe o que é uma série.** Onde ela falta, o tipo já se conhece, e o ecrã mostra um só botão, com o código de `to_create.codes`:
+
+> **Criar a série das faturas: FORM2026**
+> É o princípio do número, como em FT FORM2026/1. Serve também nos anos seguintes.
+
+- **Mudar o código fica atrás de uma ligação.** Quem a abrir lê: "Uma série não se apaga, e o código não volta a servir." É a regra, também noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8 e 1.9).
+- **O identificador escolhe-se ao abrir**, e se a resposta se perder repete-se o mesmo pedido. Dá a mesma série. Com outro tipo ou outro código, é `series_already_created`: a primeira ficou criada, e o ecrã lê a lista outra vez.
+- **Os códigos propostos dizem que são de formação,** e deixam os curtos, como `2027`, para as séries verdadeiras.
+
+**Depois de repor uma cópia,** a base não sabe que códigos se usaram a seguir a ela. Repetir um dava o mesmo número a dois documentos diferentes, e isso não se corrige. Por isso, o código proposto leva o mês, o dia, a hora, o minuto e o segundo da reposição, em UTC, como `FORM2027-R0105143055`. A base que se perdeu é de antes desse segundo, e nunca o usou. `asks_if_used` diz quando é preciso perguntar:
+
+| `asks_if_used` | O ecrã |
+|---|---|
+| `never` | Não pergunta. A empresa nunca foi reposta |
+| `if_changed` | Só pergunta a quem mudar o código proposto |
+| `always` | Pergunta sempre. Ao repor, o relógio do servidor estava atrasado em relação à cópia, ou foi uma versão antiga que a repôs, e então nem o proposto é certo |
+
+A pergunta é **"Já usou este código noutro programa, ou antes de repor uma cópia?"**, com esta explicação: "Se já o usou, dois documentos diferentes ficam com o mesmo número, e isso não se corrige." "Não" vai em `confirms_never_used` a `true`, e fica registado quem o disse e quando, também se o código acabar por ser um que o servidor sabe que é novo. Com `if_changed`, "Sim" ou "Não sei" volta ao código proposto. Com `always` também esse pode ter sido usado, e a ajuda diz: "Não sabemos se este código é novo. Responda «Não» só se tiver a certeza de que nunca o usou. Se não tiver, escolha outro." Sem a confirmação, o servidor recusa com `may_have_been_used`.
+
+- **Um código que não se aceita** diz o que mudar, porque são três coisas diferentes:
+
+  | Código | Frase |
+  |---|---|
+  | `series_code_characters` | "Só pode ter letras sem acentos e algarismos, com um ponto, um hífen ou um traço em baixo entre eles." |
+  | `series_code_of_the_at` | "Não pode começar por AT, que é das Finanças. Escolha outro começo." |
+  | `too_long` | "É demasiado longo. Encurte-o." Cabem 35 caracteres |
+
+- **`series_code_taken`:** o código já serviu para esse tipo, numa série aberta ou fechada, ou num documento recuperado. Maiúsculas e minúsculas contam como iguais.
+- **`series_already_open`:** já há uma série aberta para os mesmos documentos, e `value` tem o código dela: "Já há uma série aberta para estes documentos: FORM2026." O ecrã lê a lista outra vez e segue com essa. Acontece se dois administradores a criarem ao mesmo tempo, ou se a página for recarregada a meio. Uma de IVA de caixa ou para documentos recuperados não conta, porque leva outros. Quem quiser mais do que uma usa [o comando](servidor-http.md#experimentar).
+- **`validation_code` vai sempre a `null`.** É o lugar do código que a AT dá quando se comunica uma série, e as de formação não têm um. Outra coisa é recusada, com `only_with_certificate`.
+- **As de IVA de caixa e as de documentos recuperados** criam-se com [o comando](servidor-http.md#experimentar), e não aqui.
 
 ### Exportar o SAF-T
 
