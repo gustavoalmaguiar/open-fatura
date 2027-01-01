@@ -101,12 +101,19 @@ test('what can pass by itself says whom to talk to only when it happens again', 
   await someone.leaves()
 })
 
+/** As the server says it, from the next time that the page reads the company. */
+const isStopped = ({ page }: Someone) =>
+  page.route(new RegExp(`${app}$`), async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), stopped: true } })
+  })
+
 test('what is hidden while someone signs in again does not count as the contact that they can see', async () => {
   const someone = await Someone.signedIn()
   const { page, context } = someone
-  await page.route(`**${app}/series`, (route) => route.fulfill({ status: 200, json: { items: [], to_create: null } }))
+  await isStopped(someone)
   await page.reload()
-  await page.getByText('Peça-a a quem gere este programa.').waitFor()
+  await page.getByText('é preciso um relatório técnico').waitFor()
   await isShown(page)
   await context.clearCookies()
   await page.route(`**${app}/session`, (route) => (route.request().method() === 'POST' ? route.fulfill(refusal('company_unavailable')) : route.continue()))
@@ -118,21 +125,20 @@ test('what is hidden while someone signs in again does not count as the contact 
   await someone.leaves()
 })
 
-test('a company without a series says whom to ask for one, and once', async () => {
+test('a series is asked of an administrator, and with two reasons to call someone there is still one contact', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
+  // As for whoever isn't one.
   await page.route(`**${app}/series`, (route) => route.fulfill({ status: 200, json: { items: [], to_create: null } }))
   await page.reload()
-  await page.getByText('Peça-a a quem gere este programa.').waitFor()
-  await isShown(page)
-  await someone.looksRight('203-contacto-sem-serie')
-  // Two reasons at once, and still one contact.
-  await page.route(new RegExp(`${app}$`), async (route) => {
-    const response = await route.fetch()
-    await route.fulfill({ response, json: { ...(await response.json()), stopped: true } })
-  })
+  await page.getByText('Peça-a a um administrador desta empresa.').waitFor()
+  assert.equal(await page.getByText(NAME).count(), 0)
+  await isStopped(someone)
+  await page.route(`**${app}/drafts?*`, (route) => route.fulfill(refusal('company_unavailable')))
   await page.reload()
   await page.getByText('é preciso um relatório técnico').waitFor()
+  await page.getByRole('alert').waitFor()
   await isShown(page)
+  await someone.looksRight('203-duas-razoes-e-um-contacto')
   await someone.leaves()
 })

@@ -2,6 +2,7 @@
 // Someone paid, and this says how much, when and how. There are no drafts of receipts: what is written here is only
 // here. The server adds up, and says what each invoice still has to receive.
 import { useEffect, useRef, useState } from 'react'
+import { MissingSeries } from '../company/missing-series.tsx'
 import { isOfStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import type { Day, Decimal, DocumentKind, FieldProblem, ListReceipts, OutstandingDocument, ReceiptCheck, ReceiptSummary, Warning } from '../contract/types.ts'
@@ -15,7 +16,6 @@ import { inField } from '../draft/content.ts'
 import type { AnyAnswer } from '../draft/saver.ts'
 import { isSameAmount } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
-import { Contact } from '../parts/contact.tsx'
 import { useDebounced } from '../parts/debounced.ts'
 import { isSecondHalf } from '../parts/echo.ts'
 import { useAskBeforeLeaving } from '../parts/leaving.ts'
@@ -162,6 +162,11 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
   useOnceOpen(wasStopped, () => {
     if (wasStopped) void reload()
   })
+  // Someone created it here. What was read before was for none.
+  const canGoOn = series !== null && loaded.body?.why === 'series'
+  useEffect(() => {
+    if (canGoOn) void reload()
+  }, [canGoOn, reload])
   /** There was something to receive when they arrived, and by now there isn't. */
   const [over, setOver] = useState<Over | null>(null)
   const back = () => (first ? goBackTo({ at: 'document', company, id: first }) : go({ at: 'company', company }))
@@ -176,8 +181,9 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
         <>
           <Title>{t.receive.title}</Title>
           {over && <p>{t.receive.meanwhile(over.mayBeOut)}</p>}
-          {why ? <p>{why === 'nothing' ? t.receive.nothing(of.length) : t.receive.cannot[why]}</p> : loaded.is === 'failed' && (isOfStopped(loaded.refusal) ? <StoppedReceipt of={first} mayBeOut={wasLost} /> : <Refused {...loaded.refusal} onRetry={reload}><MayBeOut /></Refused>)}
-          {why === 'series' && <Contact />}
+          {/* It's there, and what was read before was for none. Whoever can't read it again now has to be able to ask. */}
+          {canGoOn && loaded.is === 'failed' && <Refused {...loaded.refusal} onRetry={reload} />}
+          {why === 'series' ? <MissingSeries kind="RG" isMissing={series === null} without={t.receive.withoutSeries} /> : why ? <p>{why === 'nothing' ? t.receive.nothing(of.length) : t.receive.cannot[why]}</p> : loaded.is === 'failed' && (isOfStopped(loaded.refusal) ? <StoppedReceipt of={first} mayBeOut={wasLost} /> : <Refused {...loaded.refusal} onRetry={reload}><MayBeOut /></Refused>)}
           {subject && <Listing of={of.map((document) => ({ document, items: itemsOf(knownOf(subject, document)) ?? [] }))} main={of} nameOf={(id) => subject.documents.find((it) => it.id === id)?.number ?? ''} />}
           <p className="actions">
             <Button onClick={back}>{t.common.back}</Button>
@@ -189,6 +195,25 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
         </Loading>
       )}
     </main>
+  )
+}
+
+/** Whoever registers the money on the same day could have said both in one document. */
+function SuggestPaid({ isMissing }: { isMissing: boolean }) {
+  const { toCreate } = usePlaceOf()
+  const [isOpen, setOpen] = useState(false)
+  if (isOpen) {
+    return (
+      <MissingSeries kind="FR" isMissing={isMissing} isAskedFor isSecond without="" about={`${t.received.nowAsks} ${t.newSeries.stays}`}>
+        <p>{t.received.nowAsks}</p>
+      </MissingSeries>
+    )
+  }
+  if (!isMissing) return null
+  return (
+    <p className="soft">
+      {t.received.suggest} {toCreate ? <Button look="link" onClick={() => setOpen(true)}>{t.received.createIt}</Button> : t.newSeries.askAdministrator}
+    </p>
   )
 }
 
@@ -709,7 +734,7 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
         {t.review.issuer} <b>{details.name}</b> · {t.companies.nif(details.nif)}
       </p>
       <p className="soft">{text.forever}</p>
-      {canSuggest && <p className="soft">{t.received.suggest}</p>}
+      <SuggestPaid isMissing={canSuggest} />
       {isNewSum && <p role="status">{text.lookFirst}</p>}
       <p className="actions">
         <Button isOff={isBusy} onClick={onBack}>{t.common.back}</Button>

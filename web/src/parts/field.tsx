@@ -69,18 +69,21 @@ type RadioProps<Value extends string> = {
   value: Value | null
   options: { value: Value; label: string }[]
   onChange: (value: Value) => void
+  /** What they have to know to answer. It stays there with an error, and a hint doesn't. */
+  about?: string
   /** One under the other. */
   error?: string | readonly string[] | null | undefined
   /** Long answers, one under the other. */
   isDown?: boolean
 }
 
-export function Radios<Value extends string>({ label, hint, value, options, onChange, error, isDown }: RadioProps<Value>) {
+export function Radios<Value extends string>({ label, about, hint, value, options, onChange, error, isDown }: RadioProps<Value>) {
   const id = useId()
   const errors = typeof error === 'string' ? [error] : (error ?? [])
   return (
-    <fieldset className={isDown ? 'radios down' : 'radios'} aria-describedby={hint || errors.length > 0 ? `${id}-note` : undefined}>
+    <fieldset className={isDown ? 'radios down' : 'radios'} aria-describedby={[about && `${id}-about`, (hint || errors.length > 0) && `${id}-note`].filter(Boolean).join(' ') || undefined}>
       <legend>{label}</legend>
+      {about && <p id={`${id}-about`}>{about}</p>}
       <div>
         {options.map((it) => (
           <label key={it.value} className="check">

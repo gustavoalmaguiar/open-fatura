@@ -116,7 +116,7 @@ export function ReplaceScreen({ id, invoice, note, step, wasLost }: Props) {
 type ReplaceProps = { ids: { invoice: string; note: string }; wrong: Wrong; step: 'answer' | 'review'; wasLost: boolean; onReload: () => Promise<void> }
 
 function Replace({ ids, wrong, step, wasLost, onReload }: ReplaceProps) {
-  const { company, ask, series, allSeries, reload } = usePlaceOf()
+  const { company, ask, series, allSeries } = usePlaceOf()
   const [answers, setAnswers] = useState<Answers>(nothing)
   /** They came back from the review to say it. */
   const [isForActivity, setForActivity] = useState(false)
@@ -192,7 +192,7 @@ function Replace({ ids, wrong, step, wasLost, onReload }: ReplaceProps) {
       reason={reasonOf(answers, t.replace.reasons)}
       top={(checked.body?.check.problems ?? []).filter((it) => placeOf(it) === 'top')}
       missing={missing}
-      onSeries={reload}
+      isCashVat={cash_vat}
       failure={failure}
       onRetry={() => void checkAgain()}
       wasLost={wasLost}

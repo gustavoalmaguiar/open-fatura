@@ -2,6 +2,7 @@
 // Every text of the screens, in Portuguese of Portugal. Another language is another file with the same type, and
 // nothing else changes. What the server says already comes written in `detail`, and `problems` only has what the
 // screens can say better.
+import type { Creatable } from '../company/new-series.ts'
 import type { AtRisk, Effect } from '../correct/change.ts'
 import type { Trade } from '../company/particulars.ts'
 import type { Why, WhyNot } from '../route.ts'
@@ -51,6 +52,14 @@ const inside = (text: string) => (/^\p{Lu}(\p{Ll}|\s)/u.test(text) ? text.charAt
 
 /** Who changed a draft: another tab of the same person, someone, or nobody knows. */
 export type Who = { is: 'me' } | { is: 'other'; name: string | null }
+
+const seriesOf = {
+  FT: { of: 'faturas', the: 'das faturas' },
+  FR: { of: 'faturas-recibo', the: 'das faturas-recibo' },
+  NC: { of: 'notas de crédito', the: 'das notas de crédito' },
+  ND: { of: 'notas de débito', the: 'das notas de débito' },
+  RG: { of: 'recibos', the: 'dos recibos' },
+} as const satisfies Record<Creatable, { of: string; the: string }>
 
 const lineFields: Record<LineField | 'discount' | 'exemption' | 'product', string> = {
   description: 'descrição',
@@ -367,6 +376,39 @@ export const pt = {
     signOutHere: 'Sair desta empresa',
   },
 
+  newSeries: {
+    /** Nothing is missing for whoever has none of invoice-receipts. */
+    missing: (kind: Creatable) => (kind === 'FR' ? 'Faturas-recibo' : `Falta uma série de ${seriesOf[kind].of}`),
+    askAdministrator: 'Peça-a a um administrador desta empresa.',
+    askInstallation: 'Peça-a a quem gere este programa.',
+    start: (name: string) => `É o princípio do número, como em ${name}/1. Serve também nos anos seguintes.`,
+    /** Whoever erased the code to write another one still has none. */
+    create: (kind: Creatable, code: string) => `Criar a série ${seriesOf[kind].the}${code === '' ? '' : `: ${code}`}`,
+    /** Nobody here knows which kind of accounting a company has, and only whoever runs the program creates those. */
+    cashVat: 'Se está em IVA de caixa, peça-a antes a quem gere este programa.',
+    /** What was cancelled or received after the copy has to be right before anyone issues. The command gives the list with the code. */
+    fromACopy: 'Esta empresa foi reposta de uma cópia. Se ainda não fez o que está na lista que veio com o código, faça-o primeiro.',
+    stays: 'Uma série não se apaga.',
+    change: 'Mudar o código',
+    use: (code: string) => `Usar ${code}`,
+    code: 'Código',
+    forever: 'Uma série não se apaga, e o código não volta a servir.',
+    missingCode: 'Escreva o código.',
+    used: {
+      label: 'Já usou este código noutro programa, ou antes de repor uma cópia?',
+      why: 'Se já o usou, dois documentos diferentes ficam com o mesmo número, e isso não se corrige.',
+      /** Of the one that the program offers, when not even that one is certain. */
+      nobodyKnows: 'Não sabemos se este código é novo. Responda «Não» só se tiver a certeza de que nunca o usou. Se não tiver, escolha outro.',
+      no: 'Não',
+      yes: 'Sim',
+      unsure: 'Não sei',
+    },
+    another: (offered: string | null) => (offered === null ? 'Então escolha outro código.' : `Então escolha outro código, ou use ${offered}.`),
+    wasTaken: (code: string) => `O código ${code} já não serve. Agora propomos outro.`,
+    mayBeThere: 'O servidor não respondeu, e não sabemos se a série ficou criada. Carregue outra vez no botão: não cria duas.',
+    created: (code: string) => `A série ${code} está criada`,
+    there: (code: string) => `A série ${code} já estava criada`,
+  },
   company: {
     title: 'Rascunhos',
     new: 'Nova fatura',
@@ -379,8 +421,7 @@ export const pt = {
     stoppedOnly: STOPPED,
     /** Before it says where else to issue. */
     stoppedUnsure: 'Há uma fatura que talvez já tenha saído. Abra-a primeiro, para o confirmar.',
-    noSeries: 'Falta uma série de faturas',
-    noSeriesText: 'Sem ela não se pode começar uma fatura. Peça-a a quem gere este programa.',
+    withoutSeries: 'Sem ela não se pode começar uma fatura.',
     noCustomer: 'Sem cliente',
     finalConsumer: 'Consumidor final',
     lines: (many: number) => (many === 0 ? 'Sem linhas' : count(many, 'linha', 'linhas')),
@@ -1032,8 +1073,7 @@ export const pt = {
       vatTooLittle: 'O imposto que falta entrega-se com uma declaração de substituição do período da fatura.',
       confirm: 'Confirme com o seu contabilista.',
     },
-    noSeries: (kind: 'NC' | 'ND') => `Falta uma série de ${kind === 'NC' ? 'notas de crédito' : 'notas de débito'}`,
-    noSeriesText: 'Sem ela não se pode fazer esta nota. Peça-a a quem gere este programa.',
+    withoutSeries: 'Sem ela não se pode fazer esta nota.',
     review: 'Rever a nota',
     /** A test document goes to nobody and takes no VAT, so what follows is about a real one. */
     whatHappens: (isTest: boolean) => (isTest ? 'O que aconteceria, se não fosse um teste' : 'O que acontece'),
@@ -1352,7 +1392,10 @@ export const pt = {
     ifCredited: (amount: Decimal | null) => `Se ficou com ${amount === null ? 'o dinheiro' : `os ${f.euros(amount)}`}, fale com o contabilista antes de passar outro documento.`,
     noSwap: 'Uma fatura-recibo diz que já está paga, e ainda não se troca por outra num só passo. Se o cliente lhe devolveu o original, anule-a e passe outra, com o dia em que recebeu. Se não, fale com o contabilista.',
     /** In a company without that series, where someone registers money of the same day. */
-    suggest: 'Recebe na hora? Peça uma série de faturas-recibo a quem gere este programa, e passa a fatura e o recibo de uma só vez.',
+    suggest: 'Recebe na hora? Com uma série de faturas-recibo, passa a fatura e o recibo de uma só vez.',
+    createIt: 'Criar essa série',
+    /** What changes for everyone in the company. */
+    nowAsks: 'Nas próximas faturas, perguntamos como recebeu.',
     title: 'Emitir esta fatura-recibo de teste?',
     next: (amount: Decimal) => `Depois de emitir, regista os ${f.euros(amount)} que já recebeu.`,
   },
@@ -1463,8 +1506,8 @@ export const pt = {
       reader: 'O seu acesso é só de consulta. Quem regista pagamentos é a empresa.',
       cancelled: 'Este documento foi anulado, e por isso não leva recibos.',
       cash_vat: 'Em IVA de caixa, cada pagamento obriga a recibo. Este programa ainda não o faz: fale com o contabilista.',
-      series: 'A empresa não tem uma série de recibos aberta. Peça-a a quem gere este programa.',
     },
+    withoutSeries: 'Sem ela não se pode registar este pagamento.',
   },
 
   /**
@@ -1914,6 +1957,7 @@ export const pt = {
   /** docs/contrato.md, "Uma fatura no lugar de outra". */
   replace: {
     title: 'A fatura certa, no lugar desta',
+    withoutSeries: 'Sem ela não se pode trocar a fatura.',
     of: 'No lugar de',
     credited: (note: string) => `A ${note} já creditou tudo. Falta a fatura certa, no lugar de`,
     replacedBy: (number: string) => `No lugar de ${number} saiu a`,

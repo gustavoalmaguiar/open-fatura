@@ -574,7 +574,7 @@ Vários textos mandam falar com quem gere o programa. `getInstallation` diz quem
   | Onde | Quando |
   |---|---|
   | No ecrã de entrada, por baixo de "Esqueceu-se da palavra-passe?" | Sempre |
-  | Falta uma série, de faturas, de notas ou de recibos | Só a quem não é administrador, e ao lado de "Peça a um administrador". Um administrador [cria-a ali mesmo](#criar-uma-série) |
+  | Falta uma série de IVA de caixa | Sempre, porque o ecrã não cria essas. As outras [cria-as um administrador ali mesmo](#criar-uma-série), e quem não o é lê: "Peça-a a um administrador desta empresa." Aí o contacto não aparece, porque não é essa pessoa quem resolve |
   | `code_for_oneself`, `company_unavailable`, `company_stopped`, `key_reused`, `key_not_proved`, `second_copy_stopped`, `series_before_certificate`, `newer_document` e `not_the_same_amount` | Logo, porque só repetir não resolve |
   | `internal_error`, `signing_unavailable` e `month_takes_too_long` | Só quando volta a acontecer. Da primeira vez, basta tentar outra vez |
 
@@ -592,7 +592,11 @@ Sem uma série não se emite nada. Uma empresa nova não tem nenhuma, e uma que 
 > **Criar a série das faturas: FORM2026**
 > É o princípio do número, como em FT FORM2026/1. Serve também nos anos seguintes.
 
+No início, sem série de faturas, diz também: "Se está em IVA de caixa, peça-a antes a quem gere este programa." O ecrã não cria essas, e uma série não se apaga.
+
 - **Mudar o código fica atrás de uma ligação.** Quem a abrir lê: "Uma série não se apaga, e o código não volta a servir." É a regra, também noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8 e 1.9).
+- **As faturas-recibo não faltam a ninguém.** O ecrã só as sugere a quem regista um pagamento no dia da fatura, com um botão secundário. Antes dele, diz: "Nas próximas faturas, perguntamos como recebeu. Uma série não se apaga."
+- **Depois de qualquer recusa, o ecrã lê a lista outra vez.** Se já houver uma série desse tipo, foi outro administrador que a criou, e não se cria outra.
 - **O identificador escolhe-se ao abrir**, e se a resposta se perder repete-se o mesmo pedido. Dá a mesma série. Com outro tipo ou outro código, é `series_already_created`: a primeira ficou criada, e o ecrã lê a lista outra vez.
 - **Os códigos propostos dizem que são de formação,** e deixam os curtos, como `2027`, para as séries verdadeiras.
 
@@ -604,7 +608,9 @@ Sem uma série não se emite nada. Uma empresa nova não tem nenhuma, e uma que 
 | `if_changed` | Só pergunta a quem mudar o código proposto |
 | `always` | Pergunta sempre. Ao repor, o relógio do servidor estava atrasado em relação à cópia, ou foi uma versão antiga que a repôs, e então nem o proposto é certo |
 
-A pergunta é **"Já usou este código noutro programa, ou antes de repor uma cópia?"**, com esta explicação: "Se já o usou, dois documentos diferentes ficam com o mesmo número, e isso não se corrige." "Não" vai em `confirms_never_used` a `true`, e fica registado quem o disse e quando, também se o código acabar por ser um que o servidor sabe que é novo. Com `if_changed`, "Sim" ou "Não sei" volta ao código proposto. Com `always` também esse pode ter sido usado, e a ajuda diz: "Não sabemos se este código é novo. Responda «Não» só se tiver a certeza de que nunca o usou. Se não tiver, escolha outro." Sem a confirmação, o servidor recusa com `may_have_been_used`.
+**Com `if_changed` ou `always`, o ecrã diz primeiro:** "Esta empresa foi reposta de uma cópia. Se ainda não fez o que está na lista que veio com o código, faça-o primeiro." É a [lista que o comando dá a quem repôs](servidor-http.md#repor-uma-cópia). Com uma série aberta já se emite, e o que se anulou ou recebeu depois da cópia ainda não está certo.
+
+A pergunta é **"Já usou este código noutro programa, ou antes de repor uma cópia?"**, com esta explicação: "Se já o usou, dois documentos diferentes ficam com o mesmo número, e isso não se corrige." "Não" vai em `confirms_never_used` a `true`, e fica registado quem o disse e quando, também se o código acabar por ser um que o servidor sabe que é novo. Com `if_changed`, "Sim" ou "Não sei" não cria nada: o ecrã manda escolher outro código, ou usar o proposto. Com `always` também esse pode ter sido usado, e a ajuda diz: "Não sabemos se este código é novo. Responda «Não» só se tiver a certeza de que nunca o usou. Se não tiver, escolha outro." Sem a confirmação, o servidor recusa com `may_have_been_used`.
 
 - **Um código que não se aceita** diz o que mudar, porque são três coisas diferentes:
 
@@ -617,7 +623,7 @@ A pergunta é **"Já usou este código noutro programa, ou antes de repor uma c�
 - **`series_code_taken`:** o código já serviu para esse tipo, numa série aberta ou fechada, ou num documento recuperado. Maiúsculas e minúsculas contam como iguais.
 - **`series_already_open`:** já há uma série aberta para os mesmos documentos, e `value` tem o código dela: "Já há uma série aberta para estes documentos: FORM2026." O ecrã lê a lista outra vez e segue com essa. Acontece se dois administradores a criarem ao mesmo tempo, ou se a página for recarregada a meio. Uma de IVA de caixa ou para documentos recuperados não conta, porque leva outros. Quem quiser mais do que uma usa [o comando](servidor-http.md#experimentar).
 - **`validation_code` vai sempre a `null`.** É o lugar do código que a AT dá quando se comunica uma série, e as de formação não têm um. Outra coisa é recusada, com `only_with_certificate`.
-- **As de IVA de caixa e as de documentos recuperados** criam-se com [o comando](servidor-http.md#experimentar), e não aqui.
+- **As de IVA de caixa** criam-se com [o comando](servidor-http.md#experimentar), e não aqui. As de documentos recuperados ainda não têm comando.
 
 ### Exportar o SAF-T
 

@@ -414,3 +414,10 @@ textarea.input {
     display: none;
   }
 }
+
+/* A code, which is read as one word */
+.unbroken {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

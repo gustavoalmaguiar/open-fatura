@@ -3,11 +3,11 @@
 // gets this, and none of them knows that others exist.
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as requests from '../contract/requests.ts'
-import type { Company, Problem, Series } from '../contract/types.ts'
+import type { Company, Problem, Series, SeriesToCreate } from '../contract/types.ts'
 import type { OpenDraft, OpenState } from '../draft/open.ts'
 import { useLoaded } from '../parts/loaded.ts'
 import { MayBeOut } from '../parts/may-be-out.tsx'
-import { Refused } from '../parts/problem.tsx'
+import { Refused, type Refusal } from '../parts/problem.tsx'
 import { Loading } from '../parts/title.tsx'
 import { useRoute, visits } from '../route.ts'
 import { useMember, type Member } from '../session/session.tsx'
@@ -26,6 +26,12 @@ export type Place = Member & {
   shelf: Shelf
   /** It ends once there is an answer. */
   reload: () => Promise<void>
+  /** Why it couldn't be read again, and everything here is from before. */
+  unread: Refusal | null
+  /** What an administrator needs to create a series. `null` for everyone else. */
+  toCreate: SeriesToCreate | null
+  /** One that was just created, before anyone reads them again. */
+  addSeries: (it: Series) => void
 }
 
 const PlaceContext = createContext<Place | null>(null)
@@ -47,10 +53,12 @@ export function CompanyGate({ children }: { children: ReactNode }) {
     ])
     if (!details.ok) return details
     if (!series.ok) return series
-    return { ok: true, body: { details: details.body, series: series.body.items } } as const
+    return { ok: true, body: { details: details.body, ...series.body } } as const
   })
+  const [added, setAdded] = useState<Series[]>([])
 
   const { body } = loaded
+  const unread = loaded.is === 'failed' ? loaded.refusal : null
   // Nobody here hears that it's open again. It's asked when they change to another screen or come back to the tab, and only while
   // it's stopped: then the screens send people to issue somewhere else.
   const isStopped = body?.details.stopped ?? false
@@ -63,20 +71,27 @@ export function CompanyGate({ children }: { children: ReactNode }) {
     if (isStopped) void reload()
   }, [screen, isStopped, reload])
   useReadOnReturn(isStopped, reload)
-  const place = useMemo<Place | null>(
-    () =>
-      body && {
-        ...member,
-        details: body.details,
-        series: body.series.filter((it) => it.kind === 'FT'),
-        paidSeries: body.series.filter((it) => it.kind === 'FR' && !it.cash_vat),
-        allSeries: body.series,
-        canWrite: role !== 'reader',
-        shelf,
-        reload,
+  const place = useMemo<Place | null>(() => {
+    if (!body) return null
+    const all = [...body.items, ...added.filter((it) => !body.items.some(({ id }) => id === it.id))]
+    return {
+      ...member,
+      details: body.details,
+      series: all.filter((it) => it.kind === 'FT'),
+      paidSeries: all.filter((it) => it.kind === 'FR' && !it.cash_vat),
+      allSeries: all,
+      toCreate: body.to_create,
+      canWrite: role !== 'reader',
+      shelf,
+      reload,
+      unread,
+      addSeries: (it) => {
+        setAdded((old) => [...old, it])
+        // The codes that are offered next are others.
+        void reload()
       },
-    [body, member, role, shelf, reload],
-  )
+    }
+  }, [body, added, member, role, shelf, reload, unread])
   if (place) {
     return (
       <PlaceContext value={place}>

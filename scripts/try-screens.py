@@ -10,7 +10,7 @@ can read, and says the address to open. Ctrl-C stops it, and deletes that folder
 
   --built   don't compile anything, and use what is already there
   --only-build  compile everything, for --built, and stop
-  --empty   only one company and its series, with a code for its administrator, as in a real installation
+  --empty   only one company, with no series and a code for its administrator, as in a real installation
   --keep    leave the folder there at the end, with the data and the logs
   --https   with a certificate that nobody trusts, for a browser that only keeps the session over HTTPS, as WebKit
   --port N  where to listen. Without it, 8080 if nobody is there, or any other. With a command, any
@@ -212,13 +212,13 @@ class Place:
 
         threading.Thread(target=listen, daemon=True).start()
 
-    def create_company(self, company):
+    def create_company(self, company, has_series=True):
         """The address where its first administrator uses the code, its identifier, and the code."""
         code = self.folder / f"code-{company['nif']}"
         said = self.command("create-company", company, "--code-file", code)
         # Only one gets paid at the counter. With a series of invoice-receipts, every sale asks how it was paid.
         kinds = ["FT", "NC", "ND", "RG", *(["FR"] if company["nif"] == NIFS[2] else [])]
-        for kind in kinds:
+        for kind in kinds if has_series else []:
             series = {"company": company["nif"], "kind": kind, "code": "FORM2026"}
             self.command("create-series", series)
         where = re.search(r"http\S+/empresas/(\S+)/codigo", said)
@@ -230,7 +230,7 @@ class Place:
             "code": code.read_text().strip(),
         }
 
-    def open(self, companies):
+    def open(self, companies, have_series=True):
         data = self.folder / "data"
         initdb = ["initdb", "--no-sync", "--auth=trust", "--encoding=UTF8", "--no-locale"]
         self.run(*initdb, "--username=postgres", "--pgdata", data)
@@ -251,7 +251,7 @@ class Place:
         sign = [str(PROGRAMS / "open-fatura-assinatura-de-teste"), str(keys), str(door)]
         self.start("signing", sign, door.exists)
 
-        created = [self.create_company(company) for company in companies]
+        created = [self.create_company(company, have_series) for company in companies]
 
         serving = {
             **self.environment,
@@ -437,7 +437,8 @@ def main():
     # Until something says that all went well, also when it doesn't even start.
     code = 1
     try:
-        companies = place.open([COMPANY] if options.empty else [COMPANY, *OTHERS])
+        # Whoever starts creates the first series in the screen.
+        companies = place.open([COMPANY], False) if options.empty else place.open([COMPANY, *OTHERS])
         if options.https:
             place.open_https()
         known = {"address": place.address, "folder": str(place.folder), "password": PASSWORD}

@@ -6,6 +6,12 @@
   box-shadow: var(--lift);
 }
 
+/* A code or an address can be longer than the narrowest phone */
+.panel.confirm {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Before being in a company */
 .entrance {
   display: grid;
