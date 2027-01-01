@@ -620,7 +620,7 @@ As bases de dados mudam com o programa, e só num sentido: uma versão antiga n�
 
 Quem estava a meio de um rascunho continua nele, e as sessões também continuam.
 
-**Não voltes a arrancar a versão antiga, nem por um instante.** Se a nova já tiver emitido um documento, as versões de antes [desta proteção](#o-que-isto-não-resolve) leem-no como se alguém o tivesse alterado, e **param a empresa**; as outras só não a abrem. Voltar à nova não a solta, e o [`reopen-company`](#reabrir-uma-empresa-parada) ainda não aceita relatos. Quando o passo 6 estiver certo, apaga só o programa dela, `target/servidor/open-fatura`, na pasta antiga. **Não apagues a pasta toda:** se seguiste este guia, o programa que assina está a correr a partir dela.
+**Não voltes a arrancar a versão antiga, nem por um instante.** Se a nova já tiver emitido um documento, as versões de antes [desta proteção](#o-que-isto-não-resolve) leem-no como se alguém o tivesse alterado, e **param a empresa**; as outras só não a abrem. Voltar à nova não solta uma empresa que já parou, e o [`reopen-company`](#reabrir-uma-empresa-parada) ainda não aceita relatos. Quando o passo 6 estiver certo, apaga só o programa dela, `target/servidor/open-fatura`, na pasta antiga. **Não apagues a pasta toda:** se seguiste este guia, o programa que assina está a correr a partir dela.
 
 **Se já a arrancaste por engano,** pára-a, arranca a nova e corre `open-fatura list-companies`. Se aparecer uma empresa `PARADA`, segue o que se diz em [Sem ninguém pedir](#sem-ninguém-pedir), em "Se uma empresa parar". Se não aparecer nenhuma, não aconteceu nada.
 
